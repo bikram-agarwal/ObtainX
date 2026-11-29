@@ -482,6 +482,24 @@ void setAppShowsOnHome(App app, bool value) {
   }
 }
 
+/// Flag value to store after a folder-assign save.
+///
+/// [touched] says whether the user actually toggled the "Show on Home" box this
+/// time: a mixed multi-selection starts with the box unchecked, so an untouched
+/// box must not clear an opt-in that was already there. An explicit tick only
+/// sticks while the app really belongs to an existing folder — with no folder
+/// left there is nothing to be shown from, and keeping the flag would silently
+/// bring the app back to Home after a later folder add.
+bool resolveShowOnHomeAfterSave({
+  required bool touched,
+  required bool desired,
+  required bool hasLiveFolder,
+  required bool current,
+}) {
+  if (touched) return desired && hasLiveFolder;
+  return hasLiveFolder && current;
+}
+
 Map<String, String> folderOverridesForApp(App app) {
   final raw = app.additionalSettings['folderOverrides'];
   if (raw is! Map) return {};

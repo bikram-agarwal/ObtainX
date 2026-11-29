@@ -71,6 +71,67 @@ void main() {
     });
   });
 
+  group('resolveShowOnHomeAfterSave', () {
+    test('an untouched box keeps an existing opt-in', () {
+      expect(
+        resolveShowOnHomeAfterSave(
+          touched: false,
+          desired: false,
+          hasLiveFolder: true,
+          current: true,
+        ),
+        isTrue,
+        reason: 'mixed multi-selection must not clear another app flag',
+      );
+    });
+
+    test('an untouched box drops a flag with no folder left', () {
+      expect(
+        resolveShowOnHomeAfterSave(
+          touched: false,
+          desired: true,
+          hasLiveFolder: false,
+          current: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('a deliberate tick sticks only while a folder remains', () {
+      expect(
+        resolveShowOnHomeAfterSave(
+          touched: true,
+          desired: true,
+          hasLiveFolder: true,
+          current: false,
+        ),
+        isTrue,
+      );
+      expect(
+        resolveShowOnHomeAfterSave(
+          touched: true,
+          desired: true,
+          hasLiveFolder: false,
+          current: false,
+        ),
+        isFalse,
+        reason: 'nothing to keep on Home without a folder',
+      );
+    });
+
+    test('a deliberate untick clears the flag', () {
+      expect(
+        resolveShowOnHomeAfterSave(
+          touched: true,
+          desired: false,
+          hasLiveFolder: true,
+          current: true,
+        ),
+        isFalse,
+      );
+    });
+  });
+
   group('appIdsForManualRefresh', () {
     List<String> idsFor(App app, {bool showFolderedApps = false}) =>
         appIdsForManualRefresh(
