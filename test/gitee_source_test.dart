@@ -21,7 +21,9 @@ Map<String, dynamic> _release(
   String body = '',
   List<String> assetUrls = const [],
   String createdAt = '2026-11-20T10:00:00+08:00',
+  int? id,
 }) => {
+  'id': ?id,
   'tag_name': tag,
   'name': tag,
   'body': body,
@@ -39,10 +41,18 @@ Map<String, dynamic> _release(
 /// Answers the release/tag endpoints from a fixed list so the parsing logic
 /// can be exercised without network access.
 class _FakeGitee extends Gitee {
-  _FakeGitee(this.releases, {this.tags = const [], this.latest});
+  _FakeGitee(
+    this.releases, {
+    this.tags = const [],
+    this.latest,
+    this.searchHits = const [],
+    this.attachFiles = const [],
+  });
 
   final List<Map<String, dynamic>> releases;
   final List<Map<String, dynamic>> tags;
+  final List<Map<String, dynamic>> searchHits;
+  final List<Map<String, dynamic>> attachFiles;
   final Map<String, dynamic>? latest;
   final List<Uri> requested = <Uri>[];
 
@@ -62,6 +72,20 @@ class _FakeGitee extends Gitee {
       200,
       headers: const {'content-type': 'application/json; charset=utf-8'},
     );
+    if (uri.path.contains('/search/widget/')) {
+      return json({
+        'hits': {
+          'total': {'value': searchHits.length, 'relation': 'eq'},
+          'hits': [
+            for (final Map<String, dynamic> fields in searchHits)
+              {'fields': fields},
+          ],
+        },
+      });
+    }
+    if (uri.path.endsWith('/attach_files')) {
+      return json(attachFiles);
+    }
     if (uri.path.endsWith('/tags')) {
       return json(tags);
     }
@@ -481,17 +505,179 @@ void main() {
         throwsA(isA<NoReleasesError>()),
       );
     });
+    test(
+      'title candidates cover every release, not only the chosen one',
+      () async {
+        final _FakeGitee source = _FakeGitee([
+          _release(
+            '1.0.0',
+            assetUrls: [
+              'https://gitee.com/a/b/releases/download/1.0.0/app.apk',
+            ],
+            createdAt: '2026-11-10T10:00:00+08:00',
+          ),
+          _release(
+            '1.1.0',
+            assetUrls: [
+              'https://gitee.com/a/b/releases/download/1.1.0/app.apk',
+            ],
+            createdAt: '2026-11-15T10:00:00+08:00',
+          ),
+          _release(
+            '1.2.0',
+            assetUrls: [
+              'https://gitee.com/a/b/releases/download/1.2.0/app.apk',
+            ],
+            createdAt: '2026-11-20T10:00:00+08:00',
+          ),
+        ]);
+        final APKDetails details = await source.getLatestAPKDetails(
+          'https://gitee.com/a/b',
+          {'fallbackToOlderReleases': true},
+        );
+        // Only the newest release is selected, but the regex helper must offer
+        // all of the titles, newest first.
+        expect(details.version, '1.2.0');
+        expect(details.rawReleaseTitleCandidates, ['1.2.0', '1.1.0', '1.0.0']);
+      },
+    );
+    test(
+      'zip and tarball assets are only used when the options are on',
+      () async {
+        final _FakeGitee source = _FakeGitee([
+          _release(
+            '1.0.0',
+            assetUrls: [
+              'https://gitee.com/a/b/releases/download/1.0.0/app.zip',
+              'https://gitee.com/a/b/releases/download/1.0.0/app.tar.gz',
+            ],
+          ),
+        ]);
+        const String url = 'https://gitee.com/a/b';
+        // Neither option on: the archives are not installable, so this is an
+        // error rather than a silent pass-over.
+        expect(
+          source.getLatestAPKDetails(url, {'fallbackToOlderReleases': true}),
+          throwsA(isA<NoAPKError>()),
+        );
+        final APKDetails zipped = await source.getLatestAPKDetails(url, {
+          'includeZips': true,
+        });
+        expect(zipped.apkUrls.map((e) => e.key), ['app.zip']);
+        final APKDetails tarballed = await source.getLatestAPKDetails(url, {
+          'includeTarballs': true,
+        });
+        expect(tarballed.apkUrls.map((e) => e.key), ['app.tar.gz']);
+        final APKDetails both = await source.getLatestAPKDetails(url, {
+          'includeZips': true,
+          'includeTarballs': true,
+        });
+        expect(both.apkUrls.map((e) => e.key), ['app.zip', 'app.tar.gz']);
+      },
+    );
+    test('the APK size comes from the release attach-file list', () async {
+      final _FakeGitee source = _FakeGitee(
+        [
+          _release(
+            '1.0.0',
+            id: 42,
+            assetUrls: [
+              'https://gitee.com/a/b/releases/download/1.0.0/app.apk',
+            ],
+          ),
+        ],
+        attachFiles: [
+          {'id': 3572516, 'name': 'app.apk', 'size': 21897503},
+        ],
+      );
+      final APKDetails details = await source.getLatestAPKDetails(
+        'https://gitee.com/a/b',
+        {},
+      );
+      expect(details.apkSizeBytes, 21897503);
+      // Gitee has no digest of its own, so the attach-file id is hashed into
+      // the digest slot: a rebuild changes the id and therefore the digest.
+      expect(details.assetDigestsByName, {
+        'app.apk': 'sha256:b85a4d4993a7d198724f4f5e64767313a1f58efc0a10f8a6b02329679563a30f',
+      });
+      expect(source.requested.last.path, contains('/releases/42/attach_files'));
+    });
   });
 
   group('search', () {
-    test(
-      'returns nothing without a token instead of calling the API',
-      () async {
-        final _FakeGitee source = _FakeGitee(const []);
-        expect(await source.searchWithDetails('obtainium'), isEmpty);
-        expect(source.requested, isEmpty);
-      },
-    );
+    Map<String, dynamic> hit(
+      String url, {
+      String title = 'owner/repo',
+      String description = 'desc',
+      int stars = 0,
+      String? owner,
+      String? path,
+    }) => {
+      'title': [title],
+      'url': [url],
+      'description': [description],
+      'count.star': [stars],
+      if (owner != null) 'owner.path.keyword': [owner],
+      if (path != null) 'path': [path],
+    };
+
+    test('maps index hits onto gitee.com repository URLs', () async {
+      final _FakeGitee source = _FakeGitee(
+        const [],
+        searchHits: [
+          hit(
+            'https://gitee.com/x-extends/vxe-table',
+            title: 'XE/vxe-table',
+            stars: 5182,
+          ),
+          hit('https://gitee.com/naisez/legado', title: '张政/Legado'),
+        ],
+      );
+      final Map<String, SearchResultDetails> results = await source
+          .searchWithDetails('vue');
+      expect(results.keys, [
+        'https://gitee.com/x-extends/vxe-table',
+        'https://gitee.com/naisez/legado',
+      ]);
+      expect(results['https://gitee.com/x-extends/vxe-table']?.starCount, 5182);
+      // The display title is kept as the subtitle, not the raw path.
+      expect(
+        results['https://gitee.com/naisez/legado']?.subtitleLines.first,
+        '张政/Legado',
+      );
+      final Uri requested = source.requested.single;
+      expect(requested.host, 'so.gitee.com');
+      expect(requested.queryParameters['q'], 'vue');
+    });
+
+    test('a hit without a url falls back to owner and path', () async {
+      final _FakeGitee source = _FakeGitee(
+        const [],
+        searchHits: [hit('', owner: 'dromara', path: 'hutool')],
+      );
+      final Map<String, SearchResultDetails> results = await source
+          .searchWithDetails('hutool');
+      expect(results.keys, ['https://gitee.com/dromara/hutool']);
+    });
+
+    test('minStarCount drops the small repositories', () async {
+      final _FakeGitee source = _FakeGitee(
+        const [],
+        searchHits: [
+          hit('https://gitee.com/a/big', stars: 120),
+          hit('https://gitee.com/a/small', stars: 3),
+        ],
+      );
+      final Map<String, SearchResultDetails> results = await source
+          .searchWithDetails('a', querySettings: {'minStarCount': '50'});
+      expect(results.keys, ['https://gitee.com/a/big']);
+    });
+
+    test('an empty query does not hit the index', () async {
+      final _FakeGitee source = _FakeGitee(const []);
+      expect(await source.searchWithDetails('   '), isEmpty);
+      expect(source.requested, isEmpty);
+    });
   });
 
   group('registration', () {
@@ -524,6 +710,8 @@ void main() {
           'sortMethodChoice',
         ]),
       );
+      expect(source.allowIncludeZips, isTrue);
+      expect(source.allowIncludeTarballs, isTrue);
       // Release title, asset name and release date are all offered as
       // alternate version strings.
       expect(
@@ -549,6 +737,47 @@ void main() {
         storeSourceAssetPathForClassName('Gitee'),
         StoreSourceIconPaths.gitee,
       );
+    });
+  });
+
+  group('token validation', () {
+    test('an HTTP 401 means the token does not exist', () {
+      expect(
+        Gitee.tokenValidationError(401, '{"message":"401 Unauthorized"}'),
+        'Gitee token is invalid',
+      );
+    });
+
+    test('rate limiting is reported apart from other failures', () {
+      expect(
+        Gitee.tokenValidationError(403, ''),
+        'Gitee token validation was rate limited',
+      );
+      expect(
+        Gitee.tokenValidationError(429, ''),
+        'Gitee token validation was rate limited',
+      );
+      expect(
+        Gitee.tokenValidationError(500, ''),
+        'Gitee token validation failed',
+      );
+    });
+
+    test('a 200 answer validates the token', () {
+      expect(Gitee.tokenValidationError(200, '{"login":"someone"}'), isNull);
+    });
+
+    test('the fingerprint ignores surrounding whitespace but not content', () {
+      final String? plain = Gitee.tokenFingerprint('abc123');
+      expect(plain, isNotNull);
+      expect(Gitee.tokenFingerprint('  abc123 '), plain);
+      expect(Gitee.tokenFingerprint('abc124'), isNot(plain));
+      expect(Gitee.tokenFingerprint(''), isNull);
+      expect(Gitee.tokenFingerprint(null), isNull);
+    });
+
+    test('an empty token is rejected without touching the network', () async {
+      expect(await Gitee.validateToken('   '), 'Gitee token is invalid');
     });
   });
 }

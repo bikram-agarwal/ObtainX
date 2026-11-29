@@ -21,7 +21,6 @@
     "alwaysUsePhoneLayout": "Να χρησιμοποιείται πάντα διάταξη τηλεφώνου",
     "and": "και",
     "andNMoreErrors": {
-    "giteeTokenLabel": "Διακριτικό πρόσβασης Gitee",
         "one": "…και {} ακόμη σφάλμα",
         "other": "…και {} ακόμη σφάλματα"
     },
@@ -173,6 +172,11 @@
     "filteringAndVersions": "Φιλτράρισμα & εκδόσεις",
     "followingURLsHadErrors": "Τα ακόλουθα URL είχαν σφάλματα:",
     "functionNotImplemented": "Αυτή η κλάση δεν έχει υλοποιήσει αυτή τη συνάρτηση",
+    "giteeTokenLabel": "Διακριτικό πρόσβασης Gitee",
+    "giteeTokenInvalid": "Το διακριτικό Gitee δεν είναι έγκυρο",
+    "giteeTokenValidated": "Το διακριτικό Gitee επαληθεύτηκε",
+    "giteeTokenValidationFailed": "Η επαλήθευση του διακριτικού Gitee απέτυχε",
+    "giteeTokenValidationRateLimited": "Η επαλήθευση του διακριτικού Gitee περιορίστηκε",
     "githubSourceNote": "Ο περιορισμός ρυθμού του GitHub μπορεί να αποφευχθεί με χρήση κλειδιού API.",
     "globalApkFilterRegEx": "Καθολικό regex φίλτρου APK",
     "globalVersionExtractionRegEx": "Καθολικό regex περικοπής έκδοσης",

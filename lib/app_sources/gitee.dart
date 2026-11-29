@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:http/http.dart' show Response;
 import 'package:obtainium/app_sources/gradle_app_id.dart';
@@ -29,6 +30,91 @@ class Gitee extends AppSource {
   /// API v5 takes it as an `access_token` query parameter, not a header.
   static const String tokenKey = 'gitee-creds';
 
+  static const String tokenHelpUrl =
+      'https://gitee.com/profile/personal_access_tokens';
+
+  /// Fingerprint of the token that was last checked against gitee.com, so the
+  /// settings row can show a verified mark without storing the token itself.
+  static const String validatedTokenFingerprintKey =
+      'gitee-validated-token-fingerprint';
+
+  /// Public search index used by gitee.com's own search box. The REST search
+  /// endpoint is unusable (it always answers an empty list), so this is what
+  /// backs the app's search results.
+  static const String searchIndexBase = 'https://so.gitee.com/v1';
+  static const String _searchIndexWidget = 'wong1slagnlmzwvsu5ya';
+  static const int _searchIndexQueryId = 1048;
+
+  static String? tokenFingerprint(String? token) {
+    final String trimmed = token?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    return sha256.convert(utf8.encode(trimmed)).toString();
+  }
+
+  static bool hasValidatedToken(
+    String? token,
+    SettingsProvider settingsProvider,
+  ) {
+    final String? fingerprint = tokenFingerprint(token);
+    if (fingerprint == null) return false;
+    return settingsProvider.getSettingString(validatedTokenFingerprintKey) ==
+        fingerprint;
+  }
+
+  static void clearTokenValidation(SettingsProvider settingsProvider) {
+    settingsProvider.setSettingString(validatedTokenFingerprintKey, '');
+  }
+
+  static void storeTokenValidation(
+    String token,
+    SettingsProvider settingsProvider,
+  ) {
+    final String? fingerprint = tokenFingerprint(token);
+    if (fingerprint == null) return;
+    settingsProvider.setSettingString(
+      validatedTokenFingerprintKey,
+      fingerprint,
+    );
+  }
+
+  /// Message for the answer gitee.com gives to `GET /api/v5/user`, or null
+  /// when the token is valid.
+  static String? tokenValidationError(int statusCode, String body) {
+    if (statusCode == 200) return null;
+    if (statusCode == 401) return tr('giteeTokenInvalid');
+    if (statusCode == 403 || statusCode == 429) {
+      return tr('giteeTokenValidationRateLimited');
+    }
+    return tr('giteeTokenValidationFailed');
+  }
+
+  /// Checks [token] against gitee.com. Returns null when it is valid,
+  /// otherwise a message for the user. Goes through HttpService, so
+  /// certificate pinning applies when it is on.
+  static Future<String?> validateToken(String token) async {
+    final String trimmed = token.trim();
+    if (trimmed.isEmpty) return tr('giteeTokenInvalid');
+    try {
+      final HttpService service = HttpService();
+      final streamed = await service.sourceRequestStreamResponse(
+        'GET',
+        '$apiBase/user?access_token=${Uri.encodeQueryComponent(trimmed)}',
+        <String, String>{'Accept': 'application/json'},
+        const <String, dynamic>{},
+      );
+      final Response response = await service
+          .httpClientResponseStreamToFinalResponse(
+            streamed.value.key,
+            'GET',
+            streamed.key.toString(),
+            streamed.value.value,
+          );
+      return tokenValidationError(response.statusCode, response.body);
+    } catch (_) {
+      return tr('giteeTokenValidationFailed');
+    }
+  }
+
   Gitee() {
     name = 'Gitee';
     hosts = ['gitee.com'];
@@ -41,6 +127,9 @@ class Gitee extends AppSource {
     // so the unified version-string dropdown offers each of them.
     showReleaseTitleAsVersionToggle = true;
     showExtractVersionFromAssetNameToggle = true;
+    // Same as GitHub: a release may ship the APK inside a zip or a tarball.
+    allowIncludeZips = true;
+    allowIncludeTarballs = true;
   }
 
   /// Gitee serves raw file contents at `/{owner}/{repo}/raw/{ref}/{path}`.
@@ -256,38 +345,74 @@ class Gitee extends AppSource {
     String query, {
     Map<String, dynamic> querySettings = const {},
   }) async {
-    // Gitee only allows repository search with a token; without one the API
-    // answers an empty list, so an unconfigured source simply finds nothing.
-    final String? token = await tokenIfAny({});
-    if (token == null) return {};
-    final Response res = await sourceRequest(
-      '$apiBase/search/repositories'
-      '?q=${Uri.encodeQueryComponent(query)}&per_page=20'
-      '&access_token=$token',
-      {},
-    );
+    if (query.trim().isEmpty) return {};
+    // The REST endpoint `/api/v5/search/repositories` answers `total_count: 0`
+    // for every query, with or without a valid token, so it cannot be used.
+    // gitee.com's own search box talks to the public index behind so.gitee.com,
+    // which needs no credentials and returns real repositories.
+    final Uri uri =
+        Uri.parse('$searchIndexBase/search/widget/$_searchIndexWidget').replace(
+          queryParameters: <String, String>{
+            'query': '$_searchIndexQueryId',
+            'q': query.trim(),
+            'from': '0',
+            'size': '50',
+          },
+        );
+    final Response res = await sourceRequest(uri.toString(), {});
     if (res.statusCode != 200) return {};
     final dynamic decoded = jsonDecode(res.body);
-    if (decoded is! List) return {};
+    final dynamic bodyHits = decoded is Map ? decoded['hits'] : null;
+    final dynamic list = bodyHits is Map ? bodyHits['hits'] : null;
+    if (list is! List) return {};
     final int minStarCount =
         int.tryParse(querySettings['minStarCount']?.toString() ?? '0') ?? 0;
     final Map<String, SearchResultDetails> results = {};
-    for (final dynamic item in decoded) {
-      if (item is! Map<String, dynamic>) continue;
-      final String? fullName = item['full_name']?.toString();
-      if (fullName == null || fullName.isEmpty) continue;
-      final int starCount =
-          AppSource.parseSearchStarCount(item['stargazers_count']) ?? 0;
-      if (starCount < minStarCount) continue;
+    for (final dynamic item in list) {
+      if (item is! Map) continue;
+      final dynamic fields = item['fields'];
+      if (fields is! Map) continue;
+      final String? fullName = _searchFullName(fields);
+      if (fullName == null) continue;
+      final int? starCount = AppSource.parseSearchStarCount(
+        _searchField(fields, 'count.star'),
+      );
+      if ((starCount ?? 0) < minStarCount) continue;
       results['https://${hosts[0]}/$fullName'] = SearchResultDetails(
         subtitleLines: [
-          item['human_name'] ?? fullName,
-          item['description'] ?? tr('noDescription'),
+          _searchField(fields, 'title') ?? fullName,
+          _searchField(fields, 'description') ?? tr('noDescription'),
         ],
-        starCount: AppSource.parseSearchStarCount(item['stargazers_count']),
+        starCount: starCount,
       );
     }
     return results;
+  }
+
+  /// First value of one of the index's field arrays, which are always lists of
+  /// one element in practice.
+  static String? _searchField(dynamic fields, String name) {
+    final dynamic value = fields is Map ? fields[name] : null;
+    if (value is List && value.isNotEmpty) return value.first?.toString();
+    if (value is String && value.isNotEmpty) return value;
+    return null;
+  }
+
+  /// `owner/repo` for a hit. The hit's `title` is the display name (often a
+  /// Chinese owner name), so the real path has to come from `url`.
+  static String? _searchFullName(dynamic fields) {
+    final String? url = _searchField(fields, 'url');
+    if (url != null && url.contains('gitee.com/')) {
+      final String path = url.substring(url.indexOf('gitee.com/') + 10);
+      final String trimmed = path.endsWith('/')
+          ? path.substring(0, path.length - 1)
+          : path;
+      if (trimmed.isNotEmpty) return trimmed;
+    }
+    final String? owner = _searchField(fields, 'owner.path.keyword');
+    final String? repo = _searchField(fields, 'path');
+    if (owner != null && repo != null) return '$owner/$repo';
+    return null;
   }
 
   @override
@@ -357,15 +482,23 @@ class Gitee extends AppSource {
     return ordered;
   }
 
-  static List<MapEntry<String, String>> _apkUrlsOf(dynamic entry) {
+  static List<MapEntry<String, String>> _apkUrlsOf(
+    dynamic entry, {
+    bool includeZips = false,
+    bool includeTarballs = false,
+  }) {
+    bool isPackage(String path) => AppSource.isApkOrContainerFile(
+      path,
+      includeArchives: includeZips,
+      includeTarballs: includeTarballs,
+    );
     final List<MapEntry<String, String>> apkUrls = [];
     for (final dynamic asset in entry['assets'] as List<dynamic>? ?? []) {
       if (asset is! Map<String, dynamic>) continue;
       final String name = asset['name']?.toString() ?? '';
       final String url = asset['browser_download_url']?.toString() ?? '';
       if (url.isEmpty) continue;
-      if (!AppSource.isApkOrContainerFile(name) &&
-          !AppSource.isApkOrContainerFile(url)) {
+      if (!isPackage(name) && !isPackage(url)) {
         continue;
       }
       apkUrls.add(MapEntry(name.isEmpty ? url.split('/').last : name, url));
@@ -378,13 +511,65 @@ class Gitee extends AppSource {
       r'\]\((https?://[^)\s]+)\)',
     ).allMatches(body)) {
       final String link = match.group(1)!;
-      if (!AppSource.isApkOrContainerFile(link)) continue;
+      if (!isPackage(link)) continue;
       if (apkUrls.any((MapEntry<String, String> e) => e.value == link)) {
         continue;
       }
       apkUrls.add(MapEntry(_fileNameFromUrl(link), link));
     }
     return apkUrls;
+  }
+
+  /// Content identity and size of the selected release's assets.
+  ///
+  /// Gitee assets carry neither a digest nor an upload timestamp, but the
+  /// release's attach-file list numbers each upload (`id`). Hashing that id is
+  /// a stable stand-in for a content digest, so the app's existing
+  /// digest-based "same version, rebuilt package" detection works unchanged.
+  Future<({Map<String, String> digests, int? apkSizeBytes})> _attachMetadataOf(
+    String repoUrl,
+    String auth,
+    dynamic entry,
+    List<MapEntry<String, String>> apkUrls,
+    Map<String, dynamic> additionalSettings,
+  ) async {
+    final Map<String, String> digests = <String, String>{};
+    int? apkSizeBytes;
+    final dynamic releaseId = (entry as Map)['id'];
+    if (releaseId == null || apkUrls.isEmpty) {
+      return (digests: digests, apkSizeBytes: apkSizeBytes);
+    }
+    try {
+      final List<dynamic> files = await _fetchReleaseList(
+        '$repoUrl/releases/$releaseId/attach_files?$auth',
+        additionalSettings,
+      );
+      for (final dynamic file in files) {
+        if (file is! Map) continue;
+        final String name = file['name']?.toString() ?? '';
+        final String url = file['browser_download_url']?.toString() ?? '';
+        String? assetKey;
+        for (final MapEntry<String, String> apk in apkUrls) {
+          if (apk.key == name || (url.isNotEmpty && apk.value == url)) {
+            assetKey = apk.key;
+            break;
+          }
+        }
+        if (assetKey == null) continue;
+        final dynamic attachId = file['id'];
+        if (attachId != null) {
+          digests[assetKey] =
+              'sha256:${sha256.convert(utf8.encode(attachId.toString()))}';
+        }
+        final dynamic size = file['size'];
+        if (assetKey == apkUrls.last.key && size is num) {
+          apkSizeBytes = size.toInt();
+        }
+      }
+    } catch (_) {
+      // Identity and size are metadata; a failed lookup must not fail the check.
+    }
+    return (digests: digests, apkSizeBytes: apkSizeBytes);
   }
 
   Future<List<dynamic>> _fetchReleaseList(
@@ -432,6 +617,9 @@ class Gitee extends AppSource {
           additionalSettings['includePrereleases'] == true;
       final bool fallbackToOlderReleases =
           additionalSettings['fallbackToOlderReleases'] == true;
+      final bool includeZips = additionalSettings['includeZips'] == true;
+      final bool includeTarballs =
+          additionalSettings['includeTarballs'] == true;
       final String? titleFilter = _usableFilter(
         additionalSettings['filterReleaseTitlesByRegEx'],
       );
@@ -467,7 +655,17 @@ class Gitee extends AppSource {
         releases = _sortedOldestFirst(releases, sortMethod).reversed.toList();
       }
 
+      // Collect every title up front, like GitHub and GitLab do. Building them
+      // inside the selection loop only ever saw the release that won, so the
+      // title-regex helper offered a single candidate.
       final List<String> rawReleaseTitleCandidates = <String>[];
+      for (final dynamic entry in releases) {
+        final String title = _titleOf(entry).trim();
+        if (title.isEmpty) continue;
+        if (!rawReleaseTitleCandidates.contains(title)) {
+          rawReleaseTitleCandidates.add(title);
+        }
+      }
       APKDetails? firstSeenTooYoung;
       int filteredOut = 0;
       for (final dynamic entry in releases) {
@@ -475,9 +673,6 @@ class Gitee extends AppSource {
         final String rawVersion = _versionOf(entry);
         if (rawVersion.isEmpty) continue;
         final String title = _titleOf(entry);
-        if (!rawReleaseTitleCandidates.contains(title)) {
-          rawReleaseTitleCandidates.add(title);
-        }
         if (!includePrereleases && entry['prerelease'] == true) continue;
         if (titleFilter != null &&
             !passesRegExFilter(
@@ -500,7 +695,11 @@ class Gitee extends AppSource {
           continue;
         }
 
-        final List<MapEntry<String, String>> apkUrls = _apkUrlsOf(entry);
+        final List<MapEntry<String, String>> apkUrls = _apkUrlsOf(
+          entry,
+          includeZips: includeZips,
+          includeTarballs: includeTarballs,
+        );
         if (apkUrls.isEmpty && !trackOnly) {
           // Without falling back to older releases, a release that carries no
           // APK is an error rather than something to pass over (GitHub's rule).
@@ -518,6 +717,15 @@ class Gitee extends AppSource {
           version = title;
         }
 
+        final ({Map<String, String> digests, int? apkSizeBytes})
+        attachMetadata = await _attachMetadataOf(
+          repoUrl,
+          auth,
+          entry,
+          apkUrls,
+          additionalSettings,
+        );
+
         final APKDetails details = APKDetails(
           version,
           apkUrls,
@@ -526,6 +734,8 @@ class Gitee extends AppSource {
           changeLog: trimmedBody.isEmpty ? null : trimmedBody,
           rawReleaseTitleCandidates: rawReleaseTitleCandidates,
           newerReleasesFilteredOut: filteredOut,
+          apkSizeBytes: attachMetadata.apkSizeBytes,
+          assetDigestsByName: attachMetadata.digests,
         );
         if (minAgeDays > 0 &&
             isReleaseTooYoung(details.releaseDate, minAgeDays)) {
