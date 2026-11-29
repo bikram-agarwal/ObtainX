@@ -852,6 +852,7 @@
     "enableCertificatePinning": "Omogući prikovanje certifikata (certificate pinning)",
     "expectedSigningCertHash": "Očekivani heš certifikata",
     "forgejoTokenLabel": "Token za pristup servisu Forgejo",
+    "giteeTokenLabel": "Gitee pristupni token",
     "globalApkFilterRegEx": "Sveopšti APK filtera regex-a",
     "skipBulkUpdateConfirmation": "Preskoči potvrdu ažuriranja/instaliranja",
     "huaweiAppGalleryApiError": "Nije moguće dobiti detalje aplikacije iz Huawei AppGallery API-ja",

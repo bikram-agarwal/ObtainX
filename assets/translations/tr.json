@@ -856,6 +856,7 @@
     "enableCertificatePinning": "Sertifika sabitlemeyi etkinleştir",
     "expectedSigningCertHash": "Expected certificate hash",
     "forgejoTokenLabel": "Forgejo access token",
+    "giteeTokenLabel": "Gitee erişim belirteci",
     "globalApkFilterRegEx": "Genel APK filtre regex'i",
     "skipBulkUpdateConfirmation": "Güncelleme/yükleme onay penceresini atla",
     "huaweiAppGalleryApiError": "Huawei AppGallery API'sinden uygulama ayrıntıları alınamadı",

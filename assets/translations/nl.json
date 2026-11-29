@@ -852,6 +852,7 @@
     "enableCertificatePinning": "Certificaatvastlegging inschakelen",
     "expectedSigningCertHash": "Verwachte certificaathash",
     "forgejoTokenLabel": "Forgejo-toegangskenmerk",
+    "giteeTokenLabel": "Gitee-toegangstoken",
     "globalApkFilterRegEx": "Globale APK-filter in reguliere expressie",
     "skipBulkUpdateConfirmation": "Installatievenster overslaan",
     "huaweiAppGalleryApiError": "Kon geen appdetails vinden van de Huawei AppGallery-API",

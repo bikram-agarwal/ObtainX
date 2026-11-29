@@ -896,6 +896,7 @@
     "enableCertificatePinningHelp": "连接 GitHub、GitLab、Codeberg 和 RuStore 时，仅接受这些站点所用证书颁发机构签发的证书（ObtainX 已内置这些证书）。这可防止伪造证书拦截您的令牌或下载，但如果其中某个站点更换了证书颁发机构，此功能将失效，直至 ObtainX 更新。",
     "expectedSigningCertHash": "预期的证书哈希值",
     "forgejoTokenLabel": "Forgejo 访问令牌",
+    "giteeTokenLabel": "Gitee 访问令牌",
     "globalApkFilterRegEx": "全局 APK 过滤正则表达式",
     "skipBulkUpdateConfirmation": "跳过批量更新/安装确认对话框",
     "huaweiAppGalleryApiError": "无法从华为应用市场 API 获取应用详情",

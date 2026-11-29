@@ -21,6 +21,7 @@
     "alwaysUsePhoneLayout": "Να χρησιμοποιείται πάντα διάταξη τηλεφώνου",
     "and": "και",
     "andNMoreErrors": {
+    "giteeTokenLabel": "Διακριτικό πρόσβασης Gitee",
         "one": "…και {} ακόμη σφάλμα",
         "other": "…και {} ακόμη σφάλματα"
     },

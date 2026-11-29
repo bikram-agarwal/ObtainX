@@ -869,6 +869,7 @@
     "enableCertificatePinning": "Использовать привязку сертификата",
     "expectedSigningCertHash": "Ожидаемый хеш сертификата",
     "forgejoTokenLabel": "Токен доступа Forgejo",
+    "giteeTokenLabel": "Токен доступа Gitee",
     "globalApkFilterRegEx": "Глобальный фильтр APK (регулярное выражение)",
     "skipBulkUpdateConfirmation": "Не показывать диалог подтверждения обновления/установки",
     "huaweiAppGalleryApiError": "Не удалось получить сведения о приложении из API Huawei AppGallery",

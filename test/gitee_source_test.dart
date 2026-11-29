@@ -1,0 +1,328 @@
+// Gitee (gitee.com) source: URL handling and release-list parsing.
+//
+// The API answers with GitHub-shaped releases, but its `assets` also include
+// the auto-generated source archives, so APK detection must filter by file
+// name instead of taking the first asset.
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart';
+import 'package:obtainium/app_sources/gitee.dart';
+import 'package:obtainium/custom_errors.dart';
+import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/store_source_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Map<String, dynamic> _release(
+  String tag, {
+  String body = '',
+  List<String> assetUrls = const [],
+  String createdAt = '2026-11-20T10:00:00+08:00',
+}) => {
+  'tag_name': tag,
+  'name': tag,
+  'body': body,
+  'prerelease': false,
+  'created_at': createdAt,
+  'assets': [
+    for (final String url in assetUrls)
+      <String, dynamic>{
+        'name': url.split('/').last,
+        'browser_download_url': url,
+      },
+  ],
+};
+
+/// Answers the release/tag endpoints from a fixed list so the parsing logic
+/// can be exercised without network access.
+class _FakeGitee extends Gitee {
+  _FakeGitee(this.releases, {this.tags = const []});
+
+  final List<Map<String, dynamic>> releases;
+  final List<Map<String, dynamic>> tags;
+  final List<Uri> requested = <Uri>[];
+
+  @override
+  Future<Response> sourceRequest(
+    String url,
+    Map<String, dynamic> additionalSettings, {
+    bool followRedirects = true,
+    Object? postBody,
+  }) async {
+    final Uri uri = Uri.parse(url);
+    requested.add(uri);
+    if (uri.path.endsWith('/tags')) {
+      return Response(jsonEncode(tags), 200);
+    }
+    return Response(jsonEncode(releases), 200);
+  }
+}
+
+void main() {
+  final TestWidgetsFlutterBinding binding =
+      TestWidgetsFlutterBinding.ensureInitialized();
+  const MethodChannel pathChannel = MethodChannel(
+    'plugins.flutter.io/path_provider',
+  );
+  const MethodChannel deviceChannel = MethodChannel(
+    'dev.fluttercommunity.plus/device_info',
+  );
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    // Settings and logs touch the app documents directory during init.
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      pathChannel,
+      (_) async => Directory.systemTemp.path,
+    );
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      deviceChannel,
+      (_) async => {
+        'version': {
+          'codename': 'REL',
+          'incremental': '',
+          'release': '17',
+          'sdkInt': 37,
+        },
+        for (final key in [
+          'board',
+          'bootloader',
+          'brand',
+          'device',
+          'display',
+          'fingerprint',
+          'hardware',
+          'host',
+          'id',
+          'manufacturer',
+          'model',
+          'product',
+          'tags',
+          'type',
+        ])
+          key: '',
+        for (final key in [
+          'time',
+          'freeDiskSize',
+          'totalDiskSize',
+          'physicalRamSize',
+          'availableRamSize',
+        ])
+          key: 0,
+        'isPhysicalDevice': false,
+        'isLowRamDevice': false,
+      },
+    );
+  });
+
+  group('URL handling', () {
+    test(
+      'standardizes repo URLs and drops subdomains, path, and trailing parts',
+      () {
+        final Gitee source = Gitee();
+        // The matched text is kept verbatim, exactly like GitHub: a `www.`
+        // prefix survives here and only matters when hosts are compared.
+        expect(
+          source.sourceSpecificStandardizeURL(
+            'https://www.gitee.com/owner/repo',
+          ),
+          'https://www.gitee.com/owner/repo',
+        );
+        expect(
+          source.sourceSpecificStandardizeURL(
+            'https://gitee.com/owner/repo/tree/main/README.md',
+          ),
+          'https://gitee.com/owner/repo',
+        );
+        expect(
+          () => source.sourceSpecificStandardizeURL('gitee.com/owner/repo'),
+          throwsA(isA<InvalidURLError>()),
+        );
+      },
+    );
+
+    test('change log page is the releases page', () {
+      final Gitee source = Gitee();
+      expect(
+        source.changeLogPageFromStandardUrl('https://gitee.com/owner/repo'),
+        'https://gitee.com/owner/repo/releases',
+      );
+    });
+
+    test('app names come from the first two path segments', () {
+      final Gitee source = Gitee();
+      final AppNames names = source.getAppNames('https://gitee.com/owner/repo');
+      expect(names.author, 'owner');
+      expect(names.name, 'repo');
+      final AppNames releaseNames = source.getAppNames(
+        'https://gitee.com/owner/repo/releases',
+      );
+      expect(releaseNames.author, 'owner');
+      expect(releaseNames.name, 'repo');
+      expect(
+        () => source.getAppNames('https://gitee.com/owner'),
+        throwsA(isA<InvalidURLError>()),
+      );
+      expect(
+        () => source.getAppNames('https://gitee.com/owner//'),
+        throwsA(isA<InvalidURLError>()),
+      );
+    });
+  });
+
+  group('release parsing', () {
+    test(
+      'skips the auto-generated source archives and keeps the APK',
+      () async {
+        final _FakeGitee source = _FakeGitee([
+          _release(
+            'v2.1.8',
+            assetUrls: [
+              'https://gitee.com/baomidou/mybatis-plus/releases/download/v2.1.8/mybatis-plus-2.1.8.zip',
+              'https://gitee.com/baomidou/mybatis-plus/releases/download/v2.1.8/app-release.apk',
+            ],
+            body: 'Fixes crashes.',
+          ),
+        ]);
+        final APKDetails details = await source.getLatestAPKDetails(
+          'https://gitee.com/baomidou/mybatis-plus',
+          {},
+        );
+        expect(details.version, 'v2.1.8');
+        expect(details.names.author, 'baomidou');
+        expect(details.names.name, 'mybatis-plus');
+        expect(
+          details.apkUrls.map((e) => e.value),
+          contains(
+            'https://gitee.com/baomidou/mybatis-plus/releases/download/v2.1.8/app-release.apk',
+          ),
+        );
+        expect(details.changeLog, 'Fixes crashes.');
+        expect(
+          details.releaseDate,
+          DateTime.parse('2026-11-20T10:00:00+08:00'),
+        );
+        expect(source.requested.single.path, contains('/releases'));
+      },
+    );
+
+    test('markdown links in the release body count as downloads', () async {
+      final _FakeGitee source = _FakeGitee([
+        _release(
+          'v1.0.0',
+          body: 'See [the APK](https://gitee.com/owner/repo/attach_files/123/download/app.apk).',
+        ),
+      ]);
+      final APKDetails details = await source.getLatestAPKDetails(
+        'https://gitee.com/owner/repo',
+        {},
+      );
+      expect(details.apkUrls.single.value, contains('attach_files'));
+    });
+
+    test('a release without any APK raises NoAPKError', () async {
+      final _FakeGitee source = _FakeGitee([
+        _release(
+          'v1.0.0',
+          assetUrls: [
+            'https://gitee.com/owner/repo/releases/download/v1.0.0/source.zip',
+          ],
+        ),
+      ]);
+      await expectLater(
+        source.getLatestAPKDetails('https://gitee.com/owner/repo', {}),
+        throwsA(isA<NoAPKError>()),
+      );
+    });
+
+    test(
+      'falling back to older releases picks the newest one that has an APK',
+      () async {
+        final _FakeGitee source = _FakeGitee([
+          _release('v2.0.0', assetUrls: []),
+          _release(
+            'v1.9.0',
+            assetUrls: [
+              'https://gitee.com/owner/repo/releases/download/v1.9.0/app.apk',
+            ],
+          ),
+        ]);
+        final APKDetails details = await source.getLatestAPKDetails(
+          'https://gitee.com/owner/repo',
+          {'fallbackToOlderReleases': true},
+        );
+        expect(details.version, 'v1.9.0');
+      },
+    );
+
+    test('track-only apps use the tags endpoint and need no files', () async {
+      final _FakeGitee source = _FakeGitee(
+        const [],
+        tags: [
+          {
+            'name': 'v3.0.0',
+            'commit': {'sha': 'abc', 'date': '2026-11-25T09:00:00+08:00'},
+          },
+        ],
+      );
+      final APKDetails details = await source.getLatestAPKDetails(
+        'https://gitee.com/owner/repo',
+        {'trackOnly': true},
+      );
+      expect(details.version, 'v3.0.0');
+      expect(details.apkUrls, isEmpty);
+      expect(source.requested.single.path, endsWith('/tags'));
+      expect(details.releaseDate, DateTime.parse('2026-11-25T09:00:00+08:00'));
+    });
+
+    test('an empty release list raises NoReleasesError', () async {
+      final _FakeGitee source = _FakeGitee(const []);
+      await expectLater(
+        source.getLatestAPKDetails('https://gitee.com/owner/repo', {}),
+        throwsA(isA<NoReleasesError>()),
+      );
+    });
+  });
+
+  group('search', () {
+    test(
+      'returns nothing without a token instead of calling the API',
+      () async {
+        final _FakeGitee source = _FakeGitee(const []);
+        expect(await source.searchWithDetails('obtainium'), isEmpty);
+        expect(source.requested, isEmpty);
+      },
+    );
+  });
+
+  group('registration', () {
+    test('the source is offered next to the other Git hosts', () {
+      final SourceProvider provider = SourceProvider();
+      final List<String> names = provider.sourceTemplates
+          .map((source) => source.name)
+          .toList();
+      expect(names, contains('Gitee'));
+      final int giteeIndex = names.indexOf('Gitee');
+      expect(names[giteeIndex - 1], 'Forgejo');
+      expect(names[giteeIndex + 1], 'GitHub');
+    });
+
+    test('gitee.com and the class name map to the bundled logo', () {
+      expect(
+        storeSourceAssetPathForHost('gitee.com'),
+        StoreSourceIconPaths.gitee,
+      );
+      expect(
+        storeSourceAssetPathForHost('www.gitee.com'),
+        StoreSourceIconPaths.gitee,
+      );
+      expect(
+        storeSourceAssetPathForClassName('Gitee'),
+        StoreSourceIconPaths.gitee,
+      );
+    });
+  });
+}

@@ -23,6 +23,7 @@ import 'package:obtainium/app_sources/direct_apk_link.dart';
 import 'package:obtainium/app_sources/farsroid.dart';
 import 'package:obtainium/app_sources/fdroid.dart';
 import 'package:obtainium/app_sources/fdroidrepo.dart';
+import 'package:obtainium/app_sources/gitee.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/app_sources/githubstars.dart';
 import 'package:obtainium/app_sources/gitlab.dart';
@@ -192,6 +193,7 @@ class SourceProvider {
     () => FDroid(), // "F-Droid official"
     () => FDroidRepo(), // "F-Droid third-party repo"
     () => Forgejo(), // Forgejo instances other than Codeberg.org
+    () => Gitee(), // "Gitee"
     () => GitHub(),
     () => GitLab(),
     () => HuaweiAppGallery(), // "Huawei AppGallery"

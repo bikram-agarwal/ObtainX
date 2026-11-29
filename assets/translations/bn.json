@@ -21,6 +21,7 @@
     "alwaysUsePhoneLayout": "সর্বদা ফোন লেআউট ব্যবহার করুন",
     "and": "এবং",
     "andNMoreErrors": {
+    "giteeTokenLabel": "Gitee অ্যাক্সেস টোকেন",
         "one": "…এবং আরও {}টি ত্রুটি",
         "other": "…এবং আরও {}টি ত্রুটি"
     },

@@ -896,6 +896,7 @@
     "enableCertificatePinningHelp": "連線至 GitHub、GitLab、Codeberg 和 RuStore 時，僅接受這些網站所用憑證授權單位簽發的憑證（ObtainX 已內建這些憑證）。這可防止偽造憑證攔截您的權杖或下載，但若其中某個網站更換了憑證授權單位，此功能將失效，直到 ObtainX 更新為止。",
     "expectedSigningCertHash": "預期的憑證雜湊",
     "forgejoTokenLabel": "Forgejo 存取權杖",
+    "giteeTokenLabel": "Gitee 存取權杖",
     "globalApkFilterRegEx": "全域 APK 篩選正規表示式",
     "skipBulkUpdateConfirmation": "略過更新/安裝確認對話方塊",
     "huaweiAppGalleryApiError": "無法從華為應用程式商店 API 取得應用程式詳細資料",

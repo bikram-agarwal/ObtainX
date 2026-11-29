@@ -852,6 +852,7 @@
     "enableCertificatePinning": "Enable certificate pinning",
     "expectedSigningCertHash": "Förväntad hashsumma för certifikat",
     "forgejoTokenLabel": "Forgejo access token",
+    "giteeTokenLabel": "Gitee-åtkomsttoken",
     "globalApkFilterRegEx": "Global APK filter regex",
     "skipBulkUpdateConfirmation": "Skip update/install confirmation dialog",
     "huaweiAppGalleryApiError": "Could not get app details from the Huawei AppGallery API",
