@@ -39,10 +39,11 @@ Map<String, dynamic> _release(
 /// Answers the release/tag endpoints from a fixed list so the parsing logic
 /// can be exercised without network access.
 class _FakeGitee extends Gitee {
-  _FakeGitee(this.releases, {this.tags = const []});
+  _FakeGitee(this.releases, {this.tags = const [], this.latest});
 
   final List<Map<String, dynamic>> releases;
   final List<Map<String, dynamic>> tags;
+  final Map<String, dynamic>? latest;
   final List<Uri> requested = <Uri>[];
 
   @override
@@ -63,6 +64,9 @@ class _FakeGitee extends Gitee {
     );
     if (uri.path.endsWith('/tags')) {
       return json(tags);
+    }
+    if (uri.path.endsWith('/releases/latest')) {
+      return json(latest ?? {});
     }
     return json(releases);
   }
@@ -306,6 +310,170 @@ void main() {
       expect(details.releaseDate, DateTime.parse('2026-11-25T09:00:00+08:00'));
     });
 
+    test('prereleases are skipped unless they are included', () async {
+      final Map<String, dynamic> stable = _release(
+        'v1.0.0',
+        assetUrls: [
+          'https://gitee.com/owner/repo/releases/download/v1.0.0/app.apk',
+        ],
+      );
+      final Map<String, dynamic> beta = {
+        ..._release(
+          'v1.1.0-beta',
+          assetUrls: [
+            'https://gitee.com/owner/repo/releases/download/v1.1.0-beta/app.apk',
+          ],
+        ),
+        'prerelease': true,
+        'created_at': '2026-11-25T10:00:00+08:00',
+      };
+      expect(
+        (await _FakeGitee([
+          beta,
+          stable,
+        ]).getLatestAPKDetails('https://gitee.com/owner/repo', {})).version,
+        'v1.0.0',
+      );
+      expect(
+        (await _FakeGitee([beta, stable]).getLatestAPKDetails(
+          'https://gitee.com/owner/repo',
+          {'includePrereleases': true},
+        )).version,
+        'v1.1.0-beta',
+      );
+    });
+
+    test('release title and notes filters can be inverted', () async {
+      final List<Map<String, dynamic>> releases = [
+        _release(
+          'v2.0.0',
+          body: 'Nightly build.',
+          assetUrls: [
+            'https://gitee.com/owner/repo/releases/download/v2.0.0/app.apk',
+          ],
+        ),
+        _release(
+          'v1.0.0',
+          body: 'Stable.',
+          assetUrls: [
+            'https://gitee.com/owner/repo/releases/download/v1.0.0/app.apk',
+          ],
+        ),
+      ];
+      // The title filter keeps only the matching release by default...
+      expect(
+        (await _FakeGitee(releases).getLatestAPKDetails(
+          'https://gitee.com/owner/repo',
+          {'filterReleaseTitlesByRegEx': 'v2'},
+        )).version,
+        'v2.0.0',
+      );
+      // ...and inverting it drops the match instead.
+      expect(
+        (await _FakeGitee(releases).getLatestAPKDetails(
+          'https://gitee.com/owner/repo',
+          {
+            'filterReleaseTitlesByRegEx': 'v2',
+            'invertReleaseTitlesFilter': true,
+          },
+        )).version,
+        'v1.0.0',
+      );
+      // Notes are filtered the same way.
+      expect(
+        (await _FakeGitee(releases).getLatestAPKDetails(
+          'https://gitee.com/owner/repo',
+          {'filterReleaseNotesByRegEx': 'Stable'},
+        )).version,
+        'v1.0.0',
+      );
+    });
+
+    test('sorting by date or name orders the selection', () async {
+      final List<Map<String, dynamic>> releases = [
+        _release(
+          'v1.9.0',
+          createdAt: '2026-11-10T10:00:00+08:00',
+          assetUrls: [
+            'https://gitee.com/owner/repo/releases/download/v1.9.0/app.apk',
+          ],
+        ),
+        _release(
+          'v1.10.0',
+          createdAt: '2026-11-01T10:00:00+08:00',
+          assetUrls: [
+            'https://gitee.com/owner/repo/releases/download/v1.10.0/app.apk',
+          ],
+        ),
+      ];
+      // Date order puts the November 10 release first even though the API
+      // listed it first anyway; name order understands v1.10 > v1.9.
+      expect(
+        (await _FakeGitee(releases).getLatestAPKDetails(
+          'https://gitee.com/owner/repo',
+          {'sortMethodChoice': 'date'},
+        )).version,
+        'v1.9.0',
+      );
+      expect(
+        (await _FakeGitee(releases).getLatestAPKDetails(
+          'https://gitee.com/owner/repo',
+          {'sortMethodChoice': 'smartname'},
+        )).version,
+        'v1.10.0',
+      );
+    });
+
+    test('verifyLatestTag adds the API latest release to the list', () async {
+      final _FakeGitee source = _FakeGitee(
+        [
+          _release(
+            'v1.0.0',
+            assetUrls: [
+              'https://gitee.com/owner/repo/releases/download/v1.0.0/app.apk',
+            ],
+          ),
+        ],
+        latest: _release(
+          'v3.0.0',
+          createdAt: '2026-11-27T10:00:00+08:00',
+          assetUrls: [
+            'https://gitee.com/owner/repo/releases/download/v3.0.0/app.apk',
+          ],
+        ),
+      );
+      final APKDetails details = await source.getLatestAPKDetails(
+        'https://gitee.com/owner/repo',
+        {'verifyLatestTag': true},
+      );
+      expect(details.version, 'v3.0.0');
+      expect(source.requested.last.path, endsWith('/releases/latest'));
+    });
+
+    test('version string sources pick the title or the asset name', () async {
+      final Map<String, dynamic> release = _release(
+        'v1.0.0',
+        assetUrls: [
+          'https://gitee.com/owner/repo/releases/download/v1.0.0/ObtainX-1.0.0.apk',
+        ],
+      );
+      final Map<String, dynamic> named = {...release, 'name': 'Release 1.0'};
+      final _FakeGitee source = _FakeGitee([named]);
+      expect(
+        (await source.getLatestAPKDetails('https://gitee.com/owner/repo', {
+          'releaseTitleAsVersion': true,
+        })).version,
+        'Release 1.0',
+      );
+      expect(
+        (await _FakeGitee([named]).getLatestAPKDetails(
+          'https://gitee.com/owner/repo',
+          {'extractVersionFromAssetName': true},
+        )).version,
+        'ObtainX-1.0.0.apk',
+      );
+    });
+
     test('an empty release list raises NoReleasesError', () async {
       final _FakeGitee source = _FakeGitee(const []);
       await expectLater(
@@ -336,6 +504,36 @@ void main() {
       final int giteeIndex = names.indexOf('Gitee');
       expect(names[giteeIndex - 1], 'Forgejo');
       expect(names[giteeIndex + 1], 'GitHub');
+    });
+
+    test('the options mirror the GitHub source', () {
+      final Gitee source = Gitee();
+      final Set<String> keys = source
+          .additionalSourceAppSpecificSettingFormItems
+          .expand((row) => row)
+          .map((item) => item.key)
+          .toSet();
+      expect(
+        keys,
+        containsAll(<String>[
+          'includePrereleases',
+          'verifyLatestTag',
+          'fallbackToOlderReleases',
+          'filterReleaseTitlesByRegEx',
+          'filterReleaseNotesByRegEx',
+          'sortMethodChoice',
+        ]),
+      );
+      // Release title, asset name and release date are all offered as
+      // alternate version strings.
+      expect(
+        source.versionStringSourceOptions.map((e) => e.key),
+        containsAll(<String>['releaseTitle', 'assetName', 'releaseDate']),
+      );
+      expect(
+        source.searchQuerySettingFormItems.map((item) => item.key),
+        contains('minStarCount'),
+      );
     });
 
     test('gitee.com and the class name map to the bundled logo', () {

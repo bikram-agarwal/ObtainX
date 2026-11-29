@@ -37,6 +37,10 @@ class Gitee extends AppSource {
     // Same deal as GitHub: read the app id out of the repo rather than making
     // the user download an APK first. Optional because it is a guess.
     appIdInferIsOptional = true;
+    // Tag, release title and asset file name are all available from the API,
+    // so the unified version-string dropdown offers each of them.
+    showReleaseTitleAsVersionToggle = true;
+    showExtractVersionFromAssetNameToggle = true;
   }
 
   /// Gitee serves raw file contents at `/{owner}/{repo}/raw/{ref}/{path}`.
@@ -80,7 +84,71 @@ class Gitee extends AppSource {
   @override
   List<List<GeneratedFormItem>>
   get additionalSourceAppSpecificSettingFormItems => [
+    [
+      GeneratedFormSwitch(
+        'includePrereleases',
+        label: tr('includePrereleases'),
+        value: false,
+        turnsOffKeys: const ['verifyLatestTag'],
+      ),
+    ],
+    // Gitee publishes a "latest release" endpoint of its own, so this check
+    // works the same way it does on GitHub.
+    [
+      GeneratedFormSwitch(
+        'verifyLatestTag',
+        label: tr('verifyLatestTag'),
+        turnsOffKeys: const ['includePrereleases'],
+      ),
+    ],
     AppSource.fallbackToOlderReleasesFormItem,
+    [
+      GeneratedFormTextField(
+        'filterReleaseTitlesByRegEx',
+        label: tr('filterReleaseTitlesByRegEx'),
+        required: false,
+        invertToggleKey: 'invertReleaseTitlesFilter',
+        invertToggleTooltip:
+            '${tr('invertRegEx')} (${tr('filterReleaseTitlesByRegEx')})',
+        additionalValidators: [
+          (value) {
+            return regExValidator(value);
+          },
+        ],
+      ),
+    ],
+    [
+      GeneratedFormTextField(
+        'filterReleaseNotesByRegEx',
+        label: tr('filterReleaseNotesByRegEx'),
+        required: false,
+        invertToggleKey: 'invertReleaseNotesFilter',
+        invertToggleTooltip:
+            '${tr('invertRegEx')} (${tr('filterReleaseNotesByRegEx')})',
+        additionalValidators: [
+          (value) {
+            return regExValidator(value);
+          },
+        ],
+      ),
+    ],
+    [
+      GeneratedFormDropdown(
+        'sortMethodChoice',
+        [
+          MapEntry('date', tr('releaseDate')),
+          MapEntry('smartname', tr('smartname')),
+          MapEntry('none', tr('none')),
+          MapEntry(
+            'smartname-datefallback',
+            '${tr('smartname')} x ${tr('releaseDate')}',
+          ),
+          MapEntry('name', tr('name')),
+        ],
+        label: tr('sortMethod'),
+        value: 'date',
+      ),
+    ],
   ];
 
   @override
@@ -165,6 +233,25 @@ class Gitee extends AppSource {
   }
 
   @override
+  List<GeneratedFormItem> get searchQuerySettingFormItems => [
+    GeneratedFormTextField(
+      'minStarCount',
+      label: tr('minStarCount'),
+      value: '0',
+      additionalValidators: [
+        (value) {
+          try {
+            int.parse(value ?? '0');
+          } catch (e) {
+            return tr('invalidInput');
+          }
+          return null;
+        },
+      ],
+    ),
+  ];
+
+  @override
   Future<Map<String, SearchResultDetails>> searchWithDetails(
     String query, {
     Map<String, dynamic> querySettings = const {},
@@ -182,11 +269,16 @@ class Gitee extends AppSource {
     if (res.statusCode != 200) return {};
     final dynamic decoded = jsonDecode(res.body);
     if (decoded is! List) return {};
+    final int minStarCount =
+        int.tryParse(querySettings['minStarCount']?.toString() ?? '0') ?? 0;
     final Map<String, SearchResultDetails> results = {};
     for (final dynamic item in decoded) {
       if (item is! Map<String, dynamic>) continue;
       final String? fullName = item['full_name']?.toString();
       if (fullName == null || fullName.isEmpty) continue;
+      final int starCount =
+          AppSource.parseSearchStarCount(item['stargazers_count']) ?? 0;
+      if (starCount < minStarCount) continue;
       results['https://${hosts[0]}/$fullName'] = SearchResultDetails(
         subtitleLines: [
           item['human_name'] ?? fullName,
@@ -206,6 +298,122 @@ class Gitee extends AppSource {
     await searchWithDetails(query, querySettings: querySettings),
   );
 
+  /// A release that carries no APK, counted so update health can report how
+  /// many newer releases a filter skipped.
+  static String? _usableFilter(dynamic value) {
+    final String filter = value?.toString().trim() ?? '';
+    return filter.isEmpty ? null : filter;
+  }
+
+  static String _versionOf(dynamic entry) {
+    if (entry is! Map) return '';
+    return ((entry['tag_name'] ?? entry['name'])?.toString() ?? '').trim();
+  }
+
+  static String _titleOf(dynamic entry) {
+    if (entry is! Map) return '';
+    final String title = (entry['name']?.toString() ?? '').trim();
+    return title.isEmpty ? _versionOf(entry) : title;
+  }
+
+  static DateTime? _releaseDateOf(dynamic entry) {
+    if (entry is! Map) return null;
+    final String? raw =
+        entry['created_at']?.toString() ??
+        (entry['commit'] is Map ? entry['commit']['date']?.toString() : null);
+    return raw == null ? null : DateTime.tryParse(raw);
+  }
+
+  static int _compareVersionText(String first, String second) =>
+      compareVersionsByNumericSegments(first, second) ??
+      first.toLowerCase().compareTo(second.toLowerCase());
+
+  /// Releases ordered oldest first, so reversing gives the usual newest-first
+  /// order and the comparison stays in one place.
+  static List<dynamic> _sortedOldestFirst(
+    List<dynamic> releases,
+    String sortMethod,
+  ) {
+    final List<dynamic> ordered = releases.toList();
+    final DateTime epoch = DateTime.fromMillisecondsSinceEpoch(0);
+    ordered.sort((a, b) {
+      switch (sortMethod) {
+        case 'name':
+          return _titleOf(a).toLowerCase().compareTo(_titleOf(b).toLowerCase());
+        case 'smartname':
+          return _compareVersionText(_versionOf(a), _versionOf(b));
+        case 'smartname-datefallback':
+          final int byName = _compareVersionText(_versionOf(a), _versionOf(b));
+          if (byName != 0) return byName;
+          return (_releaseDateOf(a) ?? epoch).compareTo(
+            _releaseDateOf(b) ?? epoch,
+          );
+        default:
+          return (_releaseDateOf(a) ?? epoch).compareTo(
+            _releaseDateOf(b) ?? epoch,
+          );
+      }
+    });
+    return ordered;
+  }
+
+  static List<MapEntry<String, String>> _apkUrlsOf(dynamic entry) {
+    final List<MapEntry<String, String>> apkUrls = [];
+    for (final dynamic asset in entry['assets'] as List<dynamic>? ?? []) {
+      if (asset is! Map<String, dynamic>) continue;
+      final String name = asset['name']?.toString() ?? '';
+      final String url = asset['browser_download_url']?.toString() ?? '';
+      if (url.isEmpty) continue;
+      if (!AppSource.isApkOrContainerFile(name) &&
+          !AppSource.isApkOrContainerFile(url)) {
+        continue;
+      }
+      apkUrls.add(MapEntry(name.isEmpty ? url.split('/').last : name, url));
+    }
+
+    // Gitee release bodies carry markdown links to attached files, which the
+    // API does not list as assets.
+    final String body = entry['body']?.toString() ?? '';
+    for (final RegExpMatch match in RegExp(
+      r'\]\((https?://[^)\s]+)\)',
+    ).allMatches(body)) {
+      final String link = match.group(1)!;
+      if (!AppSource.isApkOrContainerFile(link)) continue;
+      if (apkUrls.any((MapEntry<String, String> e) => e.value == link)) {
+        continue;
+      }
+      apkUrls.add(MapEntry(_fileNameFromUrl(link), link));
+    }
+    return apkUrls;
+  }
+
+  Future<List<dynamic>> _fetchReleaseList(
+    String url,
+    Map<String, dynamic> additionalSettings,
+  ) async {
+    final Response res = await sourceRequest(url, additionalSettings);
+    ensureHttpSuccess(res);
+    final dynamic decoded = jsonDecode(res.body);
+    if (decoded is! List) throw NoReleasesError();
+    return decoded;
+  }
+
+  /// The repository's latest published release, or null when the request fails
+  /// (a repository without one answers 404, which is not worth failing over).
+  Future<dynamic> _fetchLatestRelease(
+    String url,
+    Map<String, dynamic> additionalSettings,
+  ) async {
+    try {
+      final Response res = await sourceRequest(url, additionalSettings);
+      if (res.statusCode != 200) return null;
+      final dynamic decoded = jsonDecode(res.body);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Future<APKDetails> getLatestAPKDetails(
     String standardUrl,
@@ -215,104 +423,122 @@ class Gitee extends AppSource {
       final AppNames names = getAppNames(standardUrl);
       final String? token = await tokenIfAny(additionalSettings);
       final String auth = token == null ? '' : 'access_token=$token&';
+      final String repoPath =
+          '${Uri.encodeComponent(names.author)}'
+          '/${Uri.encodeComponent(names.name)}';
+      final String repoUrl = '$apiBase/repos/$repoPath';
       final bool trackOnly = additionalSettings['trackOnly'] == true;
-      final String endpoint = trackOnly ? 'tags' : 'releases';
-
-      final Response res = await sourceRequest(
-        '$apiBase/repos/${Uri.encodeComponent(names.author)}'
-        '/${Uri.encodeComponent(names.name)}/$endpoint?${auth}per_page=100',
-        additionalSettings,
+      final bool includePrereleases =
+          additionalSettings['includePrereleases'] == true;
+      final bool fallbackToOlderReleases =
+          additionalSettings['fallbackToOlderReleases'] == true;
+      final String? titleFilter = _usableFilter(
+        additionalSettings['filterReleaseTitlesByRegEx'],
       );
-      ensureHttpSuccess(res);
-      final dynamic decoded = jsonDecode(res.body);
-      if (decoded is! List) throw NoReleasesError();
-
-      final List<String> rawReleaseTitleCandidates = <String>[];
-      List<APKDetails> apkDetailsList = [];
-      for (final dynamic entry in decoded) {
-        if (entry is! Map<String, dynamic>) continue;
-        final String? rawVersion = (entry['tag_name'] ?? entry['name'])
-            ?.toString()
-            .trim();
-        if (rawVersion == null || rawVersion.isEmpty) continue;
-        if (!rawReleaseTitleCandidates.contains(rawVersion)) {
-          rawReleaseTitleCandidates.add(rawVersion);
-        }
-
-        final List<MapEntry<String, String>> apkUrls = [];
-        for (final dynamic asset in entry['assets'] as List<dynamic>? ?? []) {
-          if (asset is! Map<String, dynamic>) continue;
-          final String name = asset['name']?.toString() ?? '';
-          final String url = asset['browser_download_url']?.toString() ?? '';
-          if (url.isEmpty) continue;
-          if (!AppSource.isApkOrContainerFile(name) &&
-              !AppSource.isApkOrContainerFile(url)) {
-            continue;
-          }
-          apkUrls.add(MapEntry(name.isEmpty ? url.split('/').last : name, url));
-        }
-
-        // Gitee release bodies carry markdown links to attached files, which
-        // the API does not list as assets.
-        final String body = entry['body']?.toString() ?? '';
-        for (final RegExpMatch match in RegExp(
-          r'\]\((https?://[^)\s]+)\)',
-        ).allMatches(body)) {
-          final String link = match.group(1)!;
-          if (!AppSource.isApkOrContainerFile(link)) continue;
-          final String fileName = _fileNameFromUrl(link);
-          if (apkUrls.any((MapEntry<String, String> e) => e.value == link)) {
-            continue;
-          }
-          apkUrls.add(MapEntry(fileName, link));
-        }
-
-        final String? releaseDateString =
-            entry['created_at']?.toString() ??
-            entry['commit']?['date']?.toString();
-        final DateTime? releaseDate = releaseDateString == null
-            ? null
-            : DateTime.tryParse(releaseDateString);
-        final String trimmedBody = body.trim();
-        apkDetailsList.add(
-          APKDetails(
-            rawVersion,
-            apkUrls,
-            names,
-            releaseDate: releaseDate,
-            changeLog: trimmedBody.isEmpty ? null : trimmedBody,
-            rawReleaseTitleCandidates: rawReleaseTitleCandidates,
-          ),
-        );
-      }
-      if (apkDetailsList.isEmpty) throw NoReleasesError();
-
-      // Prefer the newest release old enough for the minimum update age; if
-      // none is, keep the newest so the provider can suppress it until it ages.
+      final String? notesFilter = _usableFilter(
+        additionalSettings['filterReleaseNotesByRegEx'],
+      );
+      final bool invertTitleFilter =
+          additionalSettings['invertReleaseTitlesFilter'] == true;
+      final bool invertNotesFilter =
+          additionalSettings['invertReleaseNotesFilter'] == true;
+      final String sortMethod =
+          additionalSettings['sortMethodChoice']?.toString() ?? 'date';
       final int minAgeDays = await effectiveMinUpdateAgeDays(
         additionalSettings,
       );
-      if (minAgeDays > 0) {
-        final eligible = apkDetailsList
-            .where((e) => !isReleaseTooYoung(e.releaseDate, minAgeDays))
-            .toList();
-        if (eligible.isNotEmpty) apkDetailsList = eligible;
+
+      List<dynamic> releases = await _fetchReleaseList(
+        '$repoUrl/${trackOnly ? 'tags' : 'releases'}?${auth}per_page=100',
+        additionalSettings,
+      );
+      if (!trackOnly && additionalSettings['verifyLatestTag'] == true) {
+        final dynamic latest = await _fetchLatestRelease(
+          '$repoUrl/releases/latest?$auth',
+          additionalSettings,
+        );
+        final String latestTag = _versionOf(latest);
+        if (latestTag.isNotEmpty &&
+            !releases.any((e) => _versionOf(e) == latestTag)) {
+          releases = [latest, ...releases];
+        }
+      }
+      if (sortMethod != 'none') {
+        releases = _sortedOldestFirst(releases, sortMethod).reversed.toList();
       }
 
-      var finalResult = apkDetailsList.first;
-      final bool fallbackToOlderReleases =
-          additionalSettings['fallbackToOlderReleases'] == true;
-      if (finalResult.apkUrls.isEmpty &&
-          fallbackToOlderReleases &&
-          !trackOnly) {
-        final withApks = apkDetailsList
-            .where((e) => e.apkUrls.isNotEmpty)
-            .toList();
-        if (withApks.isEmpty) throw NoReleasesError();
-        finalResult = withApks.first;
+      final List<String> rawReleaseTitleCandidates = <String>[];
+      APKDetails? firstSeenTooYoung;
+      int filteredOut = 0;
+      for (final dynamic entry in releases) {
+        if (entry is! Map<String, dynamic>) continue;
+        final String rawVersion = _versionOf(entry);
+        if (rawVersion.isEmpty) continue;
+        final String title = _titleOf(entry);
+        if (!rawReleaseTitleCandidates.contains(title)) {
+          rawReleaseTitleCandidates.add(title);
+        }
+        if (!includePrereleases && entry['prerelease'] == true) continue;
+        if (titleFilter != null &&
+            !passesRegExFilter(
+              RegExp(titleFilter),
+              title,
+              invert: invertTitleFilter,
+            )) {
+          filteredOut++;
+          continue;
+        }
+        final String body = entry['body']?.toString() ?? '';
+        final String trimmedBody = body.trim();
+        if (notesFilter != null &&
+            !passesRegExFilter(
+              RegExp(notesFilter),
+              trimmedBody,
+              invert: invertNotesFilter,
+            )) {
+          filteredOut++;
+          continue;
+        }
+
+        final List<MapEntry<String, String>> apkUrls = _apkUrlsOf(entry);
+        if (apkUrls.isEmpty && !trackOnly) {
+          // Without falling back to older releases, a release that carries no
+          // APK is an error rather than something to pass over (GitHub's rule).
+          if (!fallbackToOlderReleases) throw NoAPKError();
+          filteredOut++;
+          continue;
+        }
+
+        String version = rawVersion;
+        if (!trackOnly &&
+            additionalSettings['extractVersionFromAssetName'] == true) {
+          if (apkUrls.isEmpty) throw NoVersionError();
+          version = apkUrls.last.key;
+        } else if (additionalSettings['releaseTitleAsVersion'] == true) {
+          version = title;
+        }
+
+        final APKDetails details = APKDetails(
+          version,
+          apkUrls,
+          names,
+          releaseDate: _releaseDateOf(entry),
+          changeLog: trimmedBody.isEmpty ? null : trimmedBody,
+          rawReleaseTitleCandidates: rawReleaseTitleCandidates,
+          newerReleasesFilteredOut: filteredOut,
+        );
+        if (minAgeDays > 0 &&
+            isReleaseTooYoung(details.releaseDate, minAgeDays)) {
+          // Keep the newest too-young release so the provider can hold it back
+          // until it ages instead of failing the check.
+          firstSeenTooYoung ??= details;
+          continue;
+        }
+        return details;
       }
-      if (finalResult.apkUrls.isEmpty && !trackOnly) throw NoAPKError();
-      return finalResult;
+      if (firstSeenTooYoung != null) return firstSeenTooYoung;
+      if (releases.isEmpty) throw NoReleasesError();
+      throw NoAPKError();
     } catch (e) {
       rethrowOrWrapError(e);
     }
