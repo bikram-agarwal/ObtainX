@@ -54,10 +54,17 @@ class _FakeGitee extends Gitee {
   }) async {
     final Uri uri = Uri.parse(url);
     requested.add(uri);
+    // Real responses are UTF-8; a bare Response() would encode the body as
+    // Latin-1 and reject any non-ASCII release note.
+    Response json(Object body) => Response.bytes(
+      utf8.encode(jsonEncode(body)),
+      200,
+      headers: const {'content-type': 'application/json; charset=utf-8'},
+    );
     if (uri.path.endsWith('/tags')) {
-      return Response(jsonEncode(tags), 200);
+      return json(tags);
     }
-    return Response(jsonEncode(releases), 200);
+    return json(releases);
   }
 }
 
@@ -222,6 +229,27 @@ void main() {
       );
       expect(details.apkUrls.single.value, contains('attach_files'));
     });
+
+    test(
+      'a stray percent sign in a body link does not break parsing',
+      () async {
+        final _FakeGitee source = _FakeGitee([
+          _release(
+            'v1.0.0',
+            body: 'Download [here](https://gitee.com/owner/repo/attach_files/1/download/100%防丢.apk).',
+          ),
+        ]);
+        final APKDetails details = await source.getLatestAPKDetails(
+          'https://gitee.com/owner/repo',
+          {},
+        );
+        expect(details.apkUrls.single.key, '100%防丢.apk');
+        expect(
+          details.apkUrls.single.value,
+          'https://gitee.com/owner/repo/attach_files/1/download/100%防丢.apk',
+        );
+      },
+    );
 
     test('a release without any APK raises NoAPKError', () async {
       final _FakeGitee source = _FakeGitee([

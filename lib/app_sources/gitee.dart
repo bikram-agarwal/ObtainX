@@ -116,8 +116,27 @@ class Gitee extends AppSource {
   ) async {
     final String? token = await tokenIfAny(additionalSettings);
     if (token == null || token.isEmpty) return assetUrl;
-    final String separator = Uri.parse(assetUrl).query.isEmpty ? '?' : '&';
+    // The asset URL comes straight from the release payload, so look for the
+    // query separator in the string instead of parsing it: a file name may
+    // carry characters Uri.parse workarounds cannot be trusted with.
+    final String separator = assetUrl.contains('?') ? '&' : '?';
     return '$assetUrl${separator}access_token=$token';
+  }
+
+  /// The last path segment of [url], decoded when possible.
+  ///
+  /// Release notes carry links whose file names mix raw non-ASCII text with
+  /// percent escapes (".../100%防丢.apk"), which makes [Uri.decodeComponent]
+  /// throw; the raw segment is a perfectly good display name in that case.
+  static String _fileNameFromUrl(String url) {
+    final String path = url.split('#').first.split('?').first;
+    final String raw = path.split('/').last;
+    if (raw.isEmpty) return url;
+    try {
+      return Uri.decodeComponent(raw);
+    } catch (_) {
+      return raw;
+    }
   }
 
   /// The owner and repository of [standardUrl], as the API addresses them.
@@ -241,7 +260,7 @@ class Gitee extends AppSource {
         ).allMatches(body)) {
           final String link = match.group(1)!;
           if (!AppSource.isApkOrContainerFile(link)) continue;
-          final String fileName = Uri.parse(link).pathSegments.last;
+          final String fileName = _fileNameFromUrl(link);
           if (apkUrls.any((MapEntry<String, String> e) => e.value == link)) {
             continue;
           }
