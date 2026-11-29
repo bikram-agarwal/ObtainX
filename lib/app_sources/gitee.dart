@@ -4,22 +4,37 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:http/http.dart' show Response;
+import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/app_sources/gradle_app_id.dart';
 import 'package:obtainium/components/generated_form_model.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/providers/logs_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
-import 'package:obtainium/utils/min_update_age.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Gitee (gitee.com), the Chinese code host.
 ///
-/// Uses API v5, which mirrors GitHub's release shape closely: a release list
-/// with a `tag_name`, a `body` and `assets` entries carrying `name` +
-/// `browser_download_url`. The API's own assets often include the repo's
-/// source archives, so APK detection goes through the usual
-/// [AppSource.isApkOrContainerFile] check; release bodies additionally carry
-/// `attach_files/...` links, which Gitee does not expose as assets.
+/// API v5 is GitHub-shaped: releases carry `tag_name`, `name`, `body`,
+/// `prerelease` and `created_at`, and each asset carries `name` +
+/// `browser_download_url`. That is close enough that release fetching,
+/// sorting, filtering, the prerelease / `verifyLatestTag` / minimum-age
+/// handling and version-string selection are delegated to [GitHub] (the same
+/// pattern [Codeberg] uses), instead of keeping a second copy of that pipeline
+/// here where it drifted from GitHub's: APK filters were not applied inside the
+/// release loop, `extractVersionFromAssetName` read an unfiltered asset name
+/// and `allAssetUrls` was dropped.
+///
+/// Only the genuinely Gitee-specific parts live here: `access_token`
+/// query-parameter auth (the API takes no bearer header), the `so.gitee.com`
+/// public search index, `raw/HEAD` Gradle app-id inference and URL
+/// standardisation. Release entries are normalised into GitHub's shape by
+/// [_normalizeRelease] before the delegate sees them, including the markdown
+/// `attach_files/...` links that Gitee does not expose as assets.
+///
+/// gitee.com is not one of the built-in pinned hosts: certificate pinning does not
+/// cover it, so the "Enable certificate pinning" switch has no effect on
+/// requests made by this source.
 ///
 /// Tag-list-only apps ([trackOnly]) use the `tags` endpoint, which has no
 /// releases or files.
@@ -44,6 +59,21 @@ class Gitee extends AppSource {
   static const String searchIndexBase = 'https://so.gitee.com/v1';
   static const String _searchIndexWidget = 'wong1slagnlmzwvsu5ya';
   static const int _searchIndexQueryId = 1048;
+
+  /// Options inherited from the delegated [GitHub] implementation that mean
+  /// nothing on Gitee: GitHub-only request plumbing (the token travels in a
+  /// query parameter here), draft releases (API v5 has none), asset timestamps
+  /// (Gitee assets carry no `updated_at`) and the commit-SHA and
+  /// build-attestation features.
+  static const List<String> _githubOnlySettingKeys = [
+    'GHReqPrefix',
+    'GHReqPrefixUseToken',
+    'checkRepoRename',
+    'includeDrafts',
+    'useLatestAssetDateAsReleaseDate',
+    'releaseCommitShaAsVersion',
+    GitHub.buildVerificationModeKey,
+  ];
 
   static String? tokenFingerprint(String? token) {
     final String trimmed = token?.trim() ?? '';
@@ -115,7 +145,12 @@ class Gitee extends AppSource {
     }
   }
 
-  Gitee() {
+  late final GitHub _gh;
+
+  /// [apiHelper] stands in for the GitHub adapter that parses Gitee's
+  /// GitHub-shaped releases, for tests.
+  Gitee({GitHub? apiHelper}) {
+    _gh = apiHelper ?? _GiteeDelegate(this);
     name = 'Gitee';
     hosts = ['gitee.com'];
     canSearch = true;
@@ -141,12 +176,11 @@ class Gitee extends AppSource {
     final String repoUrl = standardUrl.endsWith('/releases')
         ? standardUrl.substring(0, standardUrl.length - '/releases'.length)
         : standardUrl;
-    final String? token = await tokenIfAny(additionalSettings);
-    final String auth = token == null ? '' : '?access_token=$token';
     return inferAppIdFromGradleFiles(
       (String path) async {
+        // The token is added by [sourceRequest] for this host.
         final Response res = await sourceRequest(
-          '$repoUrl/raw/HEAD/$path$auth',
+          '$repoUrl/raw/HEAD/$path',
           additionalSettings,
         );
         if (res.statusCode != 200) return null;
@@ -166,79 +200,29 @@ class Gitee extends AppSource {
       label: tr('giteeTokenLabel'),
       password: true,
       required: false,
-      helpUrl: 'https://gitee.com/profile/personal_access_tokens',
+      helpUrl: tokenHelpUrl,
     ),
   ];
 
+  /// GitHub's options, minus the ones that mean nothing here (see
+  /// [_githubOnlySettingKeys]) — so a Gitee app gets the same prerelease,
+  /// `verifyLatestTag`, fallback, regex and sort controls as a GitHub app,
+  /// defined in one place.
   @override
   List<List<GeneratedFormItem>>
-  get additionalSourceAppSpecificSettingFormItems => [
-    [
-      GeneratedFormSwitch(
-        'includePrereleases',
-        label: tr('includePrereleases'),
-        value: false,
-        turnsOffKeys: const ['verifyLatestTag'],
-      ),
-    ],
-    // Gitee publishes a "latest release" endpoint of its own, so this check
-    // works the same way it does on GitHub.
-    [
-      GeneratedFormSwitch(
-        'verifyLatestTag',
-        label: tr('verifyLatestTag'),
-        turnsOffKeys: const ['includePrereleases'],
-      ),
-    ],
-    AppSource.fallbackToOlderReleasesFormItem,
-    [
-      GeneratedFormTextField(
-        'filterReleaseTitlesByRegEx',
-        label: tr('filterReleaseTitlesByRegEx'),
-        required: false,
-        invertToggleKey: 'invertReleaseTitlesFilter',
-        invertToggleTooltip:
-            '${tr('invertRegEx')} (${tr('filterReleaseTitlesByRegEx')})',
-        additionalValidators: [
-          (value) {
-            return regExValidator(value);
-          },
-        ],
-      ),
-    ],
-    [
-      GeneratedFormTextField(
-        'filterReleaseNotesByRegEx',
-        label: tr('filterReleaseNotesByRegEx'),
-        required: false,
-        invertToggleKey: 'invertReleaseNotesFilter',
-        invertToggleTooltip:
-            '${tr('invertRegEx')} (${tr('filterReleaseNotesByRegEx')})',
-        additionalValidators: [
-          (value) {
-            return regExValidator(value);
-          },
-        ],
-      ),
-    ],
-    [
-      GeneratedFormDropdown(
-        'sortMethodChoice',
-        [
-          MapEntry('date', tr('releaseDate')),
-          MapEntry('smartname', tr('smartname')),
-          MapEntry('none', tr('none')),
-          MapEntry(
-            'smartname-datefallback',
-            '${tr('smartname')} x ${tr('releaseDate')}',
-          ),
-          MapEntry('name', tr('name')),
-        ],
-        label: tr('sortMethod'),
-        value: 'date',
-      ),
-    ],
-  ];
+  get additionalSourceAppSpecificSettingFormItems => _gh
+      .additionalSourceAppSpecificSettingFormItems
+      .map(
+        (row) => row
+            .where((item) => !_githubOnlySettingKeys.contains(item.key))
+            .toList(),
+      )
+      .where((row) => row.isNotEmpty)
+      .toList();
+
+  @override
+  List<GeneratedFormItem> get searchQuerySettingFormItems =>
+      _gh.searchQuerySettingFormItems;
 
   @override
   String sourceSpecificStandardizeURL(
@@ -253,6 +237,85 @@ class Gitee extends AppSource {
   @override
   String? changeLogPageFromStandardUrl(String standardUrl) =>
       '$standardUrl/releases';
+
+  /// Owner and repository of [standardUrl], as GitHub's parser reads them.
+  /// Only the first two path segments count, so a stored `.../releases` URL
+  /// still names the repository.
+  AppNames getAppNames(String standardUrl) {
+    try {
+      final AppNames parsed = _gh.getAppNames(standardUrl);
+      final String repo = parsed.name.split('/').first;
+      if (parsed.author.isEmpty || repo.isEmpty) {
+        throw InvalidURLError(name)..url = standardUrl;
+      }
+      return AppNames(parsed.author, repo);
+    } catch (_) {
+      throw InvalidURLError(name)..url = standardUrl;
+    }
+  }
+
+  /// The saved token, read straight from prefs so every request does not pay
+  /// for a full settings initialisation.
+  Future<String?> tokenIfAny(Map<String, dynamic> additionalSettings) async {
+    final SettingsProvider settingsProvider = SettingsProvider()
+      ..prefs = await SharedPreferences.getInstance();
+    final sourceConfig = await getSourceConfigValues(
+      additionalSettings,
+      settingsProvider,
+    );
+    final String? creds = sourceConfig[tokenKey];
+    return creds != null && creds.trim().isNotEmpty ? creds.trim() : null;
+  }
+
+  /// Whether [url] is on gitee.com itself. The token is only for that host: a
+  /// release note can link an APK on an external mirror or CDN, which must
+  /// never receive it.
+  bool _isOwnHost(String url) {
+    final String? host = Uri.tryParse(url)?.host.toLowerCase();
+    if (host == null || host.isEmpty) return false;
+    final String own = hosts[0].toLowerCase();
+    return host == own || host == 'www.$own';
+  }
+
+  /// [url] with `access_token` attached, before any `#fragment` and without a
+  /// dangling separator when the query is empty.
+  static String _insertAccessToken(String url, String token) {
+    final String encoded = Uri.encodeQueryComponent(token.trim());
+    final int hash = url.indexOf('#');
+    final String base = hash < 0 ? url : url.substring(0, hash);
+    final String fragment = hash < 0 ? '' : url.substring(hash);
+    final String separator;
+    if (!base.contains('?')) {
+      separator = '?';
+    } else if (base.endsWith('?') || base.endsWith('&')) {
+      separator = '';
+    } else {
+      separator = '&';
+    }
+    return '$base${separator}access_token=$encoded$fragment';
+  }
+
+  /// Every request goes through here, so the token is attached in exactly one
+  /// place (and only for gitee.com URLs).
+  @override
+  Future<Response> sourceRequest(
+    String url,
+    Map<String, dynamic> additionalSettings, {
+    bool followRedirects = true,
+    Object? postBody,
+  }) async {
+    String target = url;
+    if (_isOwnHost(url)) {
+      final String? token = await tokenIfAny(additionalSettings);
+      if (token != null) target = _insertAccessToken(url, token);
+    }
+    return super.sourceRequest(
+      target,
+      additionalSettings,
+      followRedirects: followRedirects,
+      postBody: postBody,
+    );
+  }
 
   @override
   Future<Map<String, String>?> getRequestHeaders(
@@ -271,13 +334,13 @@ class Gitee extends AppSource {
     String standardUrl,
     Map<String, dynamic> additionalSettings,
   ) async {
+    if (!_isOwnHost(assetUrl)) {
+      // An external mirror or CDN link from a release body: no token for it.
+      return assetUrl;
+    }
     final String? token = await tokenIfAny(additionalSettings);
-    if (token == null || token.isEmpty) return assetUrl;
-    // The asset URL comes straight from the release payload, so look for the
-    // query separator in the string instead of parsing it: a file name may
-    // carry characters Uri.parse workarounds cannot be trusted with.
-    final String separator = assetUrl.contains('?') ? '&' : '?';
-    return '$assetUrl${separator}access_token=$token';
+    if (token == null) return assetUrl;
+    return _insertAccessToken(assetUrl, token);
   }
 
   /// The last path segment of [url], decoded when possible.
@@ -296,49 +359,222 @@ class Gitee extends AppSource {
     }
   }
 
-  /// The owner and repository of [standardUrl], as the API addresses them.
-  AppNames getAppNames(String standardUrl) {
-    final String path = standardUrl
-        .substring(standardUrl.indexOf('://') + 3)
-        .split('/')
-        .skip(1)
-        .join('/');
-    final List<String> segments = path.split('/');
-    if (segments.length < 2 || segments[0].isEmpty || segments[1].isEmpty) {
-      throw InvalidURLError(name)..url = standardUrl;
+  /// A Gitee API v5 release (or tag) entry rewritten into the shape [GitHub]
+  /// parses: `created_at` becomes `published_at`, the tag's `commit.date`
+  /// becomes `commit.created`, every asset points at its direct download URL,
+  /// and the markdown `attach_files/...` links in the body are folded into
+  /// `assets[]` (Gitee does not list them as assets, but they are the APK
+  /// people actually download).
+  static Map<String, dynamic>? _normalizeRelease(
+    dynamic entry, {
+    required bool includeZips,
+    required bool includeTarballs,
+  }) {
+    if (entry is! Map) return null;
+    final Map<String, dynamic> release = Map<String, dynamic>.from(entry);
+    final String? createdAt = entry['created_at']?.toString();
+    if (createdAt != null && release['published_at'] == null) {
+      release['published_at'] = createdAt;
     }
-    return AppNames(segments[0], segments[1]);
+    final dynamic commit = entry['commit'];
+    if (commit is Map) {
+      final String? date = commit['date']?.toString();
+      if (date != null) {
+        release['commit'] = <String, dynamic>{'created': date};
+      }
+    }
+
+    final List<dynamic> assets = <dynamic>[];
+    for (final dynamic asset
+        in release['assets'] as List<dynamic>? ?? const []) {
+      if (asset is! Map) continue;
+      final Map<String, dynamic> copy = Map<String, dynamic>.from(asset);
+      // GitHub's asset pick favours `url` for APK-named files; Gitee's `url`
+      // (when present) is an API endpoint, so point both fields at the direct
+      // download.
+      final String? download = copy['browser_download_url']?.toString();
+      if (download != null && download.isNotEmpty) {
+        copy['url'] = download;
+      }
+      assets.add(copy);
+    }
+
+    bool isPackage(String path) => AppSource.isApkOrContainerFile(
+      path,
+      includeArchives: includeZips,
+      includeTarballs: includeTarballs,
+    );
+
+    final Set<String> knownUrls = assets
+        .whereType<Map>()
+        .map((asset) => asset['browser_download_url']?.toString() ?? '')
+        .toSet();
+    final String body = release['body']?.toString() ?? '';
+    for (final RegExpMatch match in RegExp(
+      r'\]\((https?://[^)\s]+)\)',
+    ).allMatches(body)) {
+      final String link = match.group(1)!;
+      if (!isPackage(link) || knownUrls.contains(link)) continue;
+      knownUrls.add(link);
+      assets.add(<String, dynamic>{
+        'name': _fileNameFromUrl(link),
+        'browser_download_url': link,
+        'url': link,
+      });
+    }
+    release['assets'] = assets;
+    return release;
   }
 
-  Future<String?> tokenIfAny(Map<String, dynamic> additionalSettings) async {
-    final SettingsProvider settingsProvider = SettingsProvider();
-    await settingsProvider.initializeSettings();
-    final sourceConfig = await getSourceConfigValues(
-      additionalSettings,
-      settingsProvider,
-    );
-    final String? creds = sourceConfig[tokenKey];
-    return creds != null && creds.isNotEmpty ? creds : null;
+  Future<List<dynamic>> _fetchReleaseList(
+    String url,
+    Map<String, dynamic> additionalSettings,
+  ) async {
+    final Response res = await sourceRequest(url, additionalSettings);
+    ensureHttpSuccess(res);
+    final dynamic decoded = jsonDecode(res.body);
+    if (decoded is! List) throw NoReleasesError();
+    return decoded;
   }
+
+  /// [settings] without the GitHub-only keys, for the delegate.
+  Map<String, dynamic> _requestSettings(Map<String, dynamic> settings) =>
+      Map<String, dynamic>.from(settings)
+        ..removeWhere((key, _) => _githubOnlySettingKeys.contains(key));
 
   @override
-  List<GeneratedFormItem> get searchQuerySettingFormItems => [
-    GeneratedFormTextField(
-      'minStarCount',
-      label: tr('minStarCount'),
-      value: '0',
-      additionalValidators: [
-        (value) {
-          try {
-            int.parse(value ?? '0');
-          } catch (e) {
-            return tr('invalidInput');
-          }
-          return null;
+  Future<APKDetails> getLatestAPKDetails(
+    String standardUrl,
+    Map<String, dynamic> additionalSettings,
+  ) async {
+    try {
+      final AppNames names = getAppNames(standardUrl);
+      final String repoPath =
+          '${Uri.encodeComponent(names.author)}'
+          '/${Uri.encodeComponent(names.name)}';
+      final String repoUrl = '$apiBase/repos/$repoPath';
+      final bool includeZips = additionalSettings['includeZips'] == true;
+      final bool includeTarballs =
+          additionalSettings['includeTarballs'] == true;
+      // The normalised list from the last loader call, kept so the selected
+      // release can be found again for its attach-file metadata.
+      final List<dynamic> normalized = <dynamic>[];
+
+      final APKDetails details = await _gh.fetchReleaseDetailsWithTagFallback(
+        standardUrl,
+        _requestSettings(additionalSettings),
+        (bool useTagUrl) async =>
+            '$repoUrl/${useTagUrl ? 'tags' : 'releases'}?per_page=100',
+        null,
+        // No archived / renamed-repository probe: neither applies to gitee.com.
+        repoApiUrl: null,
+        releaseListLoader: (String requestUrl) async {
+          final List<dynamic> raw = await _fetchReleaseList(
+            requestUrl,
+            additionalSettings,
+          );
+          normalized
+            ..clear()
+            ..addAll(
+              raw
+                  .map(
+                    (entry) => _normalizeRelease(
+                      entry,
+                      includeZips: includeZips,
+                      includeTarballs: includeTarballs,
+                    ),
+                  )
+                  .whereType<Map<String, dynamic>>(),
+            );
+          return normalized;
         },
-      ],
-    ),
-  ];
+      );
+      return await _withAttachMetadata(
+        details,
+        repoUrl,
+        additionalSettings,
+        normalized,
+      );
+    } catch (e) {
+      rethrowOrWrapError(e);
+    }
+  }
+
+  /// Adds the identity of the selected release's attach files to [details].
+  ///
+  /// Gitee assets carry neither a digest nor an upload timestamp, but the
+  /// release's attach-file list numbers each upload (`id`), which is a stable
+  /// stand-in for a content digest — so the app's digest-based "same version,
+  /// rebuilt package" detection keeps working. The prefix keeps it distinct
+  /// from a real `sha256:` digest.
+  ///
+  /// Only the release that was actually selected is queried, so releases the
+  /// caller skipped (prerelease, regex, APK filter, minimum age) cost no extra
+  /// request.
+  Future<APKDetails> _withAttachMetadata(
+    APKDetails details,
+    String repoUrl,
+    Map<String, dynamic> additionalSettings,
+    List<dynamic> normalized,
+  ) async {
+    if (details.apkUrls.isEmpty) return details;
+    final String preferredUrl = details.apkUrls.last.value;
+    dynamic releaseId;
+    for (final dynamic release in normalized) {
+      if (release is! Map) continue;
+      final List<dynamic> assets =
+          release['assets'] as List<dynamic>? ?? const <dynamic>[];
+      final bool isSelected = assets.any(
+        (asset) =>
+            asset is Map &&
+            (asset['browser_download_url']?.toString() ?? '') == preferredUrl,
+      );
+      if (isSelected) {
+        releaseId = release['id'];
+        break;
+      }
+    }
+    if (releaseId == null) return details;
+    final Map<String, String> digests = <String, String>{};
+    int? size;
+    try {
+      final List<dynamic> files = await _fetchReleaseList(
+        '$repoUrl/releases/$releaseId/attach_files',
+        additionalSettings,
+      );
+      for (final dynamic file in files) {
+        if (file is! Map) continue;
+        final String name = file['name']?.toString() ?? '';
+        final String url = file['browser_download_url']?.toString() ?? '';
+        String? assetKey;
+        for (final MapEntry<String, String> apk in details.apkUrls) {
+          if (apk.key == name || (url.isNotEmpty && apk.value == url)) {
+            assetKey = apk.key;
+            break;
+          }
+        }
+        if (assetKey == null) continue;
+        final dynamic attachId = file['id'];
+        if (attachId != null) {
+          digests[assetKey] = 'gitee-attach-id:$attachId';
+        }
+        final dynamic fileSize = file['size'];
+        if (assetKey == details.apkUrls.last.key && fileSize is num) {
+          size = fileSize.toInt();
+        }
+      }
+    } catch (_) {
+      // Identity and size are metadata; a failed lookup must not fail the check.
+    }
+    if (digests.isEmpty && size == null) return details;
+    return details.copyWith(
+      assetDigestsByName: <String, String>{
+        ...details.assetDigestsByName,
+        ...digests,
+      },
+      apkSizeBytes: details.apkSizeBytes ?? size,
+    );
+  }
 
   @override
   Future<Map<String, SearchResultDetails>> searchWithDetails(
@@ -389,6 +625,14 @@ class Gitee extends AppSource {
     return results;
   }
 
+  @override
+  Future<Map<String, List<String>>> search(
+    String query, {
+    Map<String, dynamic> querySettings = const {},
+  }) async => AppSource.subtitleLinesByUrl(
+    await searchWithDetails(query, querySettings: querySettings),
+  );
+
   /// First value of one of the index's field arrays, which are always lists of
   /// one element in practice.
   static String? _searchField(dynamic fields, String name) {
@@ -414,343 +658,27 @@ class Gitee extends AppSource {
     if (owner != null && repo != null) return '$owner/$repo';
     return null;
   }
+}
+
+/// The [GitHub] adapter [Gitee] delegates parsing to, with its HTTP routed back
+/// through the Gitee source: API v5 wants `access_token` as a query parameter,
+/// which GitHub's own request layer (a bearer header) cannot express. Release
+/// fetching, sorting, filtering and version selection stay GitHub's.
+class _GiteeDelegate extends GitHub {
+  _GiteeDelegate(this._owner) : super(hostChanged: true);
+
+  final Gitee _owner;
 
   @override
-  Future<Map<String, List<String>>> search(
-    String query, {
-    Map<String, dynamic> querySettings = const {},
-  }) async => AppSource.subtitleLinesByUrl(
-    await searchWithDetails(query, querySettings: querySettings),
+  Future<Response> sourceRequest(
+    String url,
+    Map<String, dynamic> additionalSettings, {
+    bool followRedirects = true,
+    Object? postBody,
+  }) => _owner.sourceRequest(
+    url,
+    additionalSettings,
+    followRedirects: followRedirects,
+    postBody: postBody,
   );
-
-  /// A release that carries no APK, counted so update health can report how
-  /// many newer releases a filter skipped.
-  static String? _usableFilter(dynamic value) {
-    final String filter = value?.toString().trim() ?? '';
-    return filter.isEmpty ? null : filter;
-  }
-
-  static String _versionOf(dynamic entry) {
-    if (entry is! Map) return '';
-    return ((entry['tag_name'] ?? entry['name'])?.toString() ?? '').trim();
-  }
-
-  static String _titleOf(dynamic entry) {
-    if (entry is! Map) return '';
-    final String title = (entry['name']?.toString() ?? '').trim();
-    return title.isEmpty ? _versionOf(entry) : title;
-  }
-
-  static DateTime? _releaseDateOf(dynamic entry) {
-    if (entry is! Map) return null;
-    final String? raw =
-        entry['created_at']?.toString() ??
-        (entry['commit'] is Map ? entry['commit']['date']?.toString() : null);
-    return raw == null ? null : DateTime.tryParse(raw);
-  }
-
-  static int _compareVersionText(String first, String second) =>
-      compareVersionsByNumericSegments(first, second) ??
-      first.toLowerCase().compareTo(second.toLowerCase());
-
-  /// Releases ordered oldest first, so reversing gives the usual newest-first
-  /// order and the comparison stays in one place.
-  static List<dynamic> _sortedOldestFirst(
-    List<dynamic> releases,
-    String sortMethod,
-  ) {
-    final List<dynamic> ordered = releases.toList();
-    final DateTime epoch = DateTime.fromMillisecondsSinceEpoch(0);
-    ordered.sort((a, b) {
-      switch (sortMethod) {
-        case 'name':
-          return _titleOf(a).toLowerCase().compareTo(_titleOf(b).toLowerCase());
-        case 'smartname':
-          return _compareVersionText(_versionOf(a), _versionOf(b));
-        case 'smartname-datefallback':
-          final int byName = _compareVersionText(_versionOf(a), _versionOf(b));
-          if (byName != 0) return byName;
-          return (_releaseDateOf(a) ?? epoch).compareTo(
-            _releaseDateOf(b) ?? epoch,
-          );
-        default:
-          return (_releaseDateOf(a) ?? epoch).compareTo(
-            _releaseDateOf(b) ?? epoch,
-          );
-      }
-    });
-    return ordered;
-  }
-
-  static List<MapEntry<String, String>> _apkUrlsOf(
-    dynamic entry, {
-    bool includeZips = false,
-    bool includeTarballs = false,
-  }) {
-    bool isPackage(String path) => AppSource.isApkOrContainerFile(
-      path,
-      includeArchives: includeZips,
-      includeTarballs: includeTarballs,
-    );
-    final List<MapEntry<String, String>> apkUrls = [];
-    for (final dynamic asset in entry['assets'] as List<dynamic>? ?? []) {
-      if (asset is! Map<String, dynamic>) continue;
-      final String name = asset['name']?.toString() ?? '';
-      final String url = asset['browser_download_url']?.toString() ?? '';
-      if (url.isEmpty) continue;
-      if (!isPackage(name) && !isPackage(url)) {
-        continue;
-      }
-      apkUrls.add(MapEntry(name.isEmpty ? url.split('/').last : name, url));
-    }
-
-    // Gitee release bodies carry markdown links to attached files, which the
-    // API does not list as assets.
-    final String body = entry['body']?.toString() ?? '';
-    for (final RegExpMatch match in RegExp(
-      r'\]\((https?://[^)\s]+)\)',
-    ).allMatches(body)) {
-      final String link = match.group(1)!;
-      if (!isPackage(link)) continue;
-      if (apkUrls.any((MapEntry<String, String> e) => e.value == link)) {
-        continue;
-      }
-      apkUrls.add(MapEntry(_fileNameFromUrl(link), link));
-    }
-    return apkUrls;
-  }
-
-  /// Content identity and size of the selected release's assets.
-  ///
-  /// Gitee assets carry neither a digest nor an upload timestamp, but the
-  /// release's attach-file list numbers each upload (`id`). Hashing that id is
-  /// a stable stand-in for a content digest, so the app's existing
-  /// digest-based "same version, rebuilt package" detection works unchanged.
-  Future<({Map<String, String> digests, int? apkSizeBytes})> _attachMetadataOf(
-    String repoUrl,
-    String auth,
-    dynamic entry,
-    List<MapEntry<String, String>> apkUrls,
-    Map<String, dynamic> additionalSettings,
-  ) async {
-    final Map<String, String> digests = <String, String>{};
-    int? apkSizeBytes;
-    final dynamic releaseId = (entry as Map)['id'];
-    if (releaseId == null || apkUrls.isEmpty) {
-      return (digests: digests, apkSizeBytes: apkSizeBytes);
-    }
-    try {
-      final List<dynamic> files = await _fetchReleaseList(
-        '$repoUrl/releases/$releaseId/attach_files?$auth',
-        additionalSettings,
-      );
-      for (final dynamic file in files) {
-        if (file is! Map) continue;
-        final String name = file['name']?.toString() ?? '';
-        final String url = file['browser_download_url']?.toString() ?? '';
-        String? assetKey;
-        for (final MapEntry<String, String> apk in apkUrls) {
-          if (apk.key == name || (url.isNotEmpty && apk.value == url)) {
-            assetKey = apk.key;
-            break;
-          }
-        }
-        if (assetKey == null) continue;
-        final dynamic attachId = file['id'];
-        if (attachId != null) {
-          digests[assetKey] =
-              'sha256:${sha256.convert(utf8.encode(attachId.toString()))}';
-        }
-        final dynamic size = file['size'];
-        if (assetKey == apkUrls.last.key && size is num) {
-          apkSizeBytes = size.toInt();
-        }
-      }
-    } catch (_) {
-      // Identity and size are metadata; a failed lookup must not fail the check.
-    }
-    return (digests: digests, apkSizeBytes: apkSizeBytes);
-  }
-
-  Future<List<dynamic>> _fetchReleaseList(
-    String url,
-    Map<String, dynamic> additionalSettings,
-  ) async {
-    final Response res = await sourceRequest(url, additionalSettings);
-    ensureHttpSuccess(res);
-    final dynamic decoded = jsonDecode(res.body);
-    if (decoded is! List) throw NoReleasesError();
-    return decoded;
-  }
-
-  /// The repository's latest published release, or null when the request fails
-  /// (a repository without one answers 404, which is not worth failing over).
-  Future<dynamic> _fetchLatestRelease(
-    String url,
-    Map<String, dynamic> additionalSettings,
-  ) async {
-    try {
-      final Response res = await sourceRequest(url, additionalSettings);
-      if (res.statusCode != 200) return null;
-      final dynamic decoded = jsonDecode(res.body);
-      return decoded is Map<String, dynamic> ? decoded : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  @override
-  Future<APKDetails> getLatestAPKDetails(
-    String standardUrl,
-    Map<String, dynamic> additionalSettings,
-  ) async {
-    try {
-      final AppNames names = getAppNames(standardUrl);
-      final String? token = await tokenIfAny(additionalSettings);
-      final String auth = token == null ? '' : 'access_token=$token&';
-      final String repoPath =
-          '${Uri.encodeComponent(names.author)}'
-          '/${Uri.encodeComponent(names.name)}';
-      final String repoUrl = '$apiBase/repos/$repoPath';
-      final bool trackOnly = additionalSettings['trackOnly'] == true;
-      final bool includePrereleases =
-          additionalSettings['includePrereleases'] == true;
-      final bool fallbackToOlderReleases =
-          additionalSettings['fallbackToOlderReleases'] == true;
-      final bool includeZips = additionalSettings['includeZips'] == true;
-      final bool includeTarballs =
-          additionalSettings['includeTarballs'] == true;
-      final String? titleFilter = _usableFilter(
-        additionalSettings['filterReleaseTitlesByRegEx'],
-      );
-      final String? notesFilter = _usableFilter(
-        additionalSettings['filterReleaseNotesByRegEx'],
-      );
-      final bool invertTitleFilter =
-          additionalSettings['invertReleaseTitlesFilter'] == true;
-      final bool invertNotesFilter =
-          additionalSettings['invertReleaseNotesFilter'] == true;
-      final String sortMethod =
-          additionalSettings['sortMethodChoice']?.toString() ?? 'date';
-      final int minAgeDays = await effectiveMinUpdateAgeDays(
-        additionalSettings,
-      );
-
-      List<dynamic> releases = await _fetchReleaseList(
-        '$repoUrl/${trackOnly ? 'tags' : 'releases'}?${auth}per_page=100',
-        additionalSettings,
-      );
-      if (!trackOnly && additionalSettings['verifyLatestTag'] == true) {
-        final dynamic latest = await _fetchLatestRelease(
-          '$repoUrl/releases/latest?$auth',
-          additionalSettings,
-        );
-        final String latestTag = _versionOf(latest);
-        if (latestTag.isNotEmpty &&
-            !releases.any((e) => _versionOf(e) == latestTag)) {
-          releases = [latest, ...releases];
-        }
-      }
-      if (sortMethod != 'none') {
-        releases = _sortedOldestFirst(releases, sortMethod).reversed.toList();
-      }
-
-      // Collect every title up front, like GitHub and GitLab do. Building them
-      // inside the selection loop only ever saw the release that won, so the
-      // title-regex helper offered a single candidate.
-      final List<String> rawReleaseTitleCandidates = <String>[];
-      for (final dynamic entry in releases) {
-        final String title = _titleOf(entry).trim();
-        if (title.isEmpty) continue;
-        if (!rawReleaseTitleCandidates.contains(title)) {
-          rawReleaseTitleCandidates.add(title);
-        }
-      }
-      APKDetails? firstSeenTooYoung;
-      int filteredOut = 0;
-      for (final dynamic entry in releases) {
-        if (entry is! Map<String, dynamic>) continue;
-        final String rawVersion = _versionOf(entry);
-        if (rawVersion.isEmpty) continue;
-        final String title = _titleOf(entry);
-        if (!includePrereleases && entry['prerelease'] == true) continue;
-        if (titleFilter != null &&
-            !passesRegExFilter(
-              RegExp(titleFilter),
-              title,
-              invert: invertTitleFilter,
-            )) {
-          filteredOut++;
-          continue;
-        }
-        final String body = entry['body']?.toString() ?? '';
-        final String trimmedBody = body.trim();
-        if (notesFilter != null &&
-            !passesRegExFilter(
-              RegExp(notesFilter),
-              trimmedBody,
-              invert: invertNotesFilter,
-            )) {
-          filteredOut++;
-          continue;
-        }
-
-        final List<MapEntry<String, String>> apkUrls = _apkUrlsOf(
-          entry,
-          includeZips: includeZips,
-          includeTarballs: includeTarballs,
-        );
-        if (apkUrls.isEmpty && !trackOnly) {
-          // Without falling back to older releases, a release that carries no
-          // APK is an error rather than something to pass over (GitHub's rule).
-          if (!fallbackToOlderReleases) throw NoAPKError();
-          filteredOut++;
-          continue;
-        }
-
-        String version = rawVersion;
-        if (!trackOnly &&
-            additionalSettings['extractVersionFromAssetName'] == true) {
-          if (apkUrls.isEmpty) throw NoVersionError();
-          version = apkUrls.last.key;
-        } else if (additionalSettings['releaseTitleAsVersion'] == true) {
-          version = title;
-        }
-
-        final ({Map<String, String> digests, int? apkSizeBytes})
-        attachMetadata = await _attachMetadataOf(
-          repoUrl,
-          auth,
-          entry,
-          apkUrls,
-          additionalSettings,
-        );
-
-        final APKDetails details = APKDetails(
-          version,
-          apkUrls,
-          names,
-          releaseDate: _releaseDateOf(entry),
-          changeLog: trimmedBody.isEmpty ? null : trimmedBody,
-          rawReleaseTitleCandidates: rawReleaseTitleCandidates,
-          newerReleasesFilteredOut: filteredOut,
-          apkSizeBytes: attachMetadata.apkSizeBytes,
-          assetDigestsByName: attachMetadata.digests,
-        );
-        if (minAgeDays > 0 &&
-            isReleaseTooYoung(details.releaseDate, minAgeDays)) {
-          // Keep the newest too-young release so the provider can hold it back
-          // until it ages instead of failing the check.
-          firstSeenTooYoung ??= details;
-          continue;
-        }
-        return details;
-      }
-      if (firstSeenTooYoung != null) return firstSeenTooYoung;
-      if (releases.isEmpty) throw NoReleasesError();
-      throw NoAPKError();
-    } catch (e) {
-      rethrowOrWrapError(e);
-    }
-  }
 }

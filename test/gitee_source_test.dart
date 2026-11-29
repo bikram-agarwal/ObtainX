@@ -279,7 +279,7 @@ void main() {
       },
     );
 
-    test('a release without any APK raises NoAPKError', () async {
+    test('a release without any APK finds no release to use', () async {
       final _FakeGitee source = _FakeGitee([
         _release(
           'v1.0.0',
@@ -290,7 +290,9 @@ void main() {
       ]);
       await expectLater(
         source.getLatestAPKDetails('https://gitee.com/owner/repo', {}),
-        throwsA(isA<NoAPKError>()),
+        // The delegated GitHub pipeline reports a release it has to skip as
+        // "no suitable release", like it does for GitHub itself.
+        throwsA(isA<NoReleasesError>()),
       );
     });
 
@@ -330,7 +332,7 @@ void main() {
       );
       expect(details.version, 'v3.0.0');
       expect(details.apkUrls, isEmpty);
-      expect(source.requested.single.path, endsWith('/tags'));
+      expect(source.requested.last.path, endsWith('/tags'));
       expect(details.releaseDate, DateTime.parse('2026-11-25T09:00:00+08:00'));
     });
 
@@ -388,7 +390,7 @@ void main() {
       expect(
         (await _FakeGitee(releases).getLatestAPKDetails(
           'https://gitee.com/owner/repo',
-          {'filterReleaseTitlesByRegEx': 'v2'},
+          {'filterReleaseTitlesByRegEx': 'v2', 'fallbackToOlderReleases': true},
         )).version,
         'v2.0.0',
       );
@@ -399,6 +401,7 @@ void main() {
           {
             'filterReleaseTitlesByRegEx': 'v2',
             'invertReleaseTitlesFilter': true,
+            'fallbackToOlderReleases': true,
           },
         )).version,
         'v1.0.0',
@@ -407,7 +410,10 @@ void main() {
       expect(
         (await _FakeGitee(releases).getLatestAPKDetails(
           'https://gitee.com/owner/repo',
-          {'filterReleaseNotesByRegEx': 'Stable'},
+          {
+            'filterReleaseNotesByRegEx': 'Stable',
+            'fallbackToOlderReleases': true,
+          },
         )).version,
         'v1.0.0',
       );
@@ -471,7 +477,11 @@ void main() {
         {'verifyLatestTag': true},
       );
       expect(details.version, 'v3.0.0');
-      expect(source.requested.last.path, endsWith('/releases/latest'));
+      // GitHub asks /releases/latest before the list, so it is not last.
+      expect(
+        source.requested.map((uri) => uri.path),
+        contains(endsWith('/releases/latest')),
+      );
     });
 
     test('version string sources pick the title or the asset name', () async {
@@ -558,7 +568,7 @@ void main() {
         // error rather than a silent pass-over.
         expect(
           source.getLatestAPKDetails(url, {'fallbackToOlderReleases': true}),
-          throwsA(isA<NoAPKError>()),
+          throwsA(isA<NoReleasesError>()),
         );
         final APKDetails zipped = await source.getLatestAPKDetails(url, {
           'includeZips': true,
@@ -595,12 +605,75 @@ void main() {
         {},
       );
       expect(details.apkSizeBytes, 21897503);
-      // Gitee has no digest of its own, so the attach-file id is hashed into
-      // the digest slot: a rebuild changes the id and therefore the digest.
+      // Gitee has no digest of its own, so the attach-file id stands in for
+      // one: a rebuild changes the id and therefore the identity. The prefix
+      // keeps it distinguishable from a real sha256.
       expect(details.assetDigestsByName, {
-        'app.apk': 'sha256:b85a4d4993a7d198724f4f5e64767313a1f58efc0a10f8a6b02329679563a30f',
+        'app.apk': 'gitee-attach-id:3572516',
       });
       expect(source.requested.last.path, contains('/releases/42/attach_files'));
+    });
+  });
+
+  group('token scoping', () {
+    test('the token is added to gitee.com URLs only', () async {
+      SharedPreferences.setMockInitialValues({'gitee-creds': 'abc 123'});
+      final _FakeGitee source = _FakeGitee(const []);
+      // A release note can link an APK on a mirror or CDN; it must not receive
+      // the user's token.
+      expect(
+        await source.assetUrlPrefetchModifier(
+          'https://cdn.example.com/app.apk',
+          'https://gitee.com/owner/repo',
+          const {},
+        ),
+        'https://cdn.example.com/app.apk',
+      );
+      expect(
+        await source.assetUrlPrefetchModifier(
+          'https://gitee.com/owner/repo/releases/download/v1/app.apk',
+          'https://gitee.com/owner/repo',
+          const {},
+        ),
+        'https://gitee.com/owner/repo/releases/download/v1/app.apk'
+        // Uri.encodeQueryComponent spells a space as '+' in a query value.
+        '?access_token=abc+123',
+      );
+    });
+
+    test('the token is encoded and inserted before the fragment', () async {
+      SharedPreferences.setMockInitialValues({'gitee-creds': 'a/b+c'});
+      final _FakeGitee source = _FakeGitee(const []);
+      expect(
+        await source.assetUrlPrefetchModifier(
+          'https://gitee.com/owner/repo/releases/download/v1/app.apk#page=2',
+          'https://gitee.com/owner/repo',
+          const {},
+        ),
+        'https://gitee.com/owner/repo/releases/download/v1/app.apk'
+        '?access_token=a%2Fb%2Bc#page=2',
+      );
+      expect(
+        await source.assetUrlPrefetchModifier(
+          'https://gitee.com/owner/repo/download?ref=v1#top',
+          'https://gitee.com/owner/repo',
+          const {},
+        ),
+        'https://gitee.com/owner/repo/download?ref=v1&access_token=a%2Fb%2Bc#top',
+      );
+    });
+
+    test('no token means the URL is left untouched', () async {
+      SharedPreferences.setMockInitialValues({});
+      final _FakeGitee source = _FakeGitee(const []);
+      expect(
+        await source.assetUrlPrefetchModifier(
+          'https://gitee.com/owner/repo/releases/download/v1/app.apk',
+          'https://gitee.com/owner/repo',
+          const {},
+        ),
+        'https://gitee.com/owner/repo/releases/download/v1/app.apk',
+      );
     });
   });
 

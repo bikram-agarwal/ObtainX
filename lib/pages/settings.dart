@@ -159,7 +159,8 @@ class SettingsPageState extends State<SettingsPage> {
         (sourceSpecificState != null &&
             (sourceSpecificState.isGithubDirty ||
                 sourceSpecificState.isGitlabDirty ||
-                sourceSpecificState.isCodebergDirty)) ||
+                sourceSpecificState.isCodebergDirty ||
+                sourceSpecificState.isGiteeDirty)) ||
         (integrationsState?.isVirusTotalApiKeyDirty ?? false);
     if (hasUnsavedChanges) {
       final bool? discard = await showDialog<bool>(
