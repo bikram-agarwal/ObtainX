@@ -203,6 +203,18 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('an untouched add keeps the global insecure-HTTP default', (
+    tester,
+  ) async {
+    settings.allowInsecureByDefault = true;
+    final AddAppPageState page = await openAddApp(tester);
+    await enterUrl(tester, page, 'https://github.com/example/app');
+
+    expect(page.additionalSettings['allowInsecure'], isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('On-demand stays on, and shown, across a source change', (
     tester,
   ) async {

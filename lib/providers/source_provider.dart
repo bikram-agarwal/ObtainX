@@ -142,19 +142,25 @@ String storeIdentityForApp(App app) {
 
 /// The settings a newly added app on [source] starts with: the source's
 /// defaults, with "Include prereleases" turned on when [includePrereleases]
-/// (the "Include pre-releases by default" setting) and the source offers it.
+/// (the "Include pre-releases by default" setting) and the source offers it,
+/// and "Allow insecure HTTP requests" turned on when [allowInsecure] (the
+/// "Allow insecure HTTP requests by default" setting) and it offers that.
 ///
 /// Every way of adding an app other than the Add app form starts here, so the
-/// setting reaches them all. The form pre-ticks the switch it shows instead.
+/// settings reach them all. The form pre-ticks the switches it shows instead.
 Map<String, dynamic> newAppDefaultSettings(
   AppSource source, {
   required bool includePrereleases,
+  bool allowInsecure = false,
 }) {
   final Map<String, dynamic> defaults = getDefaultValuesFromFormItems(
     source.combinedAppSpecificSettingFormItems,
   );
   if (includePrereleases && defaults.containsKey('includePrereleases')) {
     defaults['includePrereleases'] = true;
+  }
+  if (allowInsecure && defaults.containsKey('allowInsecure')) {
+    defaults['allowInsecure'] = true;
   }
   return defaults;
 }
@@ -777,20 +783,23 @@ class SourceProvider {
   /// the Add app page does. Off, such apps get a temporary ID instead, which
   /// is cheaper for a long list: each lookup costs API requests.
   ///
-  /// [includePrereleases] turns on the source's "Include prereleases" option,
-  /// as Add app does when that's the default in settings. [settings] go on top
-  /// of the defaults, as the values filled in on Add app would.
+  /// [includePrereleases] and [allowInsecure] turn on the source's "Include
+  /// prereleases" and "Allow insecure HTTP requests" options, as Add app does
+  /// when those are the defaults in settings. [settings] go on top of the
+  /// defaults, as the values filled in on Add app would.
   Future<App> getAppByURLNaive(
     String url, {
     AppSource? sourceOverride,
     bool inferAppIds = false,
     bool includePrereleases = false,
+    bool allowInsecure = false,
     Map<String, dynamic> settings = const {},
   }) {
     final source = sourceOverride ?? getSource(url);
     final Map<String, dynamic> defaults = newAppDefaultSettings(
       source,
       includePrereleases: includePrereleases,
+      allowInsecure: allowInsecure,
     );
     return getApp(
       source,
@@ -807,6 +816,7 @@ class SourceProvider {
     Set<String> alreadyAddedUrls = const {},
     AppSource? sourceOverride,
     bool includePrereleases = false,
+    bool allowInsecure = false,
   }) async {
     final List<App> apps = [];
     final Map<String, dynamic> errors = {};
@@ -827,6 +837,7 @@ class SourceProvider {
               url,
               sourceOverride: sourceOverride,
               includePrereleases: includePrereleases,
+              allowInsecure: allowInsecure,
             );
           } catch (e) {
             return e;

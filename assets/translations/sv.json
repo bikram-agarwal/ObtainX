@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "Enable tactile feedback",
     "includePrereleasesByDefault": "Ta med förhandsutgåvor som standard",
+    "allowInsecureByDefault": "Tillåt osäkra HTTP-förfrågningar som standard",
     "appIdMismatch": "Nerladdat paket-ID matchar inte nuvarande App-ID",
     "repoRenamedCheck": "Kontrollera om arkivet har flyttats (ökar API-anrop)",
     "repoRenamed": "Arkivet har flyttats",

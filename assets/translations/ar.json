@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "فعّل الاستجابة اللمسية",
     "includePrereleasesByDefault": "تضمين الإصدارات التجريبية افتراضيًا",
+    "allowInsecureByDefault": "السماح بطلبات HTTP غير الآمنة افتراضيًا",
     "appIdMismatch": "معرّف الحزمة المحملة لا يتطابق مع معرّف التطبيق الحالي",
     "repoRenamedCheck": "التحقق مما إذا نُقل المستودع (يزيد طلبات واجهة البرمجة)",
     "repoRenamed": "تم نقل المستودع",

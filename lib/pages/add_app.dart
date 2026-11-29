@@ -607,6 +607,7 @@ class AddAppPageState extends State<AddAppPage> {
     AppSource source,
     Map<String, dynamic> settings,
     bool includePrereleases,
+    bool allowInsecure,
   ) async {
     final Set<String> trackedUrls = appsProvider.apps.values
         .map((AppInMemory listing) => listing.app.url)
@@ -631,6 +632,7 @@ class AddAppPageState extends State<AddAppPage> {
               url,
               sourceOverride: source,
               includePrereleases: includePrereleases,
+              allowInsecure: allowInsecure,
               settings: settings,
             );
           } catch (error) {
@@ -1890,12 +1892,18 @@ class AddAppPageState extends State<AddAppPage> {
             : []),
         ...combined.sublist(sourceConfigAt),
       ]);
-      // Pre-check the per-app "Include prereleases" switch for newly-added apps
-      // when the global default is on. Only affects defaults at add-time; saved
-      // values for existing apps still take precedence in GeneratedForm.
-      if (settingsProvider.includePrereleasesByDefault) {
+      // Pre-check the per-app switches that have a global default, for apps
+      // added now. Only affects defaults at add-time; saved values for
+      // existing apps still take precedence in GeneratedForm.
+      final Map<String, bool> defaultedSwitches = {
+        if (settingsProvider.includePrereleasesByDefault)
+          'includePrereleases': true,
+        if (settingsProvider.allowInsecureByDefault) 'allowInsecure': true,
+      };
+      if (defaultedSwitches.isNotEmpty) {
         for (final GeneratedFormItem item in items.expand((row) => row)) {
-          if (item is GeneratedFormSwitch && item.key == 'includePrereleases') {
+          if (item is GeneratedFormSwitch &&
+              defaultedSwitches[item.key] == true) {
             item.value = true;
           }
         }
@@ -2092,6 +2100,7 @@ class AddAppPageState extends State<AddAppPage> {
                 sourceOverride,
                 profileSettings,
                 settingsProvider.includePrereleasesByDefault,
+                settingsProvider.allowInsecureByDefault,
               );
         if (!context.mounted) return;
         saveCompleted = true;

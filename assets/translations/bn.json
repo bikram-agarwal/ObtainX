@@ -194,6 +194,7 @@
     "includeDrafts": "Include drafts",
     "includePrereleases": "প্রি-রিলিজ অন্তর্ভুক্ত করুন",
     "includePrereleasesByDefault": "ডিফল্টভাবে প্রি-রিলিজ অন্তর্ভুক্ত করুন",
+    "allowInsecureByDefault": "ডিফল্টভাবে অনিরাপদ HTTP অনুরোধের অনুমতি দিন",
     "includeTarballs": "টারবল ফাইল (tar.gz ইত্যাদি) অন্তর্ভুক্ত করুন",
     "includeZips": "ZIP ফাইল অন্তর্ভুক্ত করুন",
     "install": "ইনস্টল করুন",

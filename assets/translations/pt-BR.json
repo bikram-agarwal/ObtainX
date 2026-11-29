@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "Ativar feedback tátil",
     "includePrereleasesByDefault": "Incluir pré-lançamentos por padrão",
+    "allowInsecureByDefault": "Permitir solicitações HTTP inseguras por padrão",
     "appIdMismatch": "O ID do pacote baixado não corresponde ao existente",
     "repoRenamedCheck": "Verificar se o repositório foi movido (aumenta as chamadas à API)",
     "repoRenamed": "Repositório movido",

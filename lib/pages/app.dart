@@ -2893,6 +2893,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     final bool includePrereleases = context
         .read<SettingsProvider>()
         .includePrereleasesByDefault;
+    final bool allowInsecure = context
+        .read<SettingsProvider>()
+        .allowInsecureByDefault;
     try {
       final AppInMemory? currentListing = appsProvider.apps[currentListingKey];
       if (currentListing == null) return;
@@ -2907,6 +2910,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       final Map<String, dynamic> destinationSettings = newAppDefaultSettings(
         destinationSource,
         includePrereleases: includePrereleases,
+        allowInsecure: allowInsecure,
       );
       // This action starts from a listing whose package is already known.
       // Supplying it avoids downloading an APK merely to rediscover the same ID

@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "Érintési visszajelzés engedélyezése",
     "includePrereleasesByDefault": "Előzetes verziók belefoglalása alapértelmezés szerint",
+    "allowInsecureByDefault": "Nem biztonságos HTTP-kérések engedélyezése alapértelmezés szerint",
     "appIdMismatch": "A letöltött csomagazonosító nem egyezik a meglévő alkalmazás azonosítójával",
     "repoRenamedCheck": "Ellenőrizze, hogy a tároló áthelyezésre került-e (növeli az API-hívásokat)",
     "repoRenamed": "Tároló áthelyezve",

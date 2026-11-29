@@ -2364,6 +2364,7 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
       final settings = newAppDefaultSettings(
         source,
         includePrereleases: includePrereleases,
+        allowInsecure: context.read<SettingsProvider>().allowInsecureByDefault,
       );
       // Force the known package name: it's the one the stores were scanned
       // for, so a store's own lookup can only cost a request or disagree.

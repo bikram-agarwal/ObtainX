@@ -12,6 +12,7 @@
     "interaction": "Etkileşim",
     "tactileFeedbackEnabled": "Dokunsal geri bildirimi etkinleştir",
     "includePrereleasesByDefault": "Varsayılan olarak ön sürümleri dahil et",
+    "allowInsecureByDefault": "Varsayılan olarak güvenli olmayan HTTP isteklerine izin ver",
     "appIdMismatch": "İndirilen paketin kimliği mevcut uygulama kimliği ile eşleşmiyor",
     "repoRenamedCheck": "Depo taşınıp taşınmadığını kontrol et (API çağrılarını artırır)",
     "repoRenamed": "Depo taşındı",

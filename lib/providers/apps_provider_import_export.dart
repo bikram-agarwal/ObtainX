@@ -273,6 +273,7 @@ Future<App> fetchUrlImportEntry(
   SourceProvider sourceProvider,
   UrlImportEntry entry, {
   required bool includePrereleases,
+  bool allowInsecure = false,
 }) async {
   final App? seed = entry.seed;
   final String? forcedSource = seed?.overrideSource;
@@ -283,6 +284,7 @@ Future<App> fetchUrlImportEntry(
         : sourceProvider.getSource(entry.url, overrideSource: forcedSource),
     inferAppIds: true,
     includePrereleases: includePrereleases,
+    allowInsecure: allowInsecure,
     settings: seed == null ? const {} : urlImportSettingsFor(seed),
   );
   return seed == null ? app : app.copyWith(categories: seed.categories);

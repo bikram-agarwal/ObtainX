@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "촉각 피드백 활성화",
     "includePrereleasesByDefault": "기본값으로 사전 릴리스 포함",
+    "allowInsecureByDefault": "기본값으로 안전하지 않은 HTTP 요청 허용",
     "appIdMismatch": "다운로드된 패키지 ID가 기존 앱 ID와 일치하지 않습니다",
     "repoRenamedCheck": "저장소가 이동했는지 확인(API 호출 증가)",
     "repoRenamed": "저장소가 이동됨",

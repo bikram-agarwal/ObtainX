@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "Omogući taktilnu povratnu informaciju",
     "includePrereleasesByDefault": "Uključi predizdanja (pre-releases) kao zadano podešavanje",
+    "allowInsecureByDefault": "Dozvoli nesigurne HTTP zahtjeve po defaultu",
     "appIdMismatch": "ID preuzetog paketa se ne podudara s postojećim ID-om aplikacije",
     "repoRenamedCheck": "Provjeriti je li repozitorij premješten (povećava API pozive)",
     "repoRenamed": "Repozitorij premješten",

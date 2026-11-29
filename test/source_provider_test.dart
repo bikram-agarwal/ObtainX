@@ -121,7 +121,6 @@ class _StubSource extends AppSource {
   }
 }
 
-/// Like GitHub: offers the per-app "Include prereleases" switch.
 class _StubPrereleaseSource extends _StubSource {
   @override
   List<List<GeneratedFormItem>>
@@ -2185,6 +2184,40 @@ void main() {
         includePrereleases: true,
       );
       expect(plain.additionalSettings.containsKey('includePrereleases'), false);
+    },
+  );
+
+  test(
+    'a URL-list fetch allows insecure HTTP when that is the default',
+    () async {
+      final source = _StubSource();
+      Future<App> fetched({required bool allowInsecure}) =>
+          SourceProvider().getAppByURLNaive(
+            'https://example.com/app',
+            sourceOverride: source,
+            allowInsecure: allowInsecure,
+          );
+
+      expect(
+        (await fetched(allowInsecure: true))
+            .additionalSettings['allowInsecure'],
+        true,
+      );
+      expect(
+        (await fetched(allowInsecure: false))
+            .additionalSettings['allowInsecure'],
+        false,
+      );
+      // Batch adds (search, Stars imports) take the same default.
+      final List<dynamic> batch = await SourceProvider().getAppsByURLNaive(
+        ['https://example.com/app'],
+        sourceOverride: source,
+        allowInsecure: true,
+      );
+      expect(
+        (batch[0] as List<App>).single.additionalSettings['allowInsecure'],
+        true,
+      );
     },
   );
 

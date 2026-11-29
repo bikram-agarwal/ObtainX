@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "Enable tactile feedback",
     "includePrereleasesByDefault": "Include pre-releases by default",
+    "allowInsecureByDefault": "Tillad usikre HTTP-anmodninger som standard",
     "appIdMismatch": "Hentet pakke-ID matcher ikke eksisterende app-ID",
     "repoRenamedCheck": "Tjek om repository er blevet flyttet (øger API-kald)",
     "repoRenamed": "Repository flyttet",

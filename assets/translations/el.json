@@ -194,6 +194,7 @@
     "includeDrafts": "Include drafts",
     "includePrereleases": "Συμπερίληψη προεκδόσεων",
     "includePrereleasesByDefault": "Συμπερίληψη προεκδόσεων από προεπιλογή",
+    "allowInsecureByDefault": "Να επιτρέπονται μη ασφαλή αιτήματα HTTP από προεπιλογή",
     "includeTarballs": "Συμπερίληψη αρχείων tarball (tar.gz κ.λπ.)",
     "includeZips": "Συμπερίληψη αρχείων ZIP",
     "install": "Εγκατάσταση",

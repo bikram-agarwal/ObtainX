@@ -411,6 +411,15 @@ class SettingsProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  // Whether newly added apps start with "Allow insecure HTTP requests" on.
+  bool get allowInsecureByDefault =>
+      prefs?.getBool('allowInsecureByDefault') ?? false;
+
+  set allowInsecureByDefault(bool val) {
+    prefs?.setBool('allowInsecureByDefault', val);
+    notifyListeners();
+  }
+
   bool get showAppDowngradeError =>
       prefs?.getBool('showAppDowngradeError') ?? true;
 

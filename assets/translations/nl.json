@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "Trillen inschakelen",
     "includePrereleasesByDefault": "Voorpublicaties standaard opnemen",
+    "allowInsecureByDefault": "Onveilige HTTP-verzoeken standaard toestaan",
     "appIdMismatch": "Geïnstalleerd pakket-ID komt niet overeen met de bestaande app-ID",
     "repoRenamedCheck": "Controleren of de repository is verplaatst (verhoogt API-aanroepen)",
     "repoRenamed": "Repository verplaatst",

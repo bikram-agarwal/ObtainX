@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "Enable tactile feedback",
     "includePrereleasesByDefault": "Include pre-releases by default",
+    "allowInsecureByDefault": "Allow insecure HTTP requests by default",
     "appIdMismatch": "La identigilo de la elŝutita pakaĵo ne konformas al la identigilo de la ekzistanta apo",
     "repoRenamedCheck": "Kontroli ĉu la deponejo estis movita (pliigas API-alvokojn)",
     "repoRenamed": "Deponejo movita",

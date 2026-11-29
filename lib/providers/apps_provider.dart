@@ -2001,6 +2001,7 @@ class AppsProvider with ChangeNotifier {
       alreadyAddedUrls: apps.values.map((e) => e.app.url).toSet(),
       sourceOverride: sourceOverride,
       includePrereleases: settingsProvider.includePrereleasesByDefault,
+      allowInsecure: settingsProvider.allowInsecureByDefault,
     );
     final List<App> pps = results[0];
     final Map<String, dynamic> errorsMap = results[1];

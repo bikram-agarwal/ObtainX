@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "Enable tactile feedback",
     "includePrereleasesByDefault": "Include pre-releases by default",
+    "allowInsecureByDefault": "درخواست‌های HTTP ناامن به‌صورت پیش‌فرض مجاز باشند",
     "appIdMismatch": "شناسه بسته دانلود شده با شناسه برنامه موجود مطابقت ندارد",
     "repoRenamedCheck": "بررسی کنید که مخزن جابه‌جا شده است (تعداد فراخوانی API را افزایش می‌دهد)",
     "repoRenamed": "مخزن جابه‌جا شد",

@@ -1077,6 +1077,10 @@ class _UpdatesSection extends StatelessWidget {
     sp.removeOnExternalUninstall,
     sp.parallelDownloads,
     sp.includePrereleasesByDefault,
+    // Every switch rendered by _filteringRows has to be listed here: without
+    // its own entry a tap stores the value but never rebuilds the section, so
+    // the row looks stuck until some other listed setting changes.
+    sp.allowInsecureByDefault,
     sp.treatNewAssetSameVersionAsUpdate,
     sp.allowAddingAppsWithoutCheck,
     sp.skipBulkUpdateConfirmation,
@@ -1282,6 +1286,12 @@ class _UpdatesSection extends StatelessWidget {
         title: Text(tr('includePrereleasesByDefault')),
         value: sp.includePrereleasesByDefault,
         onChanged: (bool value) => sp.includePrereleasesByDefault = value,
+      ),
+      AppSwitchListTile(
+        key: const ValueKey<String>('allow_insecure_by_default'),
+        title: Text(tr('allowInsecureByDefault')),
+        value: sp.allowInsecureByDefault,
+        onChanged: (bool value) => sp.allowInsecureByDefault = value,
       ),
       AppSwitchListTile(
         key: const ValueKey<String>('treat_new_asset_same_version_as_update'),

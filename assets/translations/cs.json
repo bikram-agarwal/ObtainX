@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "Enable tactile feedback",
     "includePrereleasesByDefault": "Include pre-releases by default",
+    "allowInsecureByDefault": "Povolit nezabezpečené požadavky HTTP ve výchozím nastavení",
     "appIdMismatch": "ID staženého balíčku neodpovídá ID existující aplikace",
     "repoRenamedCheck": "Zkontrolovat, zda bylo úložiště přesunuto (zvyšuje počet volání API)",
     "repoRenamed": "Úložiště přesunuto",

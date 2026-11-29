@@ -158,6 +158,9 @@ Future<List<App>?> importUrlListEntries(
   final bool includePrereleases = context
       .read<SettingsProvider>()
       .includePrereleasesByDefault;
+  final bool allowInsecure = context
+      .read<SettingsProvider>()
+      .allowInsecureByDefault;
   final SourceProvider sourceProvider = SourceProvider();
   final UrlImportPlan plan = planUrlImport(
     appsProvider.apps,
@@ -190,6 +193,7 @@ Future<List<App>?> importUrlListEntries(
       sourceProvider,
       entriesByKey[key]!,
       includePrereleases: includePrereleases,
+      allowInsecure: allowInsecure,
     ),
     trackedListingFor: (App app) => sameStoreListingIn(appsProvider.apps, app),
     // Named and drawn as the apps list will show them once added.

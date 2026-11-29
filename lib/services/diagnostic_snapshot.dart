@@ -274,6 +274,7 @@ Future<String> buildObtainxDiagnosticLog({
     'background ${settings.enableBackgroundUpdates}, every ${settings.updateInterval} min, '
         'on start ${settings.checkOnStart}, installed/track-only only ${settings.onlyCheckInstalledOrTrackOnlyApps}, '
         'prereleases ${settings.includePrereleasesByDefault}, '
+        'insecure HTTP ${settings.allowInsecureByDefault}, '
         'new asset as update ${settings.treatNewAssetSameVersionAsUpdate}',
   );
   // The Wi-Fi and charging guards apply to every background check. Each is

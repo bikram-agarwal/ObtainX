@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "Enable tactile feedback",
     "includePrereleasesByDefault": "Include pre-releases by default",
+    "allowInsecureByDefault": "Дозволяти незахищені HTTP-запити за замовчуванням",
     "appIdMismatch": "Ідентифікатор пакета, завантажений, не відповідає ідентифікатору існуючого застосунку",
     "repoRenamedCheck": "Перевірити, чи репозиторій було перенесено (збільшує виклики API)",
     "repoRenamed": "Репозиторій перенесено",

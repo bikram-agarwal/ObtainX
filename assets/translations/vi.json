@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "Enable tactile feedback",
     "includePrereleasesByDefault": "Include pre-releases by default",
+    "allowInsecureByDefault": "Cho phép yêu cầu HTTP không an toàn theo mặc định",
     "appIdMismatch": "ID gói đã tải xuống không khớp với ID ứng dụng hiện tại",
     "repoRenamedCheck": "Kiểm tra kho lưu trữ đã được chuyển chưa (tăng số lần gọi API)",
     "repoRenamed": "Kho lưu trữ đã được chuyển",

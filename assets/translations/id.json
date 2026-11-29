@@ -12,6 +12,7 @@
     "interaction": "Interaction",
     "tactileFeedbackEnabled": "Enable tactile feedback",
     "includePrereleasesByDefault": "Include pre-releases by default",
+    "allowInsecureByDefault": "Izinkan permintaan HTTP yang tidak aman secara default",
     "appIdMismatch": "ID paket yang diunduh tidak sama dengan ID aplikasi yang ada",
     "repoRenamedCheck": "Periksa apakah repositori dipindahkan (menambah panggilan API)",
     "repoRenamed": "Repositori dipindahkan",
