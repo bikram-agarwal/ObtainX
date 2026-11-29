@@ -4,6 +4,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:obtainium/folders/app_folder.dart';
 import 'package:obtainium/models/app.dart';
+import 'package:obtainium/providers/apps_provider_updates.dart';
 
 // The settings map must stay mutable: helpers write folder membership into it.
 // ignore: prefer_const_constructors
@@ -67,6 +68,32 @@ void main() {
 
       setAppShowsOnHome(app, true);
       expect(appShowsOnMainPage(app, {'folder-a', 'folder-b'}), isTrue);
+    });
+  });
+
+  group('appIdsForManualRefresh', () {
+    List<String> idsFor(App app, {bool showFolderedApps = false}) =>
+        appIdsForManualRefresh(
+          apps: [app],
+          onDemandOnlyList: false,
+          folderId: null,
+          showFolderedAppsOnMainPage: showFolderedApps,
+          existingFolderIds: {spreadFolder},
+        );
+
+    test('an app opted onto Home is refreshed though it sits in a folder', () {
+      final app = _app();
+      addAppToFolder(app, spreadFolder, 'Spread');
+      expect(idsFor(app), isEmpty);
+
+      setAppShowsOnHome(app, true);
+      expect(idsFor(app), [app.listingKey]);
+    });
+
+    test('the global switch still lists every foldered app', () {
+      final app = _app();
+      addAppToFolder(app, spreadFolder, 'Spread');
+      expect(idsFor(app, showFolderedApps: true), [app.listingKey]);
     });
   });
 }

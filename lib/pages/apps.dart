@@ -5975,13 +5975,9 @@ class AppsPageState extends State<AppsPage> {
       final show = !appsToToggle.every(appOptedIntoHome);
       appsProvider.saveApps(
         appsToToggle.map((e) {
-          final settings = Map<String, dynamic>.from(e.additionalSettings);
-          if (show) {
-            settings[showOnHomeKey] = true;
-          } else {
-            settings.remove(showOnHomeKey);
-          }
-          return e.copyWith(additionalSettings: settings);
+          final App copy = e.deepCopy();
+          setAppShowsOnHome(copy, show);
+          return copy;
         }).toList(),
         updateInstalledInfo: false,
       );
@@ -8027,6 +8023,12 @@ class AppsPageState extends State<AppsPage> {
           excludedFolderIdsForApp(app).contains(folderId);
       if (hadId) {
         clearFolderFromApp(app, folderId);
+        // Deleting the folder also clears the "show on Home" opt-in: with no
+        // membership left the flag is inert, and keeping it would resurface
+        // the app on Home after a later folder add.
+        if (folderIdsForApp(app).isEmpty) {
+          setAppShowsOnHome(app, false);
+        }
         changed.add(app);
       }
     }
@@ -8293,6 +8295,13 @@ class AppsPageState extends State<AppsPage> {
                     } else if (allOnDemand) {
                       // Was checked for all, now unchecked — clear it.
                       app.additionalSettings['onDemandOnly'] = false;
+                    }
+                    // The opt-in means "keep it on Home while it lives in a
+                    // folder"; with no membership left it is inert
+                    // bookkeeping, so drop it instead of leaving a flag that
+                    // would silently resurface on a later folder add.
+                    if (folderIdsForApp(app).isEmpty) {
+                      setAppShowsOnHome(app, false);
                     }
                   }
                   await appsProvider.saveApps(

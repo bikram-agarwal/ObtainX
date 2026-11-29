@@ -238,7 +238,9 @@ List<String> appIdsForManualRefresh({
         if (showFolderedAppsOnMainPage) {
           return true;
         }
-        return folderIdsForApp(app).where(existingFolderIds.contains).isEmpty;
+        // Same rule the Home list uses, so an app opted back onto Home is
+        // refreshed even though it also lives in a folder.
+        return appShowsOnMainPage(app, existingFolderIds);
       })
       .map((App app) => app.listingKey)
       .toList();
