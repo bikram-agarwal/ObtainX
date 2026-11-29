@@ -3855,66 +3855,29 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         );
       }
 
-      Widget wrapPrimaryBarWithSkip(Widget primaryBar) {
-        final App? appForSkip = app?.app;
-        if (appForSkip == null || appForSkip.installedVersion == null) {
-          return primaryBar;
-        }
-        final bool showSkipToggle =
-            appHasActionableUpdate(appForSkip) ||
-            versionOrderUncertainUpdate(appForSkip) ||
-            isSkipActiveForCurrentLatest(appForSkip);
-        if (!showSkipToggle) {
-          return primaryBar;
-        }
-        Future<void> toggleSkipVersion() async {
-          if (app == null) return;
-          final App copy = app.app.deepCopy();
-          if (isSkipActiveForCurrentLatest(copy)) {
-            copy.additionalSettings.remove('skippedLatestVersion');
-            copy.additionalSettings.remove(skippedLatestAssetKey);
-          } else {
-            copy.additionalSettings['skippedLatestVersion'] =
-                copy.latestVersion;
-            final String? assetIdentity = selectedPreferredAssetIdentity(copy);
-            if (assetIdentity != null) {
-              copy.additionalSettings[skippedLatestAssetKey] = assetIdentity;
-            } else {
-              copy.additionalSettings.remove(skippedLatestAssetKey);
-            }
-          }
-          await appsProvider.saveApps([copy], updateInstalledInfo: false);
-          if (mounted) {
-            setState(() {});
-          }
-        }
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            primaryBar,
-            Center(
-              child: TextButton(
-                onPressed: actionBlocked ? null : () => toggleSkipVersion(),
-                child: Text(
-                  isSkipActiveForCurrentLatest(appForSkip)
-                      ? tr('unskipVersion')
-                      : tr('skipVersion'),
-                ),
-              ),
-            ),
-          ],
-        );
-      }
-
-      Future<void> runInstallOrMarkUpdated() async {
+      // [clearSkip] drops a skipped version for the current latest before
+      // installing: Force update ignores the skip the user set, so the flag must
+      // not survive and keep hiding the next update.
+      Future<void> runInstallOrMarkUpdated({bool clearSkip = false}) async {
         if (buildVerificationBlocked) {
           _showPageError(
             ObtainiumError(buildVerificationBlockedMessage!),
             title: tr('errorInstallingUpdate'),
           );
           return;
+        }
+        final AppInMemory? current = app;
+        if (clearSkip &&
+            current != null &&
+            isSkipActiveForCurrentLatest(current.app)) {
+          final App copy = current.app.deepCopy();
+          copy.additionalSettings.remove('skippedLatestVersion');
+          copy.additionalSettings.remove(skippedLatestAssetKey);
+          await appsProvider.saveApps([copy], updateInstalledInfo: false);
+          if (mounted) {
+            setState(() {});
+          }
+          if (!themeContext.mounted) return;
         }
         try {
           final successMessage = installedVersionIsNull
@@ -3944,8 +3907,116 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         }
       }
 
-      // Android blocks downgrades because the older version inherits data it
-      // may not understand; with that guard lifted, the user should know.
+      // Force update is offered only for installed, regular apps: uninstalled
+      // apps use Install and track-only entries have no APK.
+      // It stays hidden while a normal or uncertain update owns the primary bar,
+      // so the row never ends up with two identical entries. Two exceptions:
+      // a skipped version, where Update is greyed out and Force update is the
+      // escape hatch that clears the skip and installs anyway, and a downgrade
+      // the installer cannot run, where Downgrade is greyed out and Force
+      // update is the only actionable button left on the row.
+      // The switch under Settings -> Update -> Installation turns it on at all;
+      // the switch ships off.
+      final bool showForceUpdate =
+          settingsProvider.showForceUpdate &&
+          app != null &&
+          !trackOnly &&
+          installedVersion != null &&
+          (!actionableUpdate && !uncertainUpdate || skipActive) &&
+          (!offersDowngrade || !canDowngrade) &&
+          !appHasNoMatchingRelease(app.app);
+
+      // Same look as Update: identical FilledButton style and the same half-width
+      // share, only the label differs.
+      final Widget forceUpdateButton = FilledButton(
+        style: expressiveFilled,
+        onPressed: installActionBlocked
+            ? null
+            : () => runInstallOrMarkUpdated(clearSkip: true),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.center,
+          child: Text(
+            tr('forceUpdate'),
+            maxLines: 1,
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+
+      // Force update sits to the right of the primary button; the two split the
+      // row evenly and share the same style.
+      Widget wrapWithForceUpdate(Widget primaryBar) {
+        if (!showForceUpdate) {
+          return primaryBar;
+        }
+        return SizedBox(
+          height: 52,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: primaryBar),
+              const SizedBox(width: 10),
+              Expanded(child: forceUpdateButton),
+            ],
+          ),
+        );
+      }
+
+      Widget wrapPrimaryBarWithSkip(Widget primaryBar) {
+        final Widget bar = wrapWithForceUpdate(primaryBar);
+        final App? appForSkip = app?.app;
+        if (appForSkip == null || appForSkip.installedVersion == null) {
+          return bar;
+        }
+        final bool showSkipToggle =
+            appHasActionableUpdate(appForSkip) ||
+            versionOrderUncertainUpdate(appForSkip) ||
+            isSkipActiveForCurrentLatest(appForSkip);
+        if (!showSkipToggle) {
+          return bar;
+        }
+        Future<void> toggleSkipVersion() async {
+          if (app == null) return;
+          final App copy = app.app.deepCopy();
+          if (isSkipActiveForCurrentLatest(copy)) {
+            copy.additionalSettings.remove('skippedLatestVersion');
+            copy.additionalSettings.remove(skippedLatestAssetKey);
+          } else {
+            copy.additionalSettings['skippedLatestVersion'] =
+                copy.latestVersion;
+            final String? assetIdentity = selectedPreferredAssetIdentity(copy);
+            if (assetIdentity != null) {
+              copy.additionalSettings[skippedLatestAssetKey] = assetIdentity;
+            } else {
+              copy.additionalSettings.remove(skippedLatestAssetKey);
+            }
+          }
+          await appsProvider.saveApps([copy], updateInstalledInfo: false);
+          if (mounted) {
+            setState(() {});
+          }
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            bar,
+            Center(
+              child: TextButton(
+                onPressed: actionBlocked ? null : () => toggleSkipVersion(),
+                child: Text(
+                  isSkipActiveForCurrentLatest(appForSkip)
+                      ? tr('unskipVersion')
+                      : tr('skipVersion'),
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+
       Future<void> confirmAndDowngrade() async {
         if (app == null) return;
         final bool? confirmed = await _showPageDialog<bool>(

@@ -263,6 +263,53 @@ void main() {
     });
   }
 
+  testWidgets('greyed Downgrade keeps Force update on the row', (tester) async {
+    final settings = SettingsProvider()..prefs = preferences;
+    // The stock installer cannot put an older build on, so Downgrade is
+    // disabled; Force update has to stay because nothing else on that row can
+    // be pressed.
+    settings.installerMode = 'system';
+    settings.showForceUpdate = true;
+    Localization.load(
+      const Locale('en'),
+      translations: Translations(translations),
+    );
+    final provider = _Apps()..settingsProvider = settings;
+    final model = _app('2.21.0', '2.20.0', trackOnly: false);
+    provider.apps[model.id] = AppInMemory(model, null, null, icon);
+    addTearDown(provider.dispose);
+    addTearDown(settings.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 1600);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppsProvider>.value(value: provider),
+          ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+        ],
+        child: MaterialApp(
+          theme: buildObtainiumTheme(const ColorScheme.light(), null),
+          home: AppPage(appId: model.id),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(FilledButton, 'Update · 40 MB'), findsNothing);
+    final downgradeButton = find.widgetWithText(
+      FilledButton,
+      'Downgrade · 40 MB',
+    );
+    expect(tester.widget<FilledButton>(downgradeButton).onPressed, isNull);
+    final forceButton = find.widgetWithText(FilledButton, tr('forceUpdate'));
+    expect(forceButton, findsOneWidget);
+    expect(tester.widget<FilledButton>(forceButton).onPressed, isNotNull);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final packageReadable in [false, true]) {
     testWidgets('track-only newer on device shows Downgrade '
         '(package readable: $packageReadable)', (tester) async {
@@ -625,5 +672,147 @@ void main() {
 
   test('GitHub is a swappable alternate source', () {
     expect(swappableAlternateStoreNames.contains('GitHub'), isTrue);
+  });
+
+  testWidgets('force update sits beside a disabled Update when already latest', (
+    tester,
+  ) async {
+    final settings = SettingsProvider()..prefs = preferences;
+    settings.showForceUpdate = true;
+    Localization.load(
+      const Locale('en'),
+      translations: Translations(translations),
+    );
+    final provider = _Apps()..settingsProvider = settings;
+    final model = _app('2.20.0', '2.20.0', trackOnly: false);
+    provider.apps[model.id] = AppInMemory(model, null, null, icon);
+    addTearDown(provider.dispose);
+    addTearDown(settings.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 1600);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppsProvider>.value(value: provider),
+          ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+        ],
+        child: MaterialApp(
+          theme: buildObtainiumTheme(const ColorScheme.light(), null),
+          home: AppPage(appId: model.id),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final forceButton = find.widgetWithText(FilledButton, 'Force update');
+    expect(forceButton, findsOneWidget);
+    expect(tester.widget<FilledButton>(forceButton).onPressed, isNotNull);
+
+    // The primary label carries the APK size ("Update · 40 MB"), so match the
+    // FilledButton that holds an Update label rather than the composed string.
+    final updateButton = find.ancestor(
+      of: find.textContaining('Update'),
+      matching: find.byType(FilledButton),
+    );
+    expect(updateButton, findsOneWidget);
+    expect(
+      tester.widget<FilledButton>(updateButton).onPressed,
+      isNull,
+      reason: 'already latest: Update is disabled',
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('force update hides while an actionable update exists', (
+    tester,
+  ) async {
+    final settings = SettingsProvider()..prefs = preferences;
+    settings.showForceUpdate = true;
+    Localization.load(
+      const Locale('en'),
+      translations: Translations(translations),
+    );
+    final provider = _Apps()..settingsProvider = settings;
+    final model = _app('2.19.0', '2.20.0', trackOnly: false);
+    provider.apps[model.id] = AppInMemory(model, null, null, icon);
+    addTearDown(provider.dispose);
+    addTearDown(settings.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 1600);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppsProvider>.value(value: provider),
+          ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+        ],
+        child: MaterialApp(
+          theme: buildObtainiumTheme(const ColorScheme.light(), null),
+          home: AppPage(appId: model.id),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(FilledButton, 'Force update'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('force update stays available for a skipped version', (
+    tester,
+  ) async {
+    final settings = SettingsProvider()..prefs = preferences;
+    settings.showForceUpdate = true;
+    Localization.load(
+      const Locale('en'),
+      translations: Translations(translations),
+    );
+    final provider = _Apps()..settingsProvider = settings;
+    final model = _app('2.20.0', '2.21.0', trackOnly: false);
+    // The user skipped this exact version, so Update is greyed out; Force
+    // update is the escape hatch that clears the skip and installs anyway.
+    model.additionalSettings['skippedLatestVersion'] = '2.21.0';
+    provider.apps[model.id] = AppInMemory(model, null, null, icon);
+    addTearDown(provider.dispose);
+    addTearDown(settings.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 1600);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppsProvider>.value(value: provider),
+          ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+        ],
+        child: MaterialApp(
+          theme: buildObtainiumTheme(const ColorScheme.light(), null),
+          home: AppPage(appId: model.id),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final forceButton = find.widgetWithText(FilledButton, 'Force update');
+    expect(forceButton, findsOneWidget);
+    expect(tester.widget<FilledButton>(forceButton).onPressed, isNotNull);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.ancestor(
+              of: find.textContaining('Update'),
+              matching: find.byType(FilledButton),
+            ),
+          )
+          .onPressed,
+      isNull,
+      reason: 'skipped version keeps Update disabled',
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

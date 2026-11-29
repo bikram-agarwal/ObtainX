@@ -2275,6 +2275,16 @@ class SettingsProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether the app details page shows the Force update button (off by default).
+  bool get showForceUpdate {
+    return prefs?.getBool('showForceUpdate') ?? false;
+  }
+
+  set showForceUpdate(bool val) {
+    prefs?.setBool('showForceUpdate', val);
+    notifyListeners();
+  }
+
   /// Search profiles left out of a search. Keyed by profile id: a source
   /// with one profile uses its name, so lists saved before search profiles
   /// (v1.7.4 sync, D20) still apply.

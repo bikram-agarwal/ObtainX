@@ -1076,6 +1076,7 @@ class _UpdatesSection extends StatelessWidget {
     sp.onlyCheckInstalledOrTrackOnlyApps,
     sp.removeOnExternalUninstall,
     sp.parallelDownloads,
+    sp.showForceUpdate,
     sp.includePrereleasesByDefault,
     sp.treatNewAssetSameVersionAsUpdate,
     sp.allowAddingAppsWithoutCheck,
@@ -1128,6 +1129,27 @@ class _UpdatesSection extends StatelessWidget {
               title: Text(tr('parallelDownloads')),
               value: sp.parallelDownloads,
               onChanged: (bool value) => sp.parallelDownloads = value,
+            ),
+            // Mirrors "Allow adding unchecked apps": the explanation lives in the ? icon on
+            // the right instead of a subtitle row.
+            ListTile(
+              key: const ValueKey<String>('show_force_update'),
+              title: Text(tr('showForceUpdate')),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  HelpHintIcon(
+                    message: tr('showForceUpdateDescription'),
+                    padding: EdgeInsets.zero,
+                  ),
+                  AppSwitch(
+                    semanticLabel: tr('showForceUpdate'),
+                    value: sp.showForceUpdate,
+                    onChanged: (bool value) => sp.showForceUpdate = value,
+                  ),
+                ],
+              ),
+              onTap: () => sp.showForceUpdate = !sp.showForceUpdate,
             ),
           ],
         ),
