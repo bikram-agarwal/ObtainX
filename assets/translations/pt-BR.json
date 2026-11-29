@@ -728,6 +728,8 @@
     "deleteFolderConfirm": "Delete folder \"{name}\"?\n\nApps will be moved back to the main list.",
     "ruleMatchesXApps": "Rule matches {count} app(s) currently",
     "manageFolders": "Manage folders",
+    "showOnHome": "Mostrar na tela inicial",
+    "hideFromHome": "Ocultar da tela inicial",
     "appsInFoldersHeader": "Encontrados nas suas pastas",
     "noFolders": "No folders yet",
     "rawJson": "Raw JSON",

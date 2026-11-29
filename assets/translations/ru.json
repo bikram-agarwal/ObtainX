@@ -744,6 +744,8 @@
     "deleteFolderConfirm": "Удалить папку «{name}»?\n\nПриложения вернутся в основной список.",
     "ruleMatchesXApps": "Правилу сейчас соответствует приложений: {count}",
     "manageFolders": "Управление папками",
+    "showOnHome": "Показывать на главном экране",
+    "hideFromHome": "Скрыть с главного экрана",
     "appsInFoldersHeader": "Найдены в ваших папках",
     "noFolders": "Папок пока нет",
     "rawJson": "Необработанный JSON",

@@ -4371,14 +4371,12 @@ class AppsPageState extends State<AppsPage> {
             .toList();
       } else if (!widget.onDemandOnlyList &&
           !settingsProvider.showFolderedAppsOnMainPage) {
-        // On the main page only: hide apps that belong to any folder.
+        // On the main page only: hide apps that belong to any folder, except
+        // the ones the user opted into Home per app ("Home is also a folder").
         // The on-demand page shows all on-demand apps regardless of folder membership.
         workingList = workingList
             .where(
-              (appInMem) =>
-                  folderIdsForApp(appInMem.app)
-                      .where((id) => existingFolderIds.contains(id))
-                      .isEmpty,
+              (appInMem) => appShowsOnMainPage(appInMem.app, existingFolderIds),
             )
             .toList();
       }
@@ -5966,6 +5964,29 @@ class AppsPageState extends State<AppsPage> {
       );
     }
 
+    /// Bulk body of the "Show on Home / Hide from Home" action.
+    /// Flips only when every target is already opted in; otherwise opts all in.
+    void toggleShowOnHomeSelectedApps([Iterable<App>? targetApps]) {
+      final appsToToggle = (targetApps ?? getSelectedApps())
+          .map((app) => appsProvider.apps[app.listingKey]?.app)
+          .nonNulls
+          .toList();
+      if (appsToToggle.isEmpty) return;
+      final show = !appsToToggle.every(appOptedIntoHome);
+      appsProvider.saveApps(
+        appsToToggle.map((e) {
+          final settings = Map<String, dynamic>.from(e.additionalSettings);
+          if (show) {
+            settings[showOnHomeKey] = true;
+          } else {
+            settings.remove(showOnHomeKey);
+          }
+          return e.copyWith(additionalSettings: settings);
+        }).toList(),
+        updateInstalledInfo: false,
+      );
+    }
+
     void pinSelectedApps([Iterable<App>? targetApps]) {
       // Pin state and the saved rows both come from the latest data.
       final appsToPin = (targetApps ?? getSelectedApps())
@@ -6051,6 +6072,9 @@ class AppsPageState extends State<AppsPage> {
               final bool selectedAppsArePinned = currentSelectedApps.any(
                 (selectedApp) => selectedApp.pinned,
               );
+              final bool selectedAppsAllOnHome =
+                  currentSelectedApps.isNotEmpty &&
+                  currentSelectedApps.every(appOptedIntoHome);
 
               return AppSheetContent(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -6126,6 +6150,18 @@ class AppsPageState extends State<AppsPage> {
                     label: tr('addToFolder'),
                     onTap: () =>
                         _showFolderAssignDialog(context, currentSelectedApps),
+                    autoPop: true,
+                  ),
+                  // Show on Home / Hide from Home (Home behaves like a folder)
+                  ActionListTile(
+                    icon: selectedAppsAllOnHome
+                        ? Icons.home
+                        : Icons.home_outlined,
+                    label: selectedAppsAllOnHome
+                        ? tr('hideFromHome')
+                        : tr('showOnHome'),
+                    onTap: () =>
+                        toggleShowOnHomeSelectedApps(currentSelectedApps),
                     autoPop: true,
                   ),
                   // Pin / Unpin

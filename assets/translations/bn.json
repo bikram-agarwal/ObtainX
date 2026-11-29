@@ -483,5 +483,7 @@
     "yes": "হ্যাঁ",
     "yesMarkUpdated": "হ্যাঁ, আপডেট হয়েছে হিসেবে চিহ্নিত করুন",
     "youPickedTrackOnly": "আপনি 'ট্র্যাক-অনলি' বিকল্পটি নির্বাচন করেছেন।",
-    "zippedApkFilterRegEx": "ZIP-এর ভেতরের APK ফিল্টার করুন"
+    "zippedApkFilterRegEx": "ZIP-এর ভেতরের APK ফিল্টার করুন",
+    "showOnHome": "হোমে দেখান",
+    "hideFromHome": "হোম থেকে লুকান"
 }

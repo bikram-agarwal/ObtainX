@@ -732,6 +732,8 @@
     "deleteFolderConfirm": "\"{name}\" klasörü silinsin mi?\n\nUygulamalar ana listeye geri taşınacak.",
     "ruleMatchesXApps": "Kural şu anda {count} uygulamayla eşleşiyor",
     "manageFolders": "Klasörleri yönet",
+    "showOnHome": "Ana sayfada göster",
+    "hideFromHome": "Ana sayfadan gizle",
     "appsInFoldersHeader": "Klasörlerinizde bulundu",
     "noFolders": "Henüz klasör yok",
     "rawJson": "Ham JSON",

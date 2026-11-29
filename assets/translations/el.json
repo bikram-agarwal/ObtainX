@@ -483,5 +483,7 @@
     "yes": "Ναι",
     "yesMarkUpdated": "Ναι, σήμανση ως ενημερωμένο",
     "youPickedTrackOnly": "Έχετε επιλέξει την επιλογή «μόνο παρακολούθηση».",
-    "zippedApkFilterRegEx": "Φιλτράρισμα APK μέσα σε ZIP"
+    "zippedApkFilterRegEx": "Φιλτράρισμα APK μέσα σε ZIP",
+    "showOnHome": "Εμφάνιση στην αρχική",
+    "hideFromHome": "Απόκρυψη από την αρχική"
 }
