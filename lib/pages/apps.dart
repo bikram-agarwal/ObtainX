@@ -6071,6 +6071,11 @@ class AppsPageState extends State<AppsPage> {
               final bool selectedAppsAllOnHome =
                   currentSelectedApps.isNotEmpty &&
                   currentSelectedApps.every(appOptedIntoHome);
+              // With foldered apps already listed on the main page the toggle
+              // would change nothing on screen, so it stays out of the sheet.
+              final bool homeToggleHasVisibleEffect = !context
+                  .read<SettingsProvider>()
+                  .showFolderedAppsOnMainPage;
 
               return AppSheetContent(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -6149,17 +6154,18 @@ class AppsPageState extends State<AppsPage> {
                     autoPop: true,
                   ),
                   // Show on Home / Hide from Home (Home behaves like a folder)
-                  ActionListTile(
-                    icon: selectedAppsAllOnHome
-                        ? Icons.home
-                        : Icons.home_outlined,
-                    label: selectedAppsAllOnHome
-                        ? tr('hideFromHome')
-                        : tr('showOnHome'),
-                    onTap: () =>
-                        toggleShowOnHomeSelectedApps(currentSelectedApps),
-                    autoPop: true,
-                  ),
+                  if (homeToggleHasVisibleEffect)
+                    ActionListTile(
+                      icon: selectedAppsAllOnHome
+                          ? Icons.home
+                          : Icons.home_outlined,
+                      label: selectedAppsAllOnHome
+                          ? tr('hideFromHome')
+                          : tr('showOnHome'),
+                      onTap: () =>
+                          toggleShowOnHomeSelectedApps(currentSelectedApps),
+                      autoPop: true,
+                    ),
                   // Pin / Unpin
                   ActionListTile(
                     icon: selectedAppsArePinned
@@ -8127,6 +8133,11 @@ class AppsPageState extends State<AppsPage> {
     );
     if (allOnDemand) selected.add(onDemandKey);
 
+    // "Show on Home" only means something while foldered apps are hidden from
+    // the main page; with the global switch on every app is listed anyway.
+    final bool offerShowOnHome = !settingsProvider.showFolderedAppsOnMainPage;
+    var showOnHome = apps.every(appOptedIntoHome);
+
     showDialog<void>(
       context: context,
       builder: (dCtx) => StatefulBuilder(
@@ -8216,6 +8227,14 @@ class AppsPageState extends State<AppsPage> {
                         }),
                       ),
                     ),
+                    if (offerShowOnHome)
+                      CheckboxListTile(
+                        title: Text(tr('showOnHome')),
+                        secondary: const Icon(Icons.home_outlined),
+                        value: showOnHome,
+                        onChanged: (v) =>
+                            setDState(() => showOnHome = v == true),
+                      ),
                     CheckboxListTile(
                       title: Text(tr('onDemandOnly')),
                       secondary: const Icon(Icons.folder_special_outlined),
@@ -8302,6 +8321,14 @@ class AppsPageState extends State<AppsPage> {
                     // would silently resurface on a later folder add.
                     if (folderIdsForApp(app).isEmpty) {
                       setAppShowsOnHome(app, false);
+                    }
+                    // Lifted here from the assign sheet: filing an app into a
+                    // folder hides it from Home, so the opt-in is offered at the
+                    // same moment instead of a second trip through the sheet.
+                    // Applied last so a deliberate tick survives rule-based
+                    // (smart) membership, which stores no folderIds.
+                    if (offerShowOnHome) {
+                      setAppShowsOnHome(app, showOnHome);
                     }
                   }
                   await appsProvider.saveApps(
