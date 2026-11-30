@@ -263,6 +263,56 @@ void main() {
     });
   }
 
+  testWidgets('greyed Downgrade does not also offer Reinstall', (tester) async {
+    final settings = SettingsProvider()..prefs = preferences;
+    // The stock installer cannot put an older build on, so Downgrade is
+    // disabled. Reinstall must stay out of it: downloading the older APK
+    // through it would bypass the downgrade warning and Android would reject
+    // the install anyway.
+    settings.installerMode = 'system';
+    settings.showReinstall = true;
+    Localization.load(
+      const Locale('en'),
+      translations: Translations(translations),
+    );
+    final provider = _Apps()..settingsProvider = settings;
+    final model = _app('2.21.0', '2.20.0', trackOnly: false);
+    provider.apps[model.id] = AppInMemory(model, null, null, icon);
+    addTearDown(provider.dispose);
+    addTearDown(settings.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 1600);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppsProvider>.value(value: provider),
+          ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+        ],
+        child: MaterialApp(
+          theme: buildObtainiumTheme(const ColorScheme.light(), null),
+          home: AppPage(appId: model.id),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(FilledButton, 'Update · 40 MB'), findsNothing);
+    final downgradeButton = find.widgetWithText(
+      FilledButton,
+      'Downgrade · 40 MB',
+    );
+    expect(tester.widget<FilledButton>(downgradeButton).onPressed, isNull);
+    expect(
+      find.widgetWithText(FilledButton, tr('reinstall')),
+      findsNothing,
+      reason: 'the Downgrade button owns this row',
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final packageReadable in [false, true]) {
     testWidgets('track-only newer on device shows Downgrade '
         '(package readable: $packageReadable)', (tester) async {
@@ -625,5 +675,151 @@ void main() {
 
   test('GitHub is a swappable alternate source', () {
     expect(swappableAlternateStoreNames.contains('GitHub'), isTrue);
+  });
+
+  testWidgets('Reinstall replaces the disabled Update when already latest', (
+    tester,
+  ) async {
+    final settings = SettingsProvider()..prefs = preferences;
+    settings.showReinstall = true;
+    Localization.load(
+      const Locale('en'),
+      translations: Translations(translations),
+    );
+    final provider = _Apps()..settingsProvider = settings;
+    final model = _app('2.20.0', '2.20.0', trackOnly: false);
+    provider.apps[model.id] = AppInMemory(model, null, null, icon);
+    addTearDown(provider.dispose);
+    addTearDown(settings.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 1600);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppsProvider>.value(value: provider),
+          ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+        ],
+        child: MaterialApp(
+          theme: buildObtainiumTheme(const ColorScheme.light(), null),
+          home: AppPage(appId: model.id),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // In place of the disabled Update button, and carrying the same APK size.
+    final reinstallButton = find.widgetWithText(
+      FilledButton,
+      'Reinstall · 40 MB',
+    );
+    expect(reinstallButton, findsOneWidget);
+    expect(tester.widget<FilledButton>(reinstallButton).onPressed, isNotNull);
+    expect(
+      find.ancestor(
+        of: find.textContaining('Update'),
+        matching: find.byType(FilledButton),
+      ),
+      findsNothing,
+      reason: 'no dead Update button next to it',
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Reinstall hides while an actionable update exists', (
+    tester,
+  ) async {
+    final settings = SettingsProvider()..prefs = preferences;
+    settings.showReinstall = true;
+    Localization.load(
+      const Locale('en'),
+      translations: Translations(translations),
+    );
+    final provider = _Apps()..settingsProvider = settings;
+    final model = _app('2.19.0', '2.20.0', trackOnly: false);
+    provider.apps[model.id] = AppInMemory(model, null, null, icon);
+    addTearDown(provider.dispose);
+    addTearDown(settings.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 1600);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppsProvider>.value(value: provider),
+          ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+        ],
+        child: MaterialApp(
+          theme: buildObtainiumTheme(const ColorScheme.light(), null),
+          home: AppPage(appId: model.id),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.widgetWithText(FilledButton, 'Reinstall · 40 MB'),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Reinstall stays out while a version is skipped', (tester) async {
+    final settings = SettingsProvider()..prefs = preferences;
+    settings.showReinstall = true;
+    Localization.load(
+      const Locale('en'),
+      translations: Translations(translations),
+    );
+    final provider = _Apps()..settingsProvider = settings;
+    final model = _app('2.20.0', '2.21.0', trackOnly: false);
+    // The user skipped this exact version, so Update is greyed out and the
+    // Unskip version row underneath owns it. Reinstall must not quietly clear
+    // the skip the user set.
+    model.additionalSettings['skippedLatestVersion'] = '2.21.0';
+    provider.apps[model.id] = AppInMemory(model, null, null, icon);
+    addTearDown(provider.dispose);
+    addTearDown(settings.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 1600);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppsProvider>.value(value: provider),
+          ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+        ],
+        child: MaterialApp(
+          theme: buildObtainiumTheme(const ColorScheme.light(), null),
+          home: AppPage(appId: model.id),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.widgetWithText(FilledButton, 'Reinstall · 40 MB'),
+      findsNothing,
+      reason: 'a skipped version is cleared by Unskip, not by Reinstall',
+    );
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.ancestor(
+              of: find.textContaining('Update'),
+              matching: find.byType(FilledButton),
+            ),
+          )
+          .onPressed,
+      isNull,
+      reason: 'skipped version keeps Update disabled',
+    );
+    expect(find.text(tr('unskipVersion')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

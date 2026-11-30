@@ -2275,6 +2275,17 @@ class SettingsProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether the app details page turns the disabled primary action into a
+  /// Reinstall button when the app is already up to date (off by default).
+  bool get showReinstall {
+    return prefs?.getBool('showReinstall') ?? false;
+  }
+
+  set showReinstall(bool val) {
+    prefs?.setBool('showReinstall', val);
+    notifyListeners();
+  }
+
   /// Search profiles left out of a search. Keyed by profile id: a source
   /// with one profile uses its name, so lists saved before search profiles
   /// (v1.7.4 sync, D20) still apply.

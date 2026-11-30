@@ -3855,59 +3855,6 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         );
       }
 
-      Widget wrapPrimaryBarWithSkip(Widget primaryBar) {
-        final App? appForSkip = app?.app;
-        if (appForSkip == null || appForSkip.installedVersion == null) {
-          return primaryBar;
-        }
-        final bool showSkipToggle =
-            appHasActionableUpdate(appForSkip) ||
-            versionOrderUncertainUpdate(appForSkip) ||
-            isSkipActiveForCurrentLatest(appForSkip);
-        if (!showSkipToggle) {
-          return primaryBar;
-        }
-        Future<void> toggleSkipVersion() async {
-          if (app == null) return;
-          final App copy = app.app.deepCopy();
-          if (isSkipActiveForCurrentLatest(copy)) {
-            copy.additionalSettings.remove('skippedLatestVersion');
-            copy.additionalSettings.remove(skippedLatestAssetKey);
-          } else {
-            copy.additionalSettings['skippedLatestVersion'] =
-                copy.latestVersion;
-            final String? assetIdentity = selectedPreferredAssetIdentity(copy);
-            if (assetIdentity != null) {
-              copy.additionalSettings[skippedLatestAssetKey] = assetIdentity;
-            } else {
-              copy.additionalSettings.remove(skippedLatestAssetKey);
-            }
-          }
-          await appsProvider.saveApps([copy], updateInstalledInfo: false);
-          if (mounted) {
-            setState(() {});
-          }
-        }
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            primaryBar,
-            Center(
-              child: TextButton(
-                onPressed: actionBlocked ? null : () => toggleSkipVersion(),
-                child: Text(
-                  isSkipActiveForCurrentLatest(appForSkip)
-                      ? tr('unskipVersion')
-                      : tr('skipVersion'),
-                ),
-              ),
-            ),
-          ],
-        );
-      }
-
       Future<void> runInstallOrMarkUpdated() async {
         if (buildVerificationBlocked) {
           _showPageError(
@@ -3944,8 +3891,87 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         }
       }
 
-      // Android blocks downgrades because the older version inherits data it
-      // may not understand; with that guard lifted, the user should know.
+      // Reinstall reuses the primary bar when it has nothing to do: the app is
+      // installed, up to date, has a release to install, and no other action
+      // owns the bar. Each of those cases has its own control, and offering
+      // Reinstall next to it would either duplicate it or bypass a guard:
+      // - a skipped version is cleared by Unskip version, not silently here;
+      // - an offered downgrade goes through Downgrade and its warning dialog
+      //   (only a capable installer can ever apply it);
+      // - an actionable or uncertain update is what Update is for;
+      // - with no matching release there is nothing to reinstall.
+      // The switch under Settings -> Update -> Installation turns it on at all;
+      // the switch ships off.
+      final bool showReinstall =
+          settingsProvider.showReinstall &&
+          app != null &&
+          !trackOnly &&
+          installedVersion != null &&
+          !actionableUpdate &&
+          !uncertainUpdate &&
+          !skipActive &&
+          !offersDowngrade &&
+          !appHasNoMatchingRelease(app.app) &&
+          !installActionBlocked;
+
+      // Same label treatment as Update: the button carries the APK size when
+      // the source reports it ("Reinstall · 40 MB").
+      final String reinstallLabel = sizeAnnotated(tr('reinstall'));
+
+      Widget wrapPrimaryBarWithSkip(Widget primaryBar) {
+        final Widget bar = primaryBar;
+        final App? appForSkip = app?.app;
+        if (appForSkip == null || appForSkip.installedVersion == null) {
+          return bar;
+        }
+        final bool showSkipToggle =
+            appHasActionableUpdate(appForSkip) ||
+            versionOrderUncertainUpdate(appForSkip) ||
+            isSkipActiveForCurrentLatest(appForSkip);
+        if (!showSkipToggle) {
+          return bar;
+        }
+        Future<void> toggleSkipVersion() async {
+          if (app == null) return;
+          final App copy = app.app.deepCopy();
+          if (isSkipActiveForCurrentLatest(copy)) {
+            copy.additionalSettings.remove('skippedLatestVersion');
+            copy.additionalSettings.remove(skippedLatestAssetKey);
+          } else {
+            copy.additionalSettings['skippedLatestVersion'] =
+                copy.latestVersion;
+            final String? assetIdentity = selectedPreferredAssetIdentity(copy);
+            if (assetIdentity != null) {
+              copy.additionalSettings[skippedLatestAssetKey] = assetIdentity;
+            } else {
+              copy.additionalSettings.remove(skippedLatestAssetKey);
+            }
+          }
+          await appsProvider.saveApps([copy], updateInstalledInfo: false);
+          if (mounted) {
+            setState(() {});
+          }
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            bar,
+            Center(
+              child: TextButton(
+                onPressed: actionBlocked ? null : () => toggleSkipVersion(),
+                child: Text(
+                  isSkipActiveForCurrentLatest(appForSkip)
+                      ? tr('unskipVersion')
+                      : tr('skipVersion'),
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+
       Future<void> confirmAndDowngrade() async {
         if (app == null) return;
         final bool? confirmed = await _showPageDialog<bool>(
@@ -4216,7 +4242,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
 
       final Widget singlePrimaryButton = FilledButton(
         style: expressiveFilled,
-        onPressed: primaryActionEnabled
+        onPressed: showReinstall
+            ? runInstallOrMarkUpdated
+            : primaryActionEnabled
             ? (!offersDowngrade
                   ? runInstallOrMarkUpdated
                   : trackOnly
@@ -4227,7 +4255,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           fit: BoxFit.scaleDown,
           alignment: Alignment.center,
           child: Text(
-            installedVersionIsNull
+            showReinstall
+                ? reinstallLabel
+                : installedVersionIsNull
                 ? (!trackOnly ? installLabel : markInstalledLabel)
                 : offersDowngrade
                 ? downgradeLabel
@@ -4241,7 +4271,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       // tooltip only answered a long-press, so a tap looked like nothing.
       // Only while it's disabled: ExplainedWhenOff relies on the button
       // claiming no taps.
-      final String? disabledReason = primaryActionEnabled
+      final String? disabledReason = primaryActionEnabled || showReinstall
           ? null
           : buildVerificationBlocked
           ? buildVerificationBlockedMessage!

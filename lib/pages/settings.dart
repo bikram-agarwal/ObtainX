@@ -1076,6 +1076,7 @@ class _UpdatesSection extends StatelessWidget {
     sp.onlyCheckInstalledOrTrackOnlyApps,
     sp.removeOnExternalUninstall,
     sp.parallelDownloads,
+    sp.showReinstall,
     sp.includePrereleasesByDefault,
     sp.treatNewAssetSameVersionAsUpdate,
     sp.allowAddingAppsWithoutCheck,
@@ -1128,6 +1129,27 @@ class _UpdatesSection extends StatelessWidget {
               title: Text(tr('parallelDownloads')),
               value: sp.parallelDownloads,
               onChanged: (bool value) => sp.parallelDownloads = value,
+            ),
+            // Mirrors "Allow adding unchecked apps": the explanation lives in the ? icon on
+            // the right instead of a subtitle row.
+            ListTile(
+              key: const ValueKey<String>('show_reinstall'),
+              title: Text(tr('showReinstall')),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  HelpHintIcon(
+                    message: tr('showReinstallDescription'),
+                    padding: EdgeInsets.zero,
+                  ),
+                  AppSwitch(
+                    semanticLabel: tr('showReinstall'),
+                    value: sp.showReinstall,
+                    onChanged: (bool value) => sp.showReinstall = value,
+                  ),
+                ],
+              ),
+              onTap: () => sp.showReinstall = !sp.showReinstall,
             ),
           ],
         ),
