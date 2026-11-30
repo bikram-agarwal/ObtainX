@@ -496,6 +496,86 @@ void main() {
       );
     });
 
+    test('a /releases/latest answer is normalised like a list entry', () async {
+      const String attachUrl =
+          'https://gitee.com/owner/repo/attach_files/42/download/app.apk';
+      final Map<String, dynamic> latest = _release(
+        'v3.0.0',
+        id: 4242,
+        createdAt: '2026-11-27T10:00:00+08:00',
+        body: 'Download [the APK]($attachUrl).',
+        assetUrls: [
+          // The generated repo snapshot Gitee adds to every release.
+          'https://gitee.com/owner/repo/archive/refs/tags/v3.0.0.zip',
+        ],
+      );
+      final _FakeGitee source = _FakeGitee(
+        [
+          _release(
+            'v1.0.0',
+            createdAt: '2026-11-10T10:00:00+08:00',
+            assetUrls: [
+              'https://gitee.com/owner/repo/releases/download/v1.0.0/app.apk',
+            ],
+          ),
+        ],
+        latest: latest,
+        attachFiles: [
+          {
+            'id': 42,
+            'name': 'app.apk',
+            'size': 1234,
+            'browser_download_url': attachUrl,
+          },
+        ],
+      );
+      final APKDetails details = await source.getLatestAPKDetails(
+        'https://gitee.com/owner/repo',
+        {'verifyLatestTag': true},
+      );
+      expect(details.version, 'v3.0.0');
+      // Only the body link survives: the /archive/refs/ snapshot is dropped
+      // even though this release never went through the list loader.
+      expect(details.apkUrls.single.key, 'app.apk');
+      expect(details.apkUrls.single.value, attachUrl);
+      // Proves created_at was mapped to published_at before GitHub read it.
+      expect(details.releaseDate, DateTime.parse('2026-11-27T10:00:00+08:00'));
+      // The normalised release is known to the delegate, so its attach-file
+      // identity and size are still looked up.
+      expect(details.assetDigestsByName['app.apk'], 'gitee-attach-id:42');
+      expect(details.apkSizeBytes, 1234);
+      expect(
+        source.requested.map((uri) => uri.path),
+        contains(endsWith('/releases/4242/attach_files')),
+      );
+    });
+
+    test("sortMethod 'none' treats the list as newest first", () async {
+      // Gitee answers /releases oldest first, the opposite of what GitHub's
+      // sortMethod 'none' assumes.
+      final _FakeGitee source = _FakeGitee([
+        _release(
+          'v1.0.0',
+          createdAt: '2026-11-01T10:00:00+08:00',
+          assetUrls: [
+            'https://gitee.com/owner/repo/releases/download/v1.0.0/app.apk',
+          ],
+        ),
+        _release(
+          'v2.0.0',
+          createdAt: '2026-11-20T10:00:00+08:00',
+          assetUrls: [
+            'https://gitee.com/owner/repo/releases/download/v2.0.0/app.apk',
+          ],
+        ),
+      ]);
+      final APKDetails details = await source.getLatestAPKDetails(
+        'https://gitee.com/owner/repo',
+        {'sortMethodChoice': 'none'},
+      );
+      expect(details.version, 'v2.0.0');
+    });
+
     test('version string sources pick the title or the asset name', () async {
       final Map<String, dynamic> release = _release(
         'v1.0.0',

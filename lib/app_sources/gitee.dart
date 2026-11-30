@@ -134,8 +134,9 @@ class Gitee extends AppSource {
   }
 
   /// Checks [token] against gitee.com. Returns null when it is valid,
-  /// otherwise a message for the user. Goes through HttpService, so
-  /// certificate pinning applies when it is on.
+  /// otherwise a message for the user. Runs through HttpService like every
+  /// other source, but gitee.com is not one of the built-in pinned hosts, so
+  /// the certificate-pinning switch does not cover this request.
   static Future<String?> validateToken(String token) async {
     final String trimmed = token.trim();
     if (trimmed.isEmpty) return tr('giteeTokenInvalid');
@@ -468,6 +469,24 @@ class Gitee extends AppSource {
           (key, _) => settings['trackOnly'] == true && key == 'verifyLatestTag',
         );
 
+  /// Points the delegate at this check's normaliser, so a `/releases/latest`
+  /// answer GitHub asks for itself gets the same treatment as a list entry
+  /// (dates mapped, generated archives dropped, body links folded in). A no-op
+  /// when the GitHub adapter was replaced, as tests do.
+  void _configureDelegate({
+    required bool includeZips,
+    required bool includeTarballs,
+  }) {
+    final GitHub gh = _gh;
+    if (gh is! _GiteeDelegate) return;
+    gh.latestReleases.clear();
+    gh.normalizeRelease = (dynamic entry) => _normalizeRelease(
+      entry,
+      includeZips: includeZips,
+      includeTarballs: includeTarballs,
+    );
+  }
+
   @override
   Future<APKDetails> getLatestAPKDetails(
     String standardUrl,
@@ -485,6 +504,10 @@ class Gitee extends AppSource {
       // The normalised list from the last loader call, kept so the selected
       // release can be found again for its attach-file metadata.
       final List<dynamic> normalized = <dynamic>[];
+      _configureDelegate(
+        includeZips: includeZips,
+        includeTarballs: includeTarballs,
+      );
 
       final APKDetails details = await _gh.fetchReleaseDetailsWithTagFallback(
         standardUrl,
@@ -504,10 +527,16 @@ class Gitee extends AppSource {
             requestUrl,
             additionalSettings,
           );
+          // Gitee answers oldest first (verified), while GitHub's pipeline
+          // assumes newest first: `sortMethod == 'none'` keeps the API order
+          // as handed over, so without the reversal it would pick the oldest
+          // release. The delegate's own `/releases/latest` answers are
+          // already normalised and are appended, so the selected release can
+          // still be found for its attach-file metadata.
           normalized
             ..clear()
             ..addAll(
-              raw
+              raw.reversed
                   .map(
                     (entry) => _normalizeRelease(
                       entry,
@@ -516,6 +545,11 @@ class Gitee extends AppSource {
                     ),
                   )
                   .whereType<Map<String, dynamic>>(),
+            )
+            ..addAll(
+              _gh is _GiteeDelegate
+                  ? _gh.latestReleases.whereType<Map<String, dynamic>>()
+                  : const <Map<String, dynamic>>[],
             );
           return normalized;
         },
@@ -700,16 +734,58 @@ class _GiteeDelegate extends GitHub {
 
   final Gitee _owner;
 
+  /// Normalises one API v5 entry into GitHub's shape. Set by [Gitee] for the
+  /// duration of an update check; null when nobody asked for normalisation.
+  Map<String, dynamic>? Function(dynamic entry)? normalizeRelease;
+
+  /// `/releases/latest` answers that [sourceRequest] normalised itself.
+  ///
+  /// GitHub requests that endpoint directly for `verifyLatestTag` and for the
+  /// prerelease-only fallback, bypassing the release list loader — so without
+  /// this, those answers would keep `created_at`, keep the generated
+  /// `/archive/refs/` archives and lose the markdown `attach_files` links.
+  final List<dynamic> latestReleases = <dynamic>[];
+
   @override
   Future<Response> sourceRequest(
     String url,
     Map<String, dynamic> additionalSettings, {
     bool followRedirects = true,
     Object? postBody,
-  }) => _owner.sourceRequest(
-    url,
-    additionalSettings,
-    followRedirects: followRedirects,
-    postBody: postBody,
-  );
+  }) async {
+    final Response res = await _owner.sourceRequest(
+      url,
+      additionalSettings,
+      followRedirects: followRedirects,
+      postBody: postBody,
+    );
+    final Map<String, dynamic>? Function(dynamic entry)? normalize =
+        normalizeRelease;
+    if (res.statusCode != 200 ||
+        normalize == null ||
+        !Uri.parse(url).path.endsWith('/releases/latest')) {
+      return res;
+    }
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(res.body);
+    } catch (_) {
+      return res;
+    }
+    final Map<String, dynamic>? release = normalize(decoded);
+    if (release == null) return res;
+    final Object? id = release['id'];
+    if (latestReleases.every((entry) => entry is! Map || entry['id'] != id)) {
+      latestReleases.add(release);
+    }
+    return Response(
+      jsonEncode(release),
+      res.statusCode,
+      request: res.request,
+      headers: res.headers,
+      isRedirect: res.isRedirect,
+      persistentConnection: res.persistentConnection,
+      reasonPhrase: res.reasonPhrase,
+    );
+  }
 }
