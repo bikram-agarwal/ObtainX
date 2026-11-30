@@ -47,12 +47,14 @@ class _FakeGitee extends Gitee {
     this.latest,
     this.searchHits = const [],
     this.attachFiles = const [],
+    this.latestStatus = 200,
   });
 
   final List<Map<String, dynamic>> releases;
   final List<Map<String, dynamic>> tags;
   final List<Map<String, dynamic>> searchHits;
   final List<Map<String, dynamic>> attachFiles;
+  final int latestStatus;
   final Map<String, dynamic>? latest;
   final List<Uri> requested = <Uri>[];
 
@@ -90,7 +92,17 @@ class _FakeGitee extends Gitee {
       return json(tags);
     }
     if (uri.path.endsWith('/releases/latest')) {
-      return json(latest ?? {});
+      final Map<String, dynamic>? latestRelease = latest;
+      if (latestRelease != null) return json(latestRelease);
+      if (latestStatus != 200) {
+        // The live endpoint's own body when the repo has no releases.
+        return Response.bytes(
+          utf8.encode(jsonEncode({'message': '$latestStatus Not Found'})),
+          latestStatus,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return json({});
     }
     return json(releases);
   }
@@ -613,6 +625,142 @@ void main() {
       });
       expect(source.requested.last.path, contains('/releases/42/attach_files'));
     });
+  });
+
+  test('the recorded legado 3.25.120923 payload parses as needed', () async {
+    // Verbatim from
+    // https://api.gitee.com/api/v5/repos/lyc486/legado/releases?per_page=100
+    // on 2026-11-30 (author trimmed), plus the matching /attach_files answer:
+    // two APKs, two generated source archives, no size on the assets.
+    final Map<String, dynamic> live = {
+      'id': 556248,
+      'tag_name': '3.25.120923',
+      'target_commitish': '85ed52afbb458a9cda567d43d3f508f943345ab4',
+      'prerelease': false,
+      'name': 'legado_app_3.25.120923',
+      'body': '**2025/12/09**\n- test',
+      'created_at': '2025-12-09T23:20:49+08:00',
+      'assets': [
+        {
+          'browser_download_url': 'https://gitee.com/lyc486/legado/releases/download/3.25.120923/legado_%E6%AD%A3%E5%BC%8F%E7%89%88_3.25.12092309_releaseS.apk',
+          'name': 'legado_正式版_3.25.12092309_releaseS.apk',
+        },
+        {
+          'browser_download_url': 'https://gitee.com/lyc486/legado/releases/download/3.25.120923/legado_%E6%B5%8B%E8%AF%95%E7%89%88_3.25.12092309_release.apk',
+          'name': 'legado_测试版_3.25.12092309_release.apk',
+        },
+        {
+          'browser_download_url': 'https://gitee.com/lyc486/legado/archive/refs/tags/3.25.120923.zip',
+          'name': '3.25.120923.zip',
+        },
+        {
+          'browser_download_url': 'https://gitee.com/lyc486/legado/archive/refs/tags/3.25.120923.tar.gz',
+          'name': '3.25.120923.tar.gz',
+        },
+      ],
+    };
+    final List<Map<String, dynamic>> files = [
+      {
+        'id': 2471588,
+        'name': 'legado_正式版_3.25.12092309_releaseS.apk',
+        'size': 20311430,
+        'browser_download_url': 'https://gitee.com/lyc486/legado/releases/download/3.25.120923/legado_%E6%AD%A3%E5%BC%8F%E7%89%88_3.25.12092309_releaseS.apk',
+      },
+      {
+        'id': 2471597,
+        'name': 'legado_测试版_3.25.12092309_release.apk',
+        'size': 20311418,
+        'browser_download_url': 'https://gitee.com/lyc486/legado/releases/download/3.25.120923/legado_%E6%B5%8B%E8%AF%95%E7%89%88_3.25.12092309_release.apk',
+      },
+    ];
+    final _FakeGitee source = _FakeGitee([live], attachFiles: files);
+    final APKDetails details = await source.getLatestAPKDetails(
+      'https://gitee.com/lyc486/legado',
+      {},
+    );
+    expect(details.version, '3.25.120923');
+    expect(details.names.author, 'lyc486');
+    expect(details.names.name, 'legado');
+    // The archive/refs snapshots are dropped, so only the two APKs remain.
+    expect(details.apkUrls.length, 2);
+    expect(details.apkUrls.map((e) => e.key), [
+      'legado_正式版_3.25.12092309_releaseS.apk',
+      'legado_测试版_3.25.12092309_release.apk',
+    ]);
+    expect(details.releaseDate, DateTime.parse('2025-12-09T23:20:49+08:00'));
+    // Size and identity come from /attach_files (the last APK is 测试版).
+    expect(details.apkSizeBytes, 20311418);
+    expect(
+      details.assetDigestsByName['legado_测试版_3.25.12092309_release.apk'],
+      'gitee-attach-id:2471597',
+    );
+    expect(source.requested.first.path, '/api/v5/repos/lyc486/legado/releases');
+    expect(
+      source.requested.last.path,
+      '/api/v5/repos/lyc486/legado/releases/556248/attach_files',
+    );
+  });
+
+  test('the generated archives are never installable', () async {
+    const String repo = 'https://gitee.com/a/b';
+    final _FakeGitee onlyArchives = _FakeGitee([
+      _release(
+        '1.0.0',
+        assetUrls: [
+          '$repo/archive/refs/tags/1.0.0.zip',
+          '$repo/archive/refs/tags/1.0.0.tar.gz',
+        ],
+      ),
+    ]);
+    await expectLater(
+      onlyArchives.getLatestAPKDetails(repo, {
+        'includeZips': true,
+        'includeTarballs': true,
+        'fallbackToOlderReleases': true,
+      }),
+      throwsA(isA<NoReleasesError>()),
+    );
+    final _FakeGitee withApk = _FakeGitee([
+      _release(
+        '1.0.0',
+        assetUrls: [
+          '$repo/releases/download/1.0.0/app.apk',
+          '$repo/archive/refs/tags/1.0.0.zip',
+        ],
+      ),
+    ]);
+    final APKDetails details = await withApk.getLatestAPKDetails(repo, {
+      'includeZips': true,
+    });
+    expect(details.apkUrls.map((e) => e.key), ['app.apk']);
+  });
+
+  test('a 404 from /latest is "no releases", not a failed check', () async {
+    // The live endpoint answers 404 for a repo without releases; a tag list
+    // must still work, and without trackOnly the answer reads as empty.
+    final _FakeGitee tagOnly = _FakeGitee(
+      const [],
+      latestStatus: 404,
+      tags: [
+        {
+          'name': 'v1.0.0',
+          'commit': {'sha': 'abc', 'date': '2026-11-25T10:40:34+08:00'},
+        },
+      ],
+    );
+    final APKDetails details = await tagOnly.getLatestAPKDetails(
+      'https://gitee.com/a/b',
+      {'trackOnly': true, 'verifyLatestTag': true},
+    );
+    expect(details.version, 'v1.0.0');
+    expect(tagOnly.requested.last.path, endsWith('/tags'));
+    await expectLater(
+      _FakeGitee(
+        const [],
+        latestStatus: 404,
+      ).getLatestAPKDetails('https://gitee.com/a/b', {'verifyLatestTag': true}),
+      throwsA(isA<NoReleasesError>()),
+    );
   });
 
   group('token scoping', () {

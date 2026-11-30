@@ -32,6 +32,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// [_normalizeRelease] before the delegate sees them, including the markdown
 /// `attach_files/...` links that Gitee does not expose as assets.
 ///
+/// Verified against api.gitee.com on 2026-11-30:
+///
+/// - `/releases` answers 200, oldest first, and an empty list for a
+///   repository without releases; `/releases/latest` answers **404** in that
+///   case (and may point at a prerelease, e.g. legado's `beta`).
+/// - Every release's `assets` also list the two generated source archives
+///   (`/archive/refs/tags/<tag>.zip` and `.tar.gz`). Those are repo snapshots,
+///   never installable files, so they are dropped in [_normalizeRelease]; with
+///   the zip/tarball options on they would otherwise win the download.
+/// - Assets carry only `name` + `browser_download_url` (no size, no digest);
+///   `/releases/{id}/attach_files` adds `id` + `size`.
+/// - Downloads answer 302 to `gitee.com/.../attach_files/{id}/download/...`
+///   and then to `foruda.gitee.com` with a signed `token`, so they need no
+///   credentials of ours.
+///
 /// gitee.com is not one of the built-in pinned hosts: certificate pinning does not
 /// cover it, so the "Enable certificate pinning" switch has no effect on
 /// requests made by this source.
@@ -389,6 +404,11 @@ class Gitee extends AppSource {
         in release['assets'] as List<dynamic>? ?? const []) {
       if (asset is! Map) continue;
       final Map<String, dynamic> copy = Map<String, dynamic>.from(asset);
+      // The generated archives Gitee adds to every release: a repo snapshot,
+      // not a file anyone can install, and named after the tag, so it would
+      // otherwise win the zip/tarball options.
+      final String assetUrl = copy['browser_download_url']?.toString() ?? '';
+      if (assetUrl.contains('/archive/refs/')) continue;
       // GitHub's asset pick favours `url` for APK-named files; Gitee's `url`
       // (when present) is an API endpoint, so point both fields at the direct
       // download.
@@ -438,9 +458,15 @@ class Gitee extends AppSource {
   }
 
   /// [settings] without the GitHub-only keys, for the delegate.
+  /// `verifyLatestTag` also goes for a tag-list-only app: `/releases/latest`
+  /// answers 404 there (verified), and the delegate would append `/latest` to
+  /// the `tags` URL anyway.
   Map<String, dynamic> _requestSettings(Map<String, dynamic> settings) =>
       Map<String, dynamic>.from(settings)
-        ..removeWhere((key, _) => _githubOnlySettingKeys.contains(key));
+        ..removeWhere((key, _) => _githubOnlySettingKeys.contains(key))
+        ..removeWhere(
+          (key, _) => settings['trackOnly'] == true && key == 'verifyLatestTag',
+        );
 
   @override
   Future<APKDetails> getLatestAPKDetails(
@@ -465,7 +491,12 @@ class Gitee extends AppSource {
         _requestSettings(additionalSettings),
         (bool useTagUrl) async =>
             '$repoUrl/${useTagUrl ? 'tags' : 'releases'}?per_page=100',
-        null,
+        // `/releases/latest` answers 404 for a repository without releases,
+        // and that is "no releases", not a failed check.
+        (Response res) {
+          if (res.statusCode == 404) throw NoReleasesError();
+          throw getObtainiumHttpError(res);
+        },
         // No archived / renamed-repository probe: neither applies to gitee.com.
         repoApiUrl: null,
         releaseListLoader: (String requestUrl) async {
