@@ -1583,6 +1583,12 @@ class AppsProvider with ChangeNotifier {
   // disk purge fires after a short delay unless the user undoes it. Public so
   // the lifecycle extension can reach them across library files.
   final Map<String, Timer> deferredObtainiumTimers = {};
+
+  // Packages the user explicitly asked to uninstall from the device while
+  // keeping their ObtainX listing(s). Used when ACTION_PACKAGE_REMOVED lands so
+  // the listing is marked uninstalled rather than deleted by
+  // removeOnExternalUninstall.
+  final Set<String> pendingInAppUninstallOnlyPackages = <String>{};
   final Map<String, AppInMemory> deferredObtainiumSnapshots = {};
 
   // Apps handed to a third-party installer that returned without confirming the

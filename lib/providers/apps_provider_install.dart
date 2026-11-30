@@ -495,13 +495,17 @@ extension AppsProviderInstall on AppsProvider {
   /// background" finishes after its handoff session has already ended (#301).
   /// [recordThirdPartyInstallBroadcast] ignores packages this install does not
   /// track, so unrelated package changes are a no-op.
-  void listenForThirdPartyInstallResults() =>
-      registerThirdPartyInstallPackageChangedCallback(
-        recordThirdPartyInstallBroadcast,
-      );
+  void listenForThirdPartyInstallResults() {
+    registerThirdPartyInstallPackageChangedCallback(
+      recordThirdPartyInstallBroadcast,
+    );
+    registerPackageRemovedCallback(recordPackageRemovedBroadcast);
+  }
 
-  void stopListeningForThirdPartyInstallResults() =>
-      registerThirdPartyInstallPackageChangedCallback(null);
+  void stopListeningForThirdPartyInstallResults() {
+    registerThirdPartyInstallPackageChangedCallback(null);
+    registerPackageRemovedCallback(null);
+  }
 
   /// Shows the installing indicator for an app whose APK a third-party installer
   /// accepted without reporting a result, until [recordThirdPartyInstallBroadcast]
@@ -543,27 +547,106 @@ extension AppsProviderInstall on AppsProvider {
   bool isAwaitingThirdPartyInstall(String appId) =>
       apps[appId]?.downloadProgress == _awaitingThirdPartyInstallSentinel;
 
+  /// Applies [recordConfirmedInstall] to the installed listing
+  /// [installedListingKey] (with its [release] receipt) and refreshes any
+  /// sibling listings of the same Android package so multi-store entries stay
+  /// in sync.
+  @visibleForTesting
+  List<App> recordConfirmedInstallForPackageListings({
+    required String installedListingKey,
+    required InstallReleaseSnapshot? release,
+    required PackageInfo packageInfo,
+  }) {
+    final AppInMemory? primary = apps[installedListingKey];
+    if (primary == null) return const <App>[];
+    primary.app = recordConfirmedInstall(primary.app, release, packageInfo);
+    final List<App> updated = <App>[primary.app];
+    final String packageId = primary.app.id;
+    for (final AppInMemory sibling in apps.listingsForPackage(packageId)) {
+      if (sibling.listingKey == primary.listingKey) continue;
+      sibling.app = recordConfirmedInstall(sibling.app, null, packageInfo);
+      updated.add(sibling.app);
+    }
+    return updated;
+  }
+
   /// See [listenForThirdPartyInstallResults].
   Future<void> recordThirdPartyInstallBroadcast(String packageName) async {
     // Checked before the platform query: this now runs for every package change
     // on the device, and most of them are for apps ObtainX does not track.
-    final entry = apps[packageName];
-    if (entry == null) return;
+    final List<AppInMemory> listings = apps
+        .listingsForPackage(packageName)
+        .toList();
+    if (listings.isEmpty) return;
     final installedInfo = await getInstalledInfo(packageName);
     if (installedInfo == null) return;
-    thirdPartyInstallIndicatorTimers.remove(packageName)?.cancel();
-    if (entry.downloadProgress == _awaitingThirdPartyInstallSentinel) {
-      entry.downloadProgress = null;
+    final List<App> updatedApps = <App>[];
+    for (final AppInMemory entry in listings) {
+      thirdPartyInstallIndicatorTimers.remove(entry.listingKey)?.cancel();
+      if (entry.downloadProgress == _awaitingThirdPartyInstallSentinel) {
+        entry.downloadProgress = null;
+      }
+      final pending =
+          InstallReleaseSnapshot.fromJson(
+            entry.app.additionalSettings[pendingInstallReleaseKey],
+          ) ??
+          InstallReleaseSnapshot.fromJson(
+            entry.app.additionalSettings[confirmedInstallReleaseKey],
+          );
+      entry.app = recordConfirmedInstall(entry.app, pending, installedInfo);
+      updatedApps.add(entry.app);
     }
-    final pending =
-        InstallReleaseSnapshot.fromJson(
-          entry.app.additionalSettings[pendingInstallReleaseKey],
-        ) ??
-        InstallReleaseSnapshot.fromJson(
-          entry.app.additionalSettings[confirmedInstallReleaseKey],
-        );
-    entry.app = recordConfirmedInstall(entry.app, pending, installedInfo);
-    await saveApps([entry.app], attemptToCorrectInstallStatus: false);
+    await saveApps(updatedApps, attemptToCorrectInstallStatus: false);
+  }
+
+  /// Clears installed state on all listings of [packageName] once Android
+  /// confirms the package was actually removed via `ACTION_PACKAGE_REMOVED`.
+  Future<void> recordPackageRemovedBroadcast(String packageName) async {
+    final List<AppInMemory> listings = apps
+        .listingsForPackage(packageName)
+        .toList();
+    if (listings.isEmpty) return;
+    final bool wasInAppUninstallOnly = pendingInAppUninstallOnlyPackages.remove(
+      packageName,
+    );
+    if (settingsProvider.removeOnExternalUninstall && !wasInAppUninstallOnly) {
+      // Let resume reconciliation apply the removeOnExternalUninstall policy
+      // for genuine external uninstalls.
+      return;
+    }
+    final PackageInfo? installedInfo = await getInstalledInfo(packageName);
+    if (installedInfo != null) return;
+    final List<App> clearedApps = clearInstalledStateForPackageListings(
+      packageName,
+    );
+    if (clearedApps.isNotEmpty) {
+      await saveApps(clearedApps, attemptToCorrectInstallStatus: false);
+    }
+  }
+
+  /// Clears installed state across every listing of [packageName] in memory and
+  /// returns the updated [App] records to persist.
+  @visibleForTesting
+  List<App> clearInstalledStateForPackageListings(String packageName) {
+    final List<App> updatedApps = <App>[];
+    for (final AppInMemory entry in apps.listingsForPackage(packageName)) {
+      thirdPartyInstallIndicatorTimers.remove(entry.listingKey)?.cancel();
+      if (entry.downloadProgress == _awaitingThirdPartyInstallSentinel) {
+        entry.downloadProgress = null;
+      }
+      if (entry.app.installedVersion == null && entry.installedInfo == null) {
+        continue;
+      }
+      final App cleared = entry.app.copyWith(
+        installedVersion: null,
+        additionalSettings: Map<String, dynamic>.from(
+          entry.app.additionalSettings,
+        )..remove(trackOnlyUserMarkedInstalledKey),
+      );
+      entry.app = cleared;
+      updatedApps.add(cleared);
+    }
+    return updatedApps;
   }
 
   Future<void> _recordPendingInstall(
@@ -603,15 +686,16 @@ extension AppsProviderInstall on AppsProvider {
   Future<InstallResult> _installWithPollConfirmation(
     Installer installer,
     List<String> apkPaths,
-    String appId,
+    String listingKey,
     Map<String, dynamic> installOptions,
   ) async {
-    final baseline = await captureInstallBaseline(appId);
+    final String packageId = apps[listingKey]?.app.id ?? listingKey;
+    final baseline = await captureInstallBaseline(packageId);
     final intentCompleter = Completer<InstallResult>();
     final pollCompleter = Completer<InstallResult>();
     unawaited(
       installer
-          .installApk(apkPaths, appId: appId, installOptions: installOptions)
+          .installApk(apkPaths, appId: packageId, installOptions: installOptions)
           .then(
             (result) {
               if (!intentCompleter.isCompleted) {
@@ -632,7 +716,7 @@ extension AppsProviderInstall on AppsProvider {
         intentCompleter.isCompleted || pollCompleter.isCompleted;
     unawaited(
       waitForPackageInstall(
-        appId,
+        packageId,
         baseline,
         attempts: _installConfirmPollAttempts,
         interval: const Duration(seconds: 1),
@@ -662,12 +746,12 @@ extension AppsProviderInstall on AppsProvider {
     } on TimeoutException {
       unawaited(
         logs.add(
-          'Install confirmation timed out for $appId after $_installConfirmTimeout.',
+          'Install confirmation timed out for $packageId after $_installConfirmTimeout.',
           level: LogLevel.warning,
         ),
       );
       throw ObtainiumError(tr('installConfirmationError'))
-        ..url = apps[appId]?.app.url;
+        ..url = apps[listingKey]?.app.url;
     } finally {
       if (!intentCompleter.isCompleted) {
         unawaited(installer.releaseStalledInstall());
@@ -1301,6 +1385,7 @@ extension AppsProviderInstall on AppsProvider {
       );
       downloadedFile = renamedFile;
       final String resolvedAppId = resolvedApp.id;
+      final String resolvedListingKey = resolvedApp.listingKey;
       // handleAPKIDChange renames a bare APK (or a split set's base) once the
       // real package id is known.
       if (isAPK || multipleApks) {
@@ -1309,11 +1394,11 @@ extension AppsProviderInstall on AppsProvider {
       // Deduced icons are only ever read for apps that aren't installed yet, so
       // skip the extraction cost entirely on ordinary updates to installed apps.
       if (parsedArchivePath != null &&
-          apps[resolvedAppId]?.installedInfo == null) {
+          apps[resolvedListingKey]?.installedInfo == null) {
         await storeIconFromApkArchive(resolvedAppId, parsedArchivePath);
       }
-      // Delete older versions of the file if any (keyed to the resolved id,
-      // since the id may have changed from a placeholder to the real package).
+      // Delete older versions of the file if any (keyed to the listing, so a
+      // secondary multi-store listing does not delete its sibling's download).
       // In the download folder: a split set's base sits in the set's own
       // directory, beside parts that must stay.
       final Directory downloadFolder = multipleApks
@@ -1321,7 +1406,7 @@ extension AppsProviderInstall on AppsProvider {
           : downloadedFile.parent;
       for (var file in downloadFolder.listSync()) {
         final fn = file.path.split('/').last;
-        if (fn.startsWith('$resolvedAppId-') &&
+        if (fn.startsWith('$resolvedListingKey-') &&
             FileSystemEntity.isFileSync(file.path) &&
             file.path != downloadedFile.path) {
           unawaited(file.delete(recursive: true));
@@ -1329,7 +1414,7 @@ extension AppsProviderInstall on AppsProvider {
       }
       if (isAPK && !multipleApks) {
         return DownloadedApk(
-          resolvedAppId,
+          resolvedListingKey,
           downloadedFile,
           release: downloadRelease.withPackage(newInfo),
         );
@@ -1345,7 +1430,7 @@ extension AppsProviderInstall on AppsProvider {
           dirType = DownloadedDirType.zip;
         }
         return DownloadedDir(
-          resolvedAppId,
+          resolvedListingKey,
           downloadedFile,
           apkDir!,
           dirType,
@@ -1495,6 +1580,7 @@ extension AppsProviderInstall on AppsProvider {
     }
     // Try installing all APKs; succeed if at least one installed.
     var somethingInstalled = false;
+    final String packageId = apps[dir.appId]?.app.id ?? dir.appId;
     final installer = getInstaller(apps[dir.appId]?.app);
     try {
       final MultiAppMultiError errors = MultiAppMultiError();
@@ -1506,7 +1592,7 @@ extension AppsProviderInstall on AppsProvider {
         if (file.path.toLowerCase().endsWith('.apk')) {
           apkFiles.add(file);
         } else if (file.path.toLowerCase().endsWith('.obb')) {
-          await moveObbFile(file, dir.appId);
+          await moveObbFile(file, packageId);
         }
       }
 
@@ -1520,7 +1606,7 @@ extension AppsProviderInstall on AppsProvider {
           // the set's handoff below still needs.
           final List<File> candidates = dir.type == DownloadedDirType.splitApks
               ? [dir.file]
-              : _preferMatchingApk(apkFiles, dir.appId).cast<File>().toList();
+              : _preferMatchingApk(apkFiles, packageId).cast<File>().toList();
           if (candidates.isEmpty) throw NoAPKError();
           final packageInfo = await packageManager.getPackageArchiveInfo(
             archiveFilePath: candidates.first.path,
@@ -1536,7 +1622,7 @@ extension AppsProviderInstall on AppsProvider {
               : [dir.file.path];
           final result = await installer.installApk(
             handoffPaths,
-            appId: dir.appId,
+            appId: packageId,
             installOptions: installOptions,
           );
           if (result.isError || result.isCancelled) {
@@ -1550,14 +1636,13 @@ extension AppsProviderInstall on AppsProvider {
           }
           if (result.isSuccess) {
             somethingInstalled = true;
-            apps[dir.appId]!.app = recordConfirmedInstall(
-              apps[dir.appId]!.app,
-              release,
-              packageInfo,
-            );
-            await saveApps([
-              apps[dir.appId]!.app,
-            ], attemptToCorrectInstallStatus: false);
+            final List<App> appsToSave =
+                recordConfirmedInstallForPackageListings(
+                  installedListingKey: dir.appId,
+                  release: release,
+                  packageInfo: packageInfo,
+                );
+            await saveApps(appsToSave, attemptToCorrectInstallStatus: false);
           }
           unawaited(_disposeDownloadedBundle(dir, somethingInstalled));
         } catch (e) {
@@ -1579,7 +1664,7 @@ extension AppsProviderInstall on AppsProvider {
       // preference would drop all but one split; order it base first instead.
       apkFiles = dir.type == DownloadedDirType.splitApks
           ? _splitSetBaseFirst(dir, apkFiles)
-          : _preferMatchingApk(apkFiles, dir.appId).cast<File>().toList();
+          : _preferMatchingApk(apkFiles, packageId).cast<File>().toList();
 
       if (apkFiles.isEmpty) {
         throw NoAPKError();
@@ -1734,6 +1819,7 @@ extension AppsProviderInstall on AppsProvider {
     await _recordPendingInstall(file.appId, installedRelease);
     final allAPKs = [file.file.path];
     allAPKs.addAll(additionalAPKs.map((a) => a.file.path));
+    final String packageId = apps[file.appId]?.app.id ?? file.appId;
     final InstallResult result;
     try {
       // Every install but the background stock workaround and the external
@@ -1752,7 +1838,7 @@ extension AppsProviderInstall on AppsProvider {
             )
           : await installer.installApk(
               allAPKs,
-              appId: file.appId,
+              appId: packageId,
               installOptions: installOptions,
             );
     } catch (_) {
@@ -1804,23 +1890,25 @@ extension AppsProviderInstall on AppsProvider {
     if (result.isError) {
       await _throwRecordedInstallError(file.appId, result.errorCode!);
     }
-    final AppInMemory? entryToSave = apps[file.appId];
-    if (installed && entryToSave != null) {
+    if (installed) {
       // Re-apply the recorded version rather than trusting the in-memory entry to
       // still carry the assignment made above. Handing off to a third-party
       // installer sends this app to the background, and coming back fires
       // loadApps(silent: true), which rebuilds every entry from the (still stale)
       // JSON on disk — that can land inside the file/SAF work above and drop the
-      // version this install just recorded (#222).
-      entryToSave.app = recordConfirmedInstall(
-        entryToSave.app,
-        installedRelease,
-        newInfo,
+      // version this install just recorded (#222). Also refresh any sibling
+      // multi-store listings of the same package so they stay in sync.
+      final List<App> appsToSave = recordConfirmedInstallForPackageListings(
+        installedListingKey: file.appId,
+        release: installedRelease,
+        packageInfo: newInfo,
       );
+      await saveApps(appsToSave, attemptToCorrectInstallStatus: false);
+    } else {
+      await saveApps([
+        apps[file.appId]!.app,
+      ], attemptToCorrectInstallStatus: true);
     }
-    await saveApps([
-      apps[file.appId]!.app,
-    ], attemptToCorrectInstallStatus: !installed);
     return installed;
   }
 

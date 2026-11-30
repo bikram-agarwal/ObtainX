@@ -365,6 +365,11 @@ class MainActivity : FlutterActivity() {
                             "thirdPartyInstallPackageChanged",
                             mapOf("packageName" to changedPackage),
                         )
+                    } else if (intent.action == Intent.ACTION_PACKAGE_REMOVED) {
+                        installerChannel?.invokeMethod(
+                            "packageRemoved",
+                            mapOf("packageName" to changedPackage),
+                        )
                     }
                 }
             }
