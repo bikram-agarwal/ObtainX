@@ -8,8 +8,8 @@ import 'package:obtainium/providers/apps_provider_updates.dart';
 
 // The settings map must stay mutable: helpers write folder membership into it.
 // ignore: prefer_const_constructors
-App _app() => App(
-  id: 'com.example.app',
+App _app([String id = 'com.example.app']) => App(
+  id: id,
   url: 'https://example.com/app',
   author: 'Author',
   name: 'App',
@@ -155,6 +155,39 @@ void main() {
       final app = _app();
       addAppToFolder(app, spreadFolder, 'Spread');
       expect(idsFor(app, showFolderedApps: true), [app.listingKey]);
+    });
+  });
+
+  group('appsEligibleForHomeToggle', () {
+    test('an unfoldered app is never part of the toggle', () {
+      final App foldered = _app('com.example.foldered');
+      addAppToFolder(foldered, spreadFolder, 'Spread');
+      setAppShowsOnHome(foldered, true);
+      final App loose = _app('com.example.loose');
+
+      final List<App> eligible = appsEligibleForHomeToggle(
+        [foldered, loose],
+        {spreadFolder},
+      );
+      // Only the foldered app is acted on, so the bulk action neither leaves a
+      // stale opt-in on the loose app nor loses the existing one.
+      expect(eligible, [foldered]);
+      expect(appOptedIntoHome(loose), isFalse);
+      expect(appOptedIntoHome(foldered), isTrue);
+    });
+
+    test('an app whose folder was deleted is not eligible', () {
+      final App app = _app('com.example.orphan');
+      addAppToFolder(app, 'folder-deleted', 'Gone');
+      expect(appsEligibleForHomeToggle([app], {spreadFolder}), isEmpty);
+    });
+
+    test('a folder created while the dialog is open counts', () {
+      final App app = _app('com.example.new-folder-app');
+      addAppToFolder(app, 'folder-new', 'New');
+      // The save handler reads the folder list after "New folder", so an id
+      // that only exists by then still makes the app eligible.
+      expect(appsEligibleForHomeToggle([app], {'folder-new'}), [app]);
     });
   });
 }

@@ -5966,11 +5966,20 @@ class AppsPageState extends State<AppsPage> {
 
     /// Bulk body of the "Show on Home / Hide from Home" action.
     /// Flips only when every target is already opted in; otherwise opts all in.
+    /// Only apps that live in a folder are touched: an unfoldered app is always
+    /// on Home, so writing the flag on it would leave a stale opt-in behind.
     void toggleShowOnHomeSelectedApps([Iterable<App>? targetApps]) {
-      final appsToToggle = (targetApps ?? getSelectedApps())
-          .map((app) => appsProvider.apps[app.listingKey]?.app)
-          .nonNulls
-          .toList();
+      final Set<String> liveFolderIds = context
+          .read<SettingsProvider>()
+          .appFolders
+          .map((folder) => folder.id)
+          .toSet();
+      final List<App> appsToToggle = appsEligibleForHomeToggle(
+        (targetApps ?? getSelectedApps())
+            .map((app) => appsProvider.apps[app.listingKey]?.app)
+            .nonNulls,
+        liveFolderIds,
+      );
       if (appsToToggle.isEmpty) return;
       final show = !appsToToggle.every(appOptedIntoHome);
       appsProvider.saveApps(
@@ -6068,9 +6077,6 @@ class AppsPageState extends State<AppsPage> {
               final bool selectedAppsArePinned = currentSelectedApps.any(
                 (selectedApp) => selectedApp.pinned,
               );
-              final bool selectedAppsAllOnHome =
-                  currentSelectedApps.isNotEmpty &&
-                  currentSelectedApps.every(appOptedIntoHome);
               // The toggle only means something for apps that actually live in
               // a folder: unfoldered apps are always on Home, and on-demand
               // apps have their own page. It is also pointless while the global
@@ -6080,10 +6086,18 @@ class AppsPageState extends State<AppsPage> {
               final Set<String> liveFolderIds = settings.appFolders
                   .map((folder) => folder.id)
                   .toSet();
-              final bool selectionHasFolderedApp = currentSelectedApps.any(
-                (selectedApp) =>
-                    folderIdsForApp(selectedApp).any(liveFolderIds.contains),
+              // Only apps that live in a folder can be opted in or out: an
+              // unfoldered app is always on Home, so writing the flag on it
+              // would only leave a stale value behind.
+              final List<App> folderedSelectedApps = appsEligibleForHomeToggle(
+                currentSelectedApps,
+                liveFolderIds,
               );
+              final bool selectedAppsAllOnHome =
+                  folderedSelectedApps.isNotEmpty &&
+                  folderedSelectedApps.every(appOptedIntoHome);
+              final bool selectionHasFolderedApp =
+                  folderedSelectedApps.isNotEmpty;
               final bool homeToggleHasVisibleEffect =
                   !settings.showFolderedAppsOnMainPage &&
                   !widget.onDemandOnlyList &&
@@ -6175,7 +6189,7 @@ class AppsPageState extends State<AppsPage> {
                           ? tr('hideFromHome')
                           : tr('showOnHome'),
                       onTap: () =>
-                          toggleShowOnHomeSelectedApps(currentSelectedApps),
+                          toggleShowOnHomeSelectedApps(folderedSelectedApps),
                       autoPop: true,
                     ),
                   // Pin / Unpin
@@ -7344,20 +7358,23 @@ class AppsPageState extends State<AppsPage> {
                                   .toSet();
                               final Set<App> currentSelectedApps =
                                   getSelectedApps();
+                              // The toggle only concerns apps filed in a
+                              // folder; unfoldered apps are always on Home.
+                              final Set<App> folderedSelectedApps =
+                                  appsEligibleForHomeToggle(
+                                    currentSelectedApps,
+                                    liveFolderIds,
+                                  ).toSet();
                               final bool selectionHasFolderedApp =
-                                  currentSelectedApps.any(
-                                    (selectedApp) =>
-                                        folderIdsForApp(selectedApp)
-                                            .any(liveFolderIds.contains),
-                                  );
+                                  folderedSelectedApps.isNotEmpty;
                               final bool homeToggleHasVisibleEffect =
                                   !settingsProvider
                                       .showFolderedAppsOnMainPage &&
                                   !widget.onDemandOnlyList &&
                                   selectionHasFolderedApp;
                               final bool selectedAppsAllOnHome =
-                                  currentSelectedApps.isNotEmpty &&
-                                  currentSelectedApps.every(appOptedIntoHome);
+                                  folderedSelectedApps.isNotEmpty &&
+                                  folderedSelectedApps.every(appOptedIntoHome);
                               return Scaffold(
                                 backgroundColor:
                                     settingsProvider.useGradientBackground
@@ -8195,10 +8212,6 @@ class AppsPageState extends State<AppsPage> {
     // "Show on Home" only means something while foldered apps are hidden from
     // the main page; with the global switch on every app is listed anyway.
     final bool offerShowOnHome = !settingsProvider.showFolderedAppsOnMainPage;
-    // "Keep it on Home" only applies to apps that actually live in a folder, so
-    // the live folder ids are needed both to gate the checkbox and to decide
-    // whether the flag is worth writing.
-    final Set<String> liveFolderIds = folders.map((f) => f.id).toSet();
     final bool allOnHome = apps.every(appOptedIntoHome);
     var showOnHome = allOnHome;
     // A mixed multi-selection starts unchecked, so applying the box blindly
@@ -8346,6 +8359,12 @@ class AppsPageState extends State<AppsPage> {
               FilledButton(
                 onPressed: () async {
                   final appsProvider = context.read<AppsProvider>();
+                  // Read here rather than before the dialog: "New folder"
+                  // updates `folders` while it stays open, and an opt-in for a
+                  // folder created there must count that folder as live.
+                  final Set<String> liveFolderIds = folders
+                      .map((f) => f.id)
+                      .toSet();
                   final bool setOnDemand = selected.contains(onDemandKey);
                   for (final app in apps) {
                     // Apply only checkbox states the user actually toggled, so

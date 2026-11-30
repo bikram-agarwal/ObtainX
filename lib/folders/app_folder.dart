@@ -482,6 +482,19 @@ void setAppShowsOnHome(App app, bool value) {
   }
 }
 
+/// The subset of [apps] that a "Show on Home" toggle may act on.
+///
+/// Only apps that live in a folder that still exists qualify: an unfoldered
+/// app is always on Home, so writing (or clearing) the flag on it would be
+/// dead bookkeeping, and a bulk toggle over a mixed selection would leave a
+/// stale opt-in behind on the unfoldered ones.
+List<App> appsEligibleForHomeToggle(
+  Iterable<App> apps,
+  Set<String> existingFolderIds,
+) => apps
+    .where((app) => folderIdsForApp(app).any(existingFolderIds.contains))
+    .toList();
+
 /// Flag value to store after a folder-assign save.
 ///
 /// [touched] says whether the user actually toggled the "Show on Home" box this
