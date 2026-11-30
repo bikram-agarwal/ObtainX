@@ -345,6 +345,7 @@ void main() {
       expect(details.version, 'v3.0.0');
       expect(details.apkUrls, isEmpty);
       expect(source.requested.last.path, endsWith('/tags'));
+      expect(source.requested.last.queryParameters['direction'], 'desc');
       expect(details.releaseDate, DateTime.parse('2026-11-25T09:00:00+08:00'));
     });
 
@@ -550,22 +551,22 @@ void main() {
       );
     });
 
-    test("sortMethod 'none' treats the list as newest first", () async {
-      // Gitee answers /releases oldest first, the opposite of what GitHub's
-      // sortMethod 'none' assumes.
+    test('the release list is requested newest first', () async {
+      // `direction=desc` is what makes API v5 answer newest first; the default
+      // is oldest first, which would flip sortMethod 'none'.
       final _FakeGitee source = _FakeGitee([
-        _release(
-          'v1.0.0',
-          createdAt: '2026-11-01T10:00:00+08:00',
-          assetUrls: [
-            'https://gitee.com/owner/repo/releases/download/v1.0.0/app.apk',
-          ],
-        ),
         _release(
           'v2.0.0',
           createdAt: '2026-11-20T10:00:00+08:00',
           assetUrls: [
             'https://gitee.com/owner/repo/releases/download/v2.0.0/app.apk',
+          ],
+        ),
+        _release(
+          'v1.0.0',
+          createdAt: '2026-11-01T10:00:00+08:00',
+          assetUrls: [
+            'https://gitee.com/owner/repo/releases/download/v1.0.0/app.apk',
           ],
         ),
       ]);
@@ -574,6 +575,9 @@ void main() {
         {'sortMethodChoice': 'none'},
       );
       expect(details.version, 'v2.0.0');
+      expect(source.requested.single.path, endsWith('/releases'));
+      expect(source.requested.single.queryParameters['direction'], 'desc');
+      expect(source.requested.single.queryParameters['per_page'], '100');
     });
 
     test('version string sources pick the title or the asset name', () async {
@@ -709,7 +713,7 @@ void main() {
 
   test('the recorded legado 3.25.120923 payload parses as needed', () async {
     // Verbatim from
-    // https://api.gitee.com/api/v5/repos/lyc486/legado/releases?per_page=100
+    // https://api.gitee.com/api/v5/repos/lyc486/legado/releases?direction=desc&per_page=100
     // on 2026-11-30 (author trimmed), plus the matching /attach_files answer:
     // two APKs, two generated source archives, no size on the assets.
     final Map<String, dynamic> live = {

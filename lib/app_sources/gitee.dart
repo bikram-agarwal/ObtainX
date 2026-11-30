@@ -34,9 +34,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 ///
 /// Verified against api.gitee.com on 2026-11-30:
 ///
-/// - `/releases` answers 200, oldest first, and an empty list for a
-///   repository without releases; `/releases/latest` answers **404** in that
-///   case (and may point at a prerelease, e.g. legado's `beta`).
+/// - `/releases` answers 200 and an empty list for a repository without
+///   releases; `/releases/latest` answers **404** in that case (and may point
+///   at a prerelease, e.g. legado's `beta`). Both `/releases` and `/tags`
+///   default to oldest first and honour `direction=desc` (verified 2026-12-01),
+///   which is what this source requests.
 /// - Every release's `assets` also list the two generated source archives
 ///   (`/archive/refs/tags/<tag>.zip` and `.tar.gz`). Those are repo snapshots,
 ///   never installable files, so they are dropped in [_normalizeRelease]; with
@@ -512,8 +514,11 @@ class Gitee extends AppSource {
       final APKDetails details = await _gh.fetchReleaseDetailsWithTagFallback(
         standardUrl,
         _requestSettings(additionalSettings),
+        // `direction=desc` makes both endpoints answer newest first, which is
+        // what GitHub's pipeline assumes (its `sortMethod == 'none'` keeps the
+        // order as given). Without it API v5 answers oldest first.
         (bool useTagUrl) async =>
-            '$repoUrl/${useTagUrl ? 'tags' : 'releases'}?per_page=100',
+            '$repoUrl/${useTagUrl ? 'tags' : 'releases'}?direction=desc&per_page=100',
         // `/releases/latest` answers 404 for a repository without releases,
         // and that is "no releases", not a failed check.
         (Response res) {
@@ -527,16 +532,16 @@ class Gitee extends AppSource {
             requestUrl,
             additionalSettings,
           );
-          // Gitee answers oldest first (verified), while GitHub's pipeline
-          // assumes newest first: `sortMethod == 'none'` keeps the API order
-          // as handed over, so without the reversal it would pick the oldest
-          // release. The delegate's own `/releases/latest` answers are
-          // already normalised and are appended, so the selected release can
-          // still be found for its attach-file metadata.
+          // The request asks for `direction=desc`, so the list arrives newest
+          // first — the order GitHub's pipeline assumes (`sortMethod ==
+          // 'none'` keeps it as handed over). The delegate's own
+          // `/releases/latest` answers are already normalised and are
+          // appended, so the selected release can still be found for its
+          // attach-file metadata.
           normalized
             ..clear()
             ..addAll(
-              raw.reversed
+              raw
                   .map(
                     (entry) => _normalizeRelease(
                       entry,
