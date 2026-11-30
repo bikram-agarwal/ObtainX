@@ -9,6 +9,7 @@ import 'package:obtainium/app_sources/huaweiappgallery.dart';
 import 'package:obtainium/core/logging/app_logger.dart';
 import 'package:obtainium/custom_errors.dart';
 
+import 'package:obtainium/app_sources/gitee.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/app_sources/gitlab.dart';
 import 'package:obtainium/folders/app_folder.dart';
@@ -34,6 +35,7 @@ bool isSecretSettingKey(String key) {
       key == GitHub.validatedPATFingerprintKey ||
       key == GitLab.validatedPATFingerprintKey ||
       key == Codeberg.validatedTokenFingerprintKey ||
+      key == Gitee.validatedTokenFingerprintKey ||
       key == virusTotalApiKeyKey ||
       key == virusTotalValidatedApiKeyFingerprintKey;
 }
@@ -901,6 +903,7 @@ const Set<String> obtainXOnlySettingKeys = {
   'enableVirusTotalScanning',
   'githubValidatedPATFingerprint',
   'codeberg-validated-token-fingerprint',
+  Gitee.validatedTokenFingerprintKey,
   'openAppInfoInAppManager',
   'folderCriteriaMigrationVersion',
   'collapsedGroups',

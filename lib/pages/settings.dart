@@ -30,6 +30,7 @@ import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/installers/shizuku_plugin.dart';
 import 'package:obtainium/main.dart';
 import 'package:obtainium/app_sources/github.dart';
+import 'package:obtainium/app_sources/gitee.dart';
 import 'package:obtainium/app_sources/gitlab.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/external_install_bridge.dart';
@@ -158,7 +159,8 @@ class SettingsPageState extends State<SettingsPage> {
         (sourceSpecificState != null &&
             (sourceSpecificState.isGithubDirty ||
                 sourceSpecificState.isGitlabDirty ||
-                sourceSpecificState.isCodebergDirty)) ||
+                sourceSpecificState.isCodebergDirty ||
+                sourceSpecificState.isGiteeDirty)) ||
         (integrationsState?.isVirusTotalApiKeyDirty ?? false);
     if (hasUnsavedChanges) {
       final bool? discard = await showDialog<bool>(
@@ -2167,6 +2169,7 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
   late final TextEditingController _hubProxyController;
   late final TextEditingController _gitlabPatController;
   late final TextEditingController _codebergTokenController;
+  late final TextEditingController _giteeTokenController;
   // Stored pref values as of the last sync, so [didChangeDependencies] can tell
   // an external write (a backup import rewrites these keys with no user
   // involvement) apart from the user's own unsaved typing.
@@ -2174,9 +2177,11 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
   String _storedHubProxy = '';
   String _storedGitlabPat = '';
   String _storedCodebergToken = '';
+  String _storedGiteeToken = '';
   bool _githubChecking = false;
   bool _gitlabChecking = false;
   bool _codebergChecking = false;
+  bool _giteeChecking = false;
 
   bool get isGithubDirty {
     final String currentText = _githubPatController.text.trim();
@@ -2192,6 +2197,13 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
     return currentText != savedText;
   }
 
+  bool get isGiteeDirty {
+    final String currentText = _giteeTokenController.text.trim();
+    final SettingsProvider sp = context.read<SettingsProvider>();
+    final String savedText = sp.getSettingString(Gitee.tokenKey) ?? '';
+    return currentText != savedText;
+  }
+
   bool get isCodebergDirty {
     final String currentText = _codebergTokenController.text.trim();
     final SettingsProvider sp = context.read<SettingsProvider>();
@@ -2204,9 +2216,11 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
     _storedGithubPat = sp.getSettingString(GitHub.githubCredsKey) ?? '';
     _storedGitlabPat = sp.getSettingString('gitlab-creds') ?? '';
     _storedCodebergToken = sp.getSettingString(Codeberg.tokenKey) ?? '';
+    _storedGiteeToken = sp.getSettingString(Gitee.tokenKey) ?? '';
     _githubPatController.text = _storedGithubPat;
     _gitlabPatController.text = _storedGitlabPat;
     _codebergTokenController.text = _storedCodebergToken;
+    _giteeTokenController.text = _storedGiteeToken;
     setState(() {});
   }
 
@@ -2218,12 +2232,14 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
     _storedHubProxy = sp.getSettingString(GitHub.githubReqPrefixKey) ?? '';
     _storedGitlabPat = sp.getSettingString('gitlab-creds') ?? '';
     _storedCodebergToken = sp.getSettingString(Codeberg.tokenKey) ?? '';
+    _storedGiteeToken = sp.getSettingString(Gitee.tokenKey) ?? '';
     _githubPatController = TextEditingController(text: _storedGithubPat);
     _hubProxyController = TextEditingController(text: _storedHubProxy);
     _gitlabPatController = TextEditingController(text: _storedGitlabPat);
     _codebergTokenController = TextEditingController(
       text: _storedCodebergToken,
     );
+    _giteeTokenController = TextEditingController(text: _storedGiteeToken);
   }
 
   // Home keeps every tab mounted, so this section - and the controllers seeded
@@ -2272,6 +2288,13 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
         _codebergTokenController.text = storedCodebergToken;
       }
     }
+    final String storedGiteeToken = sp.getSettingString(Gitee.tokenKey) ?? '';
+    if (storedGiteeToken != _storedGiteeToken) {
+      _storedGiteeToken = storedGiteeToken;
+      if (_giteeTokenController.text != storedGiteeToken) {
+        _giteeTokenController.text = storedGiteeToken;
+      }
+    }
   }
 
   @override
@@ -2280,6 +2303,7 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
     _hubProxyController.dispose();
     _gitlabPatController.dispose();
     _codebergTokenController.dispose();
+    _giteeTokenController.dispose();
     super.dispose();
   }
 
@@ -2799,6 +2823,151 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
                                                   type: ToastType.success,
                                                 ),
                                               );
+                                            } else {
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                    buildAppSnackBar(
+                                                      context,
+                                                      error,
+                                                      type: ToastType.error,
+                                                    ),
+                                                  );
+                                            }
+                                          }
+                                        : null,
+                                  )),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        // Gitee: this token only ever goes to gitee.com, and saving it validates
+        // it first (see Gitee.validateToken), so a wrong token never lands in
+        // prefs. Same shape as the rows above.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            kM3eSettingsCardHorizontalInset,
+            12,
+            kM3eSettingsCardTrailingInset,
+            12,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _giteeTokenController,
+                  obscureText: true,
+                  decoration:
+                      appPageOutlinedInputDecoration(
+                        context,
+                        labelText: tr('giteeTokenLabel'),
+                        isDense: true,
+                      ).copyWith(
+                        suffixIcon: IconButton(
+                          icon: const Icon(Icons.open_in_new_rounded),
+                          onPressed: () => _openExternalUrl(Gitee.tokenHelpUrl),
+                          tooltip: tr('about'),
+                        ),
+                      ),
+                  onChanged: (val) {
+                    setState(() {});
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Builder(
+                builder: (context) {
+                  final String enteredText = _giteeTokenController.text.trim();
+                  final String savedText =
+                      sp.getSettingString(Gitee.tokenKey) ?? '';
+                  final bool isDirty = enteredText != savedText;
+                  final bool isValidated = Gitee.hasValidatedToken(
+                    enteredText,
+                    sp,
+                  );
+                  final bool buttonIsEnabled =
+                      isDirty || (enteredText.isNotEmpty && !isValidated);
+
+                  return SizedBox(
+                    width: 48,
+                    height: 56,
+                    child: Center(
+                      child: _giteeChecking
+                          ? SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: ExpressiveLoadingIndicator(
+                                color: cs.primary,
+                                constraints: const BoxConstraints.tightFor(
+                                  width: 20,
+                                  height: 20,
+                                ),
+                              ),
+                            )
+                          // Shield only when validated AND saved, like the rows
+                          // above: a fingerprint alone can belong to old text.
+                          : (isValidated && !isDirty
+                                ? Tooltip(
+                                    message: tr('giteeTokenValidated'),
+                                    child: Icon(
+                                      Icons.verified_user,
+                                      color: cs.primary,
+                                    ),
+                                  )
+                                : IconButton.filledTonal(
+                                    icon: const Icon(Icons.save_rounded),
+                                    onPressed: buttonIsEnabled
+                                        ? () async {
+                                            FocusManager.instance.primaryFocus
+                                                ?.unfocus();
+                                            if (enteredText.isEmpty) {
+                                              _storedGiteeToken = '';
+                                              sp.setSettingString(
+                                                Gitee.tokenKey,
+                                                '',
+                                              );
+                                              Gitee.clearTokenValidation(sp);
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                    buildAppSnackBar(
+                                                      context,
+                                                      tr('dismiss'),
+                                                    ),
+                                                  );
+                                              setState(() {});
+                                              return;
+                                            }
+                                            setState(() {
+                                              _giteeChecking = true;
+                                            });
+                                            final String? error =
+                                                await Gitee.validateToken(
+                                                  enteredText,
+                                                );
+                                            if (!context.mounted) return;
+                                            setState(() {
+                                              _giteeChecking = false;
+                                            });
+                                            if (error == null) {
+                                              _storedGiteeToken = enteredText;
+                                              sp.setSettingString(
+                                                Gitee.tokenKey,
+                                                enteredText,
+                                              );
+                                              Gitee.storeTokenValidation(
+                                                enteredText,
+                                                sp,
+                                              );
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                    buildAppSnackBar(
+                                                      context,
+                                                      tr('giteeTokenValidated'),
+                                                      type: ToastType.success,
+                                                    ),
+                                                  );
                                             } else {
                                               ScaffoldMessenger.of(context)
                                                   .showSnackBar(
