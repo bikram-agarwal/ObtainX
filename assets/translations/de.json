@@ -732,6 +732,8 @@
     "deleteFolderConfirm": "Ordner \"{name}\" löschen?\n\nApps werden wieder zur ungeordneten Liste hinzugefügt.",
     "ruleMatchesXApps": "Die Regel trifft derzeit auf {count} App(s) zu",
     "manageFolders": "Ordner verwalten",
+    "showOnHome": "Auf Startseite anzeigen",
+    "hideFromHome": "Von Startseite ausblenden",
     "appsInFoldersHeader": "In Ihren Ordnern gefunden",
     "noFolders": "Keine Ordner",
     "rawJson": "Roh-JSON",

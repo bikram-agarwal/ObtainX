@@ -746,6 +746,8 @@
     "deleteFolderConfirm": "フォルダー「{name}」を削除しますか？\n\nアプリはメインリストに戻されます。",
     "ruleMatchesXApps": "現在、このルールは{count}個のアプリに一致しています",
     "manageFolders": "フォルダーを管理",
+    "showOnHome": "ホームに表示",
+    "hideFromHome": "ホームから非表示",
     "appsInFoldersHeader": "フォルダー内で見つかったアプリ",
     "noFolders": "フォルダーはまだありません",
     "rawJson": "未加工JSON",

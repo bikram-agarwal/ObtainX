@@ -731,6 +731,8 @@
     "deleteFolderConfirm": "Delete folder \"{name}\"?\n\nApps will be moved back to the main list.",
     "ruleMatchesXApps": "Rule matches {count} app(s) currently",
     "manageFolders": "Manage folders",
+    "showOnHome": "ഹോമിൽ കാണിക്കുക",
+    "hideFromHome": "ഹോമിൽ നിന്ന് മറയ്ക്കുക",
     "appsInFoldersHeader": "നിങ്ങളുടെ ഫോൾഡറുകളിൽ കണ്ടെത്തി",
     "noFolders": "No folders yet",
     "rawJson": "Raw JSON",

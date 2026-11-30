@@ -774,6 +774,8 @@
     "deleteFolderConfirm": "刪除資料夾「{name}」？\n\n應用程式將移回主清單。",
     "ruleMatchesXApps": "規則目前匹配 {count} 個應用程式",
     "manageFolders": "管理資料夾",
+    "showOnHome": "顯示在主頁面",
+    "hideFromHome": "從主頁面隱藏",
     "appsInFoldersHeader": "在你的資料夾中找到",
     "noFolders": "暫無資料夾",
     "rawJson": "原始 JSON",

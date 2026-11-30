@@ -4372,14 +4372,12 @@ class AppsPageState extends State<AppsPage> {
             .toList();
       } else if (!widget.onDemandOnlyList &&
           !settingsProvider.showFolderedAppsOnMainPage) {
-        // On the main page only: hide apps that belong to any folder.
+        // On the main page only: hide apps that belong to any folder, except
+        // the ones the user opted into Home per app ("Home is also a folder").
         // The on-demand page shows all on-demand apps regardless of folder membership.
         workingList = workingList
             .where(
-              (appInMem) =>
-                  folderIdsForApp(appInMem.app)
-                      .where((id) => existingFolderIds.contains(id))
-                      .isEmpty,
+              (appInMem) => appShowsOnMainPage(appInMem.app, existingFolderIds),
             )
             .toList();
       }
@@ -5967,6 +5965,34 @@ class AppsPageState extends State<AppsPage> {
       );
     }
 
+    /// Bulk body of the "Show on Home / Hide from Home" action.
+    /// Flips only when every target is already opted in; otherwise opts all in.
+    /// Only apps that live in a folder are touched: an unfoldered app is always
+    /// on Home, so writing the flag on it would leave a stale opt-in behind.
+    void toggleShowOnHomeSelectedApps([Iterable<App>? targetApps]) {
+      final Set<String> liveFolderIds = context
+          .read<SettingsProvider>()
+          .appFolders
+          .map((folder) => folder.id)
+          .toSet();
+      final List<App> appsToToggle = appsEligibleForHomeToggle(
+        (targetApps ?? getSelectedApps())
+            .map((app) => appsProvider.apps[app.listingKey]?.app)
+            .nonNulls,
+        liveFolderIds,
+      );
+      if (appsToToggle.isEmpty) return;
+      final show = !appsToToggle.every(appOptedIntoHome);
+      appsProvider.saveApps(
+        appsToToggle.map((e) {
+          final App copy = e.deepCopy();
+          setAppShowsOnHome(copy, show);
+          return copy;
+        }).toList(),
+        updateInstalledInfo: false,
+      );
+    }
+
     void pinSelectedApps([Iterable<App>? targetApps]) {
       // Pin state and the saved rows both come from the latest data.
       final appsToPin = (targetApps ?? getSelectedApps())
@@ -6052,6 +6078,31 @@ class AppsPageState extends State<AppsPage> {
               final bool selectedAppsArePinned = currentSelectedApps.any(
                 (selectedApp) => selectedApp.pinned,
               );
+              // The toggle only means something for apps that actually live in
+              // a folder: unfoldered apps are always on Home, and on-demand
+              // apps have their own page. It is also pointless while the global
+              // switch already lists every foldered app on the main page.
+              final SettingsProvider settings = context
+                  .read<SettingsProvider>();
+              final Set<String> liveFolderIds = settings.appFolders
+                  .map((folder) => folder.id)
+                  .toSet();
+              // Only apps that live in a folder can be opted in or out: an
+              // unfoldered app is always on Home, so writing the flag on it
+              // would only leave a stale value behind.
+              final List<App> folderedSelectedApps = appsEligibleForHomeToggle(
+                currentSelectedApps,
+                liveFolderIds,
+              );
+              final bool selectedAppsAllOnHome =
+                  folderedSelectedApps.isNotEmpty &&
+                  folderedSelectedApps.every(appOptedIntoHome);
+              final bool selectionHasFolderedApp =
+                  folderedSelectedApps.isNotEmpty;
+              final bool homeToggleHasVisibleEffect =
+                  !settings.showFolderedAppsOnMainPage &&
+                  !widget.onDemandOnlyList &&
+                  selectionHasFolderedApp;
 
               return AppSheetContent(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -6129,6 +6180,19 @@ class AppsPageState extends State<AppsPage> {
                         _showFolderAssignDialog(context, currentSelectedApps),
                     autoPop: true,
                   ),
+                  // Show on Home / Hide from Home (Home behaves like a folder)
+                  if (homeToggleHasVisibleEffect)
+                    ActionListTile(
+                      icon: selectedAppsAllOnHome
+                          ? Icons.home
+                          : Icons.home_outlined,
+                      label: selectedAppsAllOnHome
+                          ? tr('hideFromHome')
+                          : tr('showOnHome'),
+                      onTap: () =>
+                          toggleShowOnHomeSelectedApps(folderedSelectedApps),
+                      autoPop: true,
+                    ),
                   // Pin / Unpin
                   ActionListTile(
                     icon: selectedAppsArePinned
@@ -7284,6 +7348,34 @@ class AppsPageState extends State<AppsPage> {
                                         .bodyLarge,
                                     alignment: Alignment.centerLeft,
                                   );
+                              // Same gate as the phone sheet: the toggle only
+                              // appears when it can visibly change something —
+                              // not on the On-Demand Only page, not while the
+                              // global switch lists every foldered app, and
+                              // only when a selected app lives in a folder.
+                              final Set<String> liveFolderIds = settingsProvider
+                                  .appFolders
+                                  .map((folder) => folder.id)
+                                  .toSet();
+                              final Set<App> currentSelectedApps =
+                                  getSelectedApps();
+                              // The toggle only concerns apps filed in a
+                              // folder; unfoldered apps are always on Home.
+                              final Set<App> folderedSelectedApps =
+                                  appsEligibleForHomeToggle(
+                                    currentSelectedApps,
+                                    liveFolderIds,
+                                  ).toSet();
+                              final bool selectionHasFolderedApp =
+                                  folderedSelectedApps.isNotEmpty;
+                              final bool homeToggleHasVisibleEffect =
+                                  !settingsProvider
+                                      .showFolderedAppsOnMainPage &&
+                                  !widget.onDemandOnlyList &&
+                                  selectionHasFolderedApp;
+                              final bool selectedAppsAllOnHome =
+                                  folderedSelectedApps.isNotEmpty &&
+                                  folderedSelectedApps.every(appOptedIntoHome);
                               return Scaffold(
                                 backgroundColor:
                                     settingsProvider.useGradientBackground
@@ -7507,6 +7599,28 @@ class AppsPageState extends State<AppsPage> {
                                                               selectedApps,
                                                             ),
                                                       ),
+                                                      if (homeToggleHasVisibleEffect)
+                                                        ActionListTile(
+                                                          iconColor:
+                                                              scheme.primary,
+                                                          textColor:
+                                                              scheme.primary,
+                                                          icon:
+                                                              selectedAppsAllOnHome
+                                                              ? Icons.home
+                                                              : Icons
+                                                                    .home_outlined,
+                                                          label:
+                                                              selectedAppsAllOnHome
+                                                              ? tr(
+                                                                  'hideFromHome',
+                                                                )
+                                                              : tr(
+                                                                  'showOnHome',
+                                                                ),
+                                                          onTap:
+                                                              toggleShowOnHomeSelectedApps,
+                                                        ),
                                                       ActionListTile(
                                                         iconColor:
                                                             scheme.primary,
@@ -7992,6 +8106,12 @@ class AppsPageState extends State<AppsPage> {
           excludedFolderIdsForApp(app).contains(folderId);
       if (hadId) {
         clearFolderFromApp(app, folderId);
+        // Deleting the folder also clears the "show on Home" opt-in: with no
+        // membership left the flag is inert, and keeping it would resurface
+        // the app on Home after a later folder add.
+        if (folderIdsForApp(app).isEmpty) {
+          setAppShowsOnHome(app, false);
+        }
         changed.add(app);
       }
     }
@@ -8090,10 +8210,26 @@ class AppsPageState extends State<AppsPage> {
     );
     if (allOnDemand) selected.add(onDemandKey);
 
+    // "Show on Home" only means something while foldered apps are hidden from
+    // the main page; with the global switch on every app is listed anyway.
+    final bool offerShowOnHome = !settingsProvider.showFolderedAppsOnMainPage;
+    final bool allOnHome = apps.every(appOptedIntoHome);
+    var showOnHome = allOnHome;
+    // A mixed multi-selection starts unchecked, so applying the box blindly
+    // would clear the opt-in of apps that were already opted in. Only a
+    // deliberate toggle may write the flag.
+    var showOnHomeTouched = false;
+
     showDialog<void>(
       context: context,
       builder: (dCtx) => StatefulBuilder(
         builder: (dCtx, setDState) {
+          // The checkbox is only meaningful once at least one regular folder is
+          // ticked; with no folder (or On-Demand Only) the app stays on Home
+          // anyway, so the box is disabled rather than silently inert.
+          final bool showOnHomeHasFolder = selected.any(
+            (id) => id != onDemandKey && folders.any((f) => f.id == id),
+          );
           Future<void> createNewFolder() async {
             final nameCtrl = TextEditingController();
             final name = await showDialog<String>(
@@ -8179,6 +8315,18 @@ class AppsPageState extends State<AppsPage> {
                         }),
                       ),
                     ),
+                    if (offerShowOnHome)
+                      CheckboxListTile(
+                        title: Text(tr('showOnHome')),
+                        secondary: const Icon(Icons.home_outlined),
+                        value: showOnHomeHasFolder && showOnHome,
+                        onChanged: showOnHomeHasFolder
+                            ? (v) => setDState(() {
+                                showOnHome = v == true;
+                                showOnHomeTouched = true;
+                              })
+                            : null,
+                      ),
                     CheckboxListTile(
                       title: Text(tr('onDemandOnly')),
                       secondary: const Icon(Icons.folder_special_outlined),
@@ -8212,6 +8360,12 @@ class AppsPageState extends State<AppsPage> {
               FilledButton(
                 onPressed: () async {
                   final appsProvider = context.read<AppsProvider>();
+                  // Read here rather than before the dialog: "New folder"
+                  // updates `folders` while it stays open, and an opt-in for a
+                  // folder created there must count that folder as live.
+                  final Set<String> liveFolderIds = folders
+                      .map((f) => f.id)
+                      .toSet();
                   final bool setOnDemand = selected.contains(onDemandKey);
                   for (final app in apps) {
                     // Apply only checkbox states the user actually toggled, so
@@ -8259,6 +8413,24 @@ class AppsPageState extends State<AppsPage> {
                       // Was checked for all, now unchecked — clear it.
                       app.additionalSettings['onDemandOnly'] = false;
                     }
+                    // The opt-in means "keep it on Home while it lives in a
+                    // folder", so it is applied after all membership changes
+                    // and only while the app still has a live folder to be
+                    // shown from. An untouched checkbox leaves existing
+                    // opt-ins alone; with no folder left the flag is inert
+                    // bookkeeping, so drop it instead of leaving a value that
+                    // would silently resurface on a later folder add.
+                    final bool hasLiveFolder = folderIdsForApp(app)
+                        .any(liveFolderIds.contains);
+                    setAppShowsOnHome(
+                      app,
+                      resolveShowOnHomeAfterSave(
+                        touched: showOnHomeTouched,
+                        desired: showOnHome,
+                        hasLiveFolder: hasLiveFolder,
+                        current: appOptedIntoHome(app),
+                      ),
+                    );
                   }
                   await appsProvider.saveApps(
                     apps.toList(),

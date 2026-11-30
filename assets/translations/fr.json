@@ -772,6 +772,8 @@
     "deleteFolderConfirm": "Supprimer le dossier « {name} » ?\n\nLes applications seront replacées dans la liste principale.",
     "ruleMatchesXApps": "La règle s'applique actuellement à {count} applications",
     "manageFolders": "Gérer les dossiers",
+    "showOnHome": "Afficher sur l'accueil",
+    "hideFromHome": "Masquer de l'accueil",
     "appsInFoldersHeader": "Trouvées dans vos dossiers",
     "noFolders": "Il n'y a pas encore de dossiers",
     "rawJson": "JSON brut",

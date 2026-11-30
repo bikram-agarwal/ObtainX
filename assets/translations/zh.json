@@ -774,6 +774,8 @@
     "deleteFolderConfirm": "是否删除文件夹“{name}”？\n\n应用将移回主列表。",
     "ruleMatchesXApps": "规则当前匹配 {count} 个应用",
     "manageFolders": "管理文件夹",
+    "showOnHome": "显示在主页",
+    "hideFromHome": "从主页隐藏",
     "appsInFoldersHeader": "在你的文件夹中找到",
     "noFolders": "暂无文件夹",
     "rawJson": "原始 JSON",
