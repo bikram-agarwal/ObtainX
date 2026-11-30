@@ -2275,13 +2275,14 @@ class SettingsProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  /// Whether the app details page shows the Force update button (off by default).
-  bool get showForceUpdate {
-    return prefs?.getBool('showForceUpdate') ?? false;
+  /// Whether the app details page turns the disabled primary action into a
+  /// Reinstall button when the app is already up to date (off by default).
+  bool get showReinstall {
+    return prefs?.getBool('showReinstall') ?? false;
   }
 
-  set showForceUpdate(bool val) {
-    prefs?.setBool('showForceUpdate', val);
+  set showReinstall(bool val) {
+    prefs?.setBool('showReinstall', val);
     notifyListeners();
   }
 

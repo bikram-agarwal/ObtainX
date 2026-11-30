@@ -263,13 +263,14 @@ void main() {
     });
   }
 
-  testWidgets('greyed Downgrade keeps Force update on the row', (tester) async {
+  testWidgets('greyed Downgrade does not also offer Reinstall', (tester) async {
     final settings = SettingsProvider()..prefs = preferences;
     // The stock installer cannot put an older build on, so Downgrade is
-    // disabled; Force update has to stay because nothing else on that row can
-    // be pressed.
+    // disabled. Reinstall must stay out of it: downloading the older APK
+    // through it would bypass the downgrade warning and Android would reject
+    // the install anyway.
     settings.installerMode = 'system';
-    settings.showForceUpdate = true;
+    settings.showReinstall = true;
     Localization.load(
       const Locale('en'),
       translations: Translations(translations),
@@ -303,9 +304,11 @@ void main() {
       'Downgrade · 40 MB',
     );
     expect(tester.widget<FilledButton>(downgradeButton).onPressed, isNull);
-    final forceButton = find.widgetWithText(FilledButton, tr('forceUpdate'));
-    expect(forceButton, findsOneWidget);
-    expect(tester.widget<FilledButton>(forceButton).onPressed, isNotNull);
+    expect(
+      find.widgetWithText(FilledButton, tr('reinstall')),
+      findsNothing,
+      reason: 'the Downgrade button owns this row',
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -674,11 +677,11 @@ void main() {
     expect(swappableAlternateStoreNames.contains('GitHub'), isTrue);
   });
 
-  testWidgets('force update sits beside a disabled Update when already latest', (
+  testWidgets('Reinstall replaces the disabled Update when already latest', (
     tester,
   ) async {
     final settings = SettingsProvider()..prefs = preferences;
-    settings.showForceUpdate = true;
+    settings.showReinstall = true;
     Localization.load(
       const Locale('en'),
       translations: Translations(translations),
@@ -706,30 +709,29 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final forceButton = find.widgetWithText(FilledButton, 'Force update');
-    expect(forceButton, findsOneWidget);
-    expect(tester.widget<FilledButton>(forceButton).onPressed, isNotNull);
-
-    // The primary label carries the APK size ("Update · 40 MB"), so match the
-    // FilledButton that holds an Update label rather than the composed string.
-    final updateButton = find.ancestor(
-      of: find.textContaining('Update'),
-      matching: find.byType(FilledButton),
+    // In place of the disabled Update button, and carrying the same APK size.
+    final reinstallButton = find.widgetWithText(
+      FilledButton,
+      'Reinstall · 40 MB',
     );
-    expect(updateButton, findsOneWidget);
+    expect(reinstallButton, findsOneWidget);
+    expect(tester.widget<FilledButton>(reinstallButton).onPressed, isNotNull);
     expect(
-      tester.widget<FilledButton>(updateButton).onPressed,
-      isNull,
-      reason: 'already latest: Update is disabled',
+      find.ancestor(
+        of: find.textContaining('Update'),
+        matching: find.byType(FilledButton),
+      ),
+      findsNothing,
+      reason: 'no dead Update button next to it',
     );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-  testWidgets('force update hides while an actionable update exists', (
+  testWidgets('Reinstall hides while an actionable update exists', (
     tester,
   ) async {
     final settings = SettingsProvider()..prefs = preferences;
-    settings.showForceUpdate = true;
+    settings.showReinstall = true;
     Localization.load(
       const Locale('en'),
       translations: Translations(translations),
@@ -757,24 +759,26 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.widgetWithText(FilledButton, 'Force update'), findsNothing);
+    expect(
+      find.widgetWithText(FilledButton, 'Reinstall · 40 MB'),
+      findsNothing,
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('force update stays available for a skipped version', (
-    tester,
-  ) async {
+  testWidgets('Reinstall stays out while a version is skipped', (tester) async {
     final settings = SettingsProvider()..prefs = preferences;
-    settings.showForceUpdate = true;
+    settings.showReinstall = true;
     Localization.load(
       const Locale('en'),
       translations: Translations(translations),
     );
     final provider = _Apps()..settingsProvider = settings;
     final model = _app('2.20.0', '2.21.0', trackOnly: false);
-    // The user skipped this exact version, so Update is greyed out; Force
-    // update is the escape hatch that clears the skip and installs anyway.
+    // The user skipped this exact version, so Update is greyed out and the
+    // Unskip version row underneath owns it. Reinstall must not quietly clear
+    // the skip the user set.
     model.additionalSettings['skippedLatestVersion'] = '2.21.0';
     provider.apps[model.id] = AppInMemory(model, null, null, icon);
     addTearDown(provider.dispose);
@@ -797,9 +801,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final forceButton = find.widgetWithText(FilledButton, 'Force update');
-    expect(forceButton, findsOneWidget);
-    expect(tester.widget<FilledButton>(forceButton).onPressed, isNotNull);
+    expect(
+      find.widgetWithText(FilledButton, 'Reinstall · 40 MB'),
+      findsNothing,
+      reason: 'a skipped version is cleared by Unskip, not by Reinstall',
+    );
     expect(
       tester
           .widget<FilledButton>(
@@ -812,6 +818,7 @@ void main() {
       isNull,
       reason: 'skipped version keeps Update disabled',
     );
+    expect(find.text(tr('unskipVersion')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

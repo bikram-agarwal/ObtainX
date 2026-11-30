@@ -3855,29 +3855,13 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         );
       }
 
-      // [clearSkip] drops a skipped version for the current latest before
-      // installing: Force update ignores the skip the user set, so the flag must
-      // not survive and keep hiding the next update.
-      Future<void> runInstallOrMarkUpdated({bool clearSkip = false}) async {
+      Future<void> runInstallOrMarkUpdated() async {
         if (buildVerificationBlocked) {
           _showPageError(
             ObtainiumError(buildVerificationBlockedMessage!),
             title: tr('errorInstallingUpdate'),
           );
           return;
-        }
-        final AppInMemory? current = app;
-        if (clearSkip &&
-            current != null &&
-            isSkipActiveForCurrentLatest(current.app)) {
-          final App copy = current.app.deepCopy();
-          copy.additionalSettings.remove('skippedLatestVersion');
-          copy.additionalSettings.remove(skippedLatestAssetKey);
-          await appsProvider.saveApps([copy], updateInstalledInfo: false);
-          if (mounted) {
-            setState(() {});
-          }
-          if (!themeContext.mounted) return;
         }
         try {
           final successMessage = installedVersionIsNull
@@ -3907,64 +3891,35 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         }
       }
 
-      // Force update is offered only for installed, regular apps: uninstalled
-      // apps use Install and track-only entries have no APK.
-      // It stays hidden while a normal or uncertain update owns the primary bar,
-      // so the row never ends up with two identical entries. Two exceptions:
-      // a skipped version, where Update is greyed out and Force update is the
-      // escape hatch that clears the skip and installs anyway, and a downgrade
-      // the installer cannot run, where Downgrade is greyed out and Force
-      // update is the only actionable button left on the row.
+      // Reinstall reuses the primary bar when it has nothing to do: the app is
+      // installed, up to date, has a release to install, and no other action
+      // owns the bar. Each of those cases has its own control, and offering
+      // Reinstall next to it would either duplicate it or bypass a guard:
+      // - a skipped version is cleared by Unskip version, not silently here;
+      // - an offered downgrade goes through Downgrade and its warning dialog
+      //   (only a capable installer can ever apply it);
+      // - an actionable or uncertain update is what Update is for;
+      // - with no matching release there is nothing to reinstall.
       // The switch under Settings -> Update -> Installation turns it on at all;
       // the switch ships off.
-      final bool showForceUpdate =
-          settingsProvider.showForceUpdate &&
+      final bool showReinstall =
+          settingsProvider.showReinstall &&
           app != null &&
           !trackOnly &&
           installedVersion != null &&
-          (!actionableUpdate && !uncertainUpdate || skipActive) &&
-          (!offersDowngrade || !canDowngrade) &&
-          !appHasNoMatchingRelease(app.app);
+          !actionableUpdate &&
+          !uncertainUpdate &&
+          !skipActive &&
+          !offersDowngrade &&
+          !appHasNoMatchingRelease(app.app) &&
+          !installActionBlocked;
 
-      // Same look as Update: identical FilledButton style and the same half-width
-      // share, only the label differs.
-      final Widget forceUpdateButton = FilledButton(
-        style: expressiveFilled,
-        onPressed: installActionBlocked
-            ? null
-            : () => runInstallOrMarkUpdated(clearSkip: true),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.center,
-          child: Text(
-            tr('forceUpdate'),
-            maxLines: 1,
-            textAlign: TextAlign.center,
-          ),
-        ),
-      );
-
-      // Force update sits to the right of the primary button; the two split the
-      // row evenly and share the same style.
-      Widget wrapWithForceUpdate(Widget primaryBar) {
-        if (!showForceUpdate) {
-          return primaryBar;
-        }
-        return SizedBox(
-          height: 52,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: primaryBar),
-              const SizedBox(width: 10),
-              Expanded(child: forceUpdateButton),
-            ],
-          ),
-        );
-      }
+      // Same label treatment as Update: the button carries the APK size when
+      // the source reports it ("Reinstall · 40 MB").
+      final String reinstallLabel = sizeAnnotated(tr('reinstall'));
 
       Widget wrapPrimaryBarWithSkip(Widget primaryBar) {
-        final Widget bar = wrapWithForceUpdate(primaryBar);
+        final Widget bar = primaryBar;
         final App? appForSkip = app?.app;
         if (appForSkip == null || appForSkip.installedVersion == null) {
           return bar;
@@ -4287,7 +4242,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
 
       final Widget singlePrimaryButton = FilledButton(
         style: expressiveFilled,
-        onPressed: primaryActionEnabled
+        onPressed: showReinstall
+            ? runInstallOrMarkUpdated
+            : primaryActionEnabled
             ? (!offersDowngrade
                   ? runInstallOrMarkUpdated
                   : trackOnly
@@ -4298,7 +4255,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           fit: BoxFit.scaleDown,
           alignment: Alignment.center,
           child: Text(
-            installedVersionIsNull
+            showReinstall
+                ? reinstallLabel
+                : installedVersionIsNull
                 ? (!trackOnly ? installLabel : markInstalledLabel)
                 : offersDowngrade
                 ? downgradeLabel
@@ -4312,7 +4271,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       // tooltip only answered a long-press, so a tap looked like nothing.
       // Only while it's disabled: ExplainedWhenOff relies on the button
       // claiming no taps.
-      final String? disabledReason = primaryActionEnabled
+      final String? disabledReason = primaryActionEnabled || showReinstall
           ? null
           : buildVerificationBlocked
           ? buildVerificationBlockedMessage!
