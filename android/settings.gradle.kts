@@ -10,9 +10,20 @@ pluginManagement {
 
     includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
 
+    // Maven Central rate-limits a CI run that starts six or eight Gradle
+    // builds at the same moment (HTTP 429 on the Flutter engine artifacts), so
+    // the same coordinates are also served from mirrors. Gradle tries the
+    // repositories in order and only falls through when it cannot get a file,
+    // which keeps the official ones first and the mirrors as a safety net.
     repositories {
         google()
         mavenCentral()
+        maven("https://maven.aliyun.com/repository/google")
+        maven("https://maven.aliyun.com/repository/public")
+        maven("https://maven.aliyun.com/repository/gradle-plugin")
+        maven("https://repo.huaweicloud.com/repository/maven/")
+        maven("https://mirrors.cloud.tencent.com/nexus/repository/maven-public/")
+        maven("https://jitpack.io")
         gradlePluginPortal()
     }
 }

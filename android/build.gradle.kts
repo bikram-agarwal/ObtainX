@@ -1,7 +1,16 @@
 allprojects {
+    // Maven Central rate-limits a CI run that starts several Gradle builds at
+    // once (HTTP 429 on the Flutter engine artifacts), so the same coordinates
+    // are also served from mirrors: official repositories first, mirrors after
+    // them as a fallback.
     repositories {
         google()
         mavenCentral()
+        maven("https://maven.aliyun.com/repository/google")
+        maven("https://maven.aliyun.com/repository/public")
+        maven("https://repo.huaweicloud.com/repository/maven/")
+        maven("https://mirrors.cloud.tencent.com/nexus/repository/maven-public/")
+        maven("https://jitpack.io")
     }
 }
 

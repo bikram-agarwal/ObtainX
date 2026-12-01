@@ -1,5 +1,11 @@
 name: Build and Release
 
+env:
+  JAVA_VERSION: '21'
+  NDK_VERSION: '28.2.13676358'
+  CMAKE_VERSION: '3.22.1'
+  BUILD_TOOLS_VERSION: '36.0.0'
+
 on:
   workflow_dispatch:
     inputs:
@@ -7,98 +13,450 @@ on:
         type: boolean
         description: Is beta?
 
+# Version, beta flag and tag are needed by every build entry, so they are
+# resolved once instead of eight times.
 jobs:
-  build:
+  meta:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.extract_version.outputs.version }}
+      beta: ${{ steps.extract_version.outputs.beta }}
+      tag: ${{ steps.extract_version.outputs.tag }}
+      code: ${{ steps.extract_version.outputs.code }}
     steps:
-      
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - uses: actions/setup-java@v6
-        with:
-          distribution: 'temurin' # See 'Supported distributions' for available options
-          java-version: '21'
-
+          flutter-version: 3.50.1
+          cache: true
       - name: Flutter Doctor
-        id: flutter_doctor
-        run: |
-          flutter doctor -v
-
-      - name: Check submodule
-        run: |
-          git submodule update --init --recursive
+        run: flutter doctor -v
 
       - name: Extract Version
-        id: extract_version      
+        id: extract_version
+        shell: bash
         run: |
+          set -euo pipefail
           VERSION=$(grep -oP "^version: [^\+]+" pubspec.yaml | tail -c +10)
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          if [ ${{ inputs.beta }} == true ]; then BETA=true; else BETA=false; fi
-          echo "beta=$BETA" >> $GITHUB_OUTPUT
-          TAG="v$VERSION"
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "beta=${{ inputs.beta == true }}" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$(sed -nE 's/^version:[[:space:]]*[^+]+\+([0-9]+).*/\1/p' pubspec.yaml | head -1)" >> "$GITHUB_OUTPUT"
 
-      - name: Build APKs
+  # One entry per artifact: a universal APK and one per ABI for each flavor.
+  # Before this, a single job ran four builds in series (`flutter build apk`
+  # then `flutter build apk --split-per-abi`, twice), so the Dart AOT ran three
+  # times per split build on one runner. Each entry now builds one artifact:
+  #
+  # - per-ABI entries pass `--split-per-abi --target-platform=<abi>`, the exact
+  #   command F-Droid's recipe runs for its own fdroid builds, so the fdroid
+  #   APKs stay byte-for-byte reproducible;
+  # - the two universal entries keep `flutter build apk` as it was.
+  #
+  # Signing is the same as build.yml, not sign.sh: the normal flavor is signed
+  # by Gradle straight from key.properties, while the fdroid flavor is built
+  # unsigned and signed after zipalign.py --pad-like-apksigner with apksigner
+  # --alignment-preserved, so the padding apksigcopier transplants survives.
+  # The Gradle cache is restored everywhere and written once (`cache-read-only`
+  # everywhere else) so parallel entries never race on one key.
+  build:
+    needs: meta
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: normal universal
+            flavor: normal
+            variant: universal
+          - label: normal armeabi-v7a
+            flavor: normal
+            variant: armeabi-v7a
+            suffix: 2
+            platform: android-arm
+            saves_cache: false
+          - label: normal arm64-v8a
+            flavor: normal
+            variant: arm64-v8a
+            suffix: 3
+            platform: android-arm64
+            saves_cache: true
+          - label: normal x86_64
+            flavor: normal
+            variant: x86_64
+            suffix: 1
+            platform: android-x64
+            saves_cache: false
+          - label: fdroid universal
+            flavor: fdroid
+            variant: universal
+            saves_cache: false
+          - label: fdroid armeabi-v7a
+            flavor: fdroid
+            variant: armeabi-v7a
+            suffix: 2
+            platform: android-arm
+            saves_cache: false
+          - label: fdroid arm64-v8a
+            flavor: fdroid
+            variant: arm64-v8a
+            suffix: 3
+            platform: android-arm64
+            saves_cache: false
+          - label: fdroid x86_64
+            flavor: fdroid
+            variant: x86_64
+            suffix: 1
+            platform: android-x64
+            saves_cache: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      # The runner image has no NDK 28.2 and installs CMake 3.22.1 on first use,
+      # which is a few hundred MB per entry. Each component is cached under its
+      # own pinned version: an NDK bump must not invalidate the CMake entry.
+      # The SDK root is spelled out because `env.ANDROID_HOME` is injected at
+      # run time while `${{ }}` is expanded at parse time, which would produce
+      # empty paths the cache action cannot save.
+      # Restore everywhere, save only in the one entry that owns the cache write
+      # (matrix.saves_cache): six or eight entries racing on one key means all
+      # but one log a failed reservation.
+      - name: Restore the pinned NDK
+        uses: actions/cache/restore@v6
+        with:
+          path: /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
+          key: android-ndk-${{ env.NDK_VERSION }}-${{ runner.os }}
+
+      - name: Restore the pinned CMake
+        uses: actions/cache/restore@v6
+        with:
+          path: /usr/local/lib/android/sdk/cmake/${{ env.CMAKE_VERSION }}
+          key: android-cmake-${{ env.CMAKE_VERSION }}-${{ runner.os }}
+
+      # build-tools is not cached: the image already ships 36.0.0 root-owned,
+      # and restoring a cache over that directory fails on chmod/utime.
+      #
+      # A cache hit means the directory is already on disk, and asking
+      # sdkmanager for it again is only a network round-trip.
+      - name: Install the pinned Android SDK components
         run: |
-          flutter pub get
-          # Release AOT flags: keep the Dart symbol table out of the APK
-          # (--split-debug-info), which shrinks libapp.so. No --obfuscate:
-          # class names are persisted (AppSource.sourceIdentifier is
-          # runtimeType.toString(), App.overrideSource stores it), so mangling
-          # them would break tracked apps, backups and cross-flavor installs.
-          # The universal and per-ABI builds write to separate directories:
-          # both emit app.android-*.symbols, and one run would otherwise
-          # overwrite the other's maps.
-          AOT_FLAGS="--release --split-debug-info=./debug_symbols/universal"
-          AOT_FLAGS_PER_ABI="--release --split-debug-info=./debug_symbols/split"
-          # TODO: Remove once Flutter's libdartjni.so no longer embeds a non-reproducible build ID
-          sed -i -e 's/-Wl,/-Wl,--build-id=none,/' ${PUB_CACHE:-$HOME/.pub-cache}/hosted/*/jni-*/src/CMakeLists.txt
-          # No key.properties exists in CI, so build.gradle.kts already sets
-          # signingConfig = null and produces unsigned APKs (signing happens
-          # separately in the sign.sh script).
-          flutter build apk $AOT_FLAGS --flavor normal && flutter build apk $AOT_FLAGS_PER_ABI --split-per-abi --flavor normal
-          for file in build/app/outputs/flutter-apk/app-*normal*.apk*; do mv "$file" "${file//-normal/}"; done
-          # The fdroid flavour stays on a plain release build: F-Droid rebuilds
-          # it independently and must reproduce it byte for byte.
-          flutter build apk --flavor fdroid -t lib/main_fdroid.dart && flutter build apk --split-per-abi --flavor fdroid -t lib/main_fdroid.dart
-          rm -f ./build/app/outputs/flutter-apk/*.sha1
-          cp ./sign.sh ./build/app/outputs/flutter-apk/
-          ls -l ./build/app/outputs/flutter-apk/
+          set -euo pipefail
+          sdkmanager_bin="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager_bin" --licenses < <(yes) > /dev/null
+          missing=()
+          for spec in "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION" "build-tools;$BUILD_TOOLS_VERSION"; do
+            name="${spec%%;*}"
+            version="${spec##*;}"
+            if [ ! -d "$ANDROID_HOME/$name/$version" ]; then
+              missing+=("$spec")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            "$sdkmanager_bin" "${missing[@]}"
+          else
+            echo "NDK $NDK_VERSION, CMake $CMAKE_VERSION and build-tools $BUILD_TOOLS_VERSION are already present."
+          fi
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          flutter config --android-sdk "$ANDROID_HOME" --no-analytics
+
+      - name: Save the pinned NDK
+        if: matrix.saves_cache
+        uses: actions/cache/save@v6
+        with:
+          path: /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
+          key: android-ndk-${{ env.NDK_VERSION }}-${{ runner.os }}
+
+      - name: Save the pinned CMake
+        if: matrix.saves_cache
+        uses: actions/cache/save@v6
+        with:
+          path: /usr/local/lib/android/sdk/cmake/${{ env.CMAKE_VERSION }}
+          key: android-cmake-${{ env.CMAKE_VERSION }}-${{ runner.os }}
+
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle
+          cache-read-only: ${{ !matrix.saves_cache }}
+
+      - name: Check submodule
+        run: git submodule update --init --recursive
+
+      - name: Get Dependencies
+        run: flutter pub get
+
+      - name: Unpack the keystore
+        run: echo "$KEYSTORE_B64" | base64 -d > android/app/bikram_signer.p12
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+
+      # Normal flavor only: Gradle signs from key.properties, and the init script
+      # disables lint / test / validateSigning, which do not change the APK.
+      # F-Droid rebuilds keep the default task graph, so no init script there.
+      - name: Configure Gradle for the normal flavor
+        if: matrix.flavor == 'normal'
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          K_ALIAS: ${{ secrets.KEY_ALIAS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > android/key.properties <<PROPS
+          storePassword=$KS_PASS
+          keyPassword=$KS_PASS
+          keyAlias=$K_ALIAS
+          storeFile=bikram_signer.p12
+          PROPS
+
+      # TODO: Remove once Flutter's libdartjni.so no longer embeds a
+      # non-reproducible build ID. Every entry patches its own pub cache copy.
+      - name: Strip the non-reproducible jni build id
+        run: sed -i -e 's/-Wl,/-Wl,--build-id=none,/' ${PUB_CACHE:-$HOME/.pub-cache}/hosted/*/jni-*/src/CMakeLists.txt
+
+      # Release AOT flags: keep the Dart symbol table out of the APK
+      # (--split-debug-info), which shrinks libapp.so. No --obfuscate: class
+      # names are persisted (AppSource.sourceIdentifier is
+      # runtimeType.toString(), App.overrideSource stores it), so mangling them
+      # would break tracked apps, backups and cross-flavor installs. The
+      # universal and per-ABI builds write to separate directories: both emit
+      # app.android-*.symbols, and one run would otherwise overwrite the other's
+      # maps. The fdroid flavor stays on a plain release build, without symbols:
+      # F-Droid rebuilds it independently and must reproduce it byte for byte.
+      - name: Build the ${{ matrix.label }} APK
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+          VARIANT: ${{ matrix.variant }}
+          PLATFORM: ${{ matrix.platform }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARGS=(--flavor "${FLAVOR}")
+          if [ "${FLAVOR}" = fdroid ]; then
+            ARGS+=(-t lib/main_fdroid.dart)
+          else
+            ARGS+=(--release)
+          fi
+          if [ "${VARIANT}" = universal ]; then
+            if [ "${FLAVOR}" = normal ]; then
+              ARGS+=(--split-debug-info=./debug_symbols/universal)
+            fi
+          else
+            ARGS+=(--split-per-abi --target-platform="${PLATFORM}")
+            if [ "${FLAVOR}" = normal ]; then
+              ARGS+=(--split-debug-info=./debug_symbols/split)
+            fi
+          fi
+          # Gradle downloads the Flutter engine artifacts from Maven Central;
+          # eight entries starting at once can trip its rate limit (429), so a
+          # failed attempt backs off and retries instead of failing the release.
+          for attempt in 1 2 3; do
+            if flutter build apk "${ARGS[@]}"; then break; fi
+            if [ "${attempt}" -eq 3 ]; then exit 1; fi
+            echo "::warning::build attempt ${attempt} failed, retrying"
+            sleep $(( attempt * 30 ))
+          done
+
+      - name: Sign and check the APK
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+          VARIANT: ${{ matrix.variant }}
+          BASE_CODE: ${{ needs.meta.outputs.code }}
+          SUFFIX: ${{ matrix.suffix }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          K_ALIAS: ${{ secrets.KEY_ALIAS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_DIR=build/app/outputs/flutter-apk
+          if [ "${FLAVOR}" = fdroid ]; then
+            TOOLS="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+            for apk in "$APK_DIR"/*.apk; do
+              # build-tools >= 35 apksigner forcibly rewrites alignment padding,
+              # which breaks F-Droid's apksigcopier because the signature cannot
+              # be transplanted onto its rebuild: apply the same padding it uses
+              # (zipalign.py --pad-like-apksigner, vendored and pinned to the
+              # fdroiddata recipe version) and sign preserving it.
+              python3 zipalign.py --page-size 16 --pad-like-apksigner --replace "$apk" "$apk.aln"
+              mv -f "$apk.aln" "$apk"
+              "$TOOLS/apksigner" sign --alignment-preserved \
+                --ks android/app/bikram_signer.p12 --ks-pass "pass:$KS_PASS" \
+                --ks-key-alias "$K_ALIAS" --key-pass "pass:$KS_PASS" "$apk"
+            done
+          fi
+          rm -f "$APK_DIR"/*.idsig android/key.properties android/app/bikram_signer.p12
+          ls -l "$APK_DIR"
+
+          # Version codes the updater relies on: the pubspec base for the
+          # universal APK, base * 10 + ABI suffix for a split one.
+          EXPECTED="${BASE_CODE}"
+          if [ "${VARIANT}" != universal ]; then
+            [ -n "${SUFFIX:-}" ] || { echo "::error::no ABI suffix for ${VARIANT}"; exit 1; }
+            EXPECTED=$(( BASE_CODE * 10 + SUFFIX ))
+          fi
+          TOOLS="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          APK="$(ls "$APK_DIR"/*.apk | head -1)"
+          CODE="$("$TOOLS/aapt2" dump badging "$APK" | sed -nE "s/.*versionCode='([0-9]+)'.*/\1/p" | head -1)"
+          echo "versionCode for ${FLAVOR} ${VARIANT}: ${CODE} (expected ${EXPECTED})"
+          [ "$CODE" = "$EXPECTED" ] || {
+            echo "::error::versionCode ${CODE} for ${FLAVOR} ${VARIANT}, expected ${EXPECTED}"
+            exit 1
+          }
+
+      # The APKs are named the way the releases have always been named:
+      # ObtainX-v<version>-<abi>.apk and ObtainX-v<version>-fdroid-<abi>.apk,
+      # with a -universal suffix for the two unsplit builds, which stay
+      # workflow artifacts only (the releases never carried them).
+      - name: Name the APK after its flavor, ABI and version
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          FLAVOR: ${{ matrix.flavor }}
+          VARIANT: ${{ matrix.variant }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_DIR=build/app/outputs/flutter-apk
+          # Flutter names a flavored output app-<abi>-<flavor>-release.apk, so
+          # the normal flavor carries -normal- where the releases never had it.
+          for file in "$APK_DIR"/app-*normal-release.apk; do
+            [ -e "$file" ] || continue
+            mv "$file" "${file//-normal/}"
+          done
+          if [ "${VARIANT}" = universal ]; then
+            SUFFIX=""
+            if [ "${FLAVOR}" = fdroid ]; then SUFFIX="-fdroid"; fi
+            mv "$APK_DIR/app${SUFFIX}-release.apk" "$APK_DIR/ObtainX-v${VERSION}${SUFFIX}-universal.apk"
+          else
+            if [ "${FLAVOR}" = normal ]; then
+              mv "$APK_DIR/app-${VARIANT}-release.apk" "$APK_DIR/ObtainX-v${VERSION}-${VARIANT}.apk"
+            else
+              mv "$APK_DIR/app-${VARIANT}-fdroid-release.apk" "$APK_DIR/ObtainX-v${VERSION}-fdroid-${VARIANT}.apk"
+            fi
+          fi
+          ls -l "$APK_DIR"
+
+      - name: Remove the checksum sidecars
+        run: rm -f build/app/outputs/flutter-apk/*.sha1
 
       # The runner is gone once this job ends, so without this step the maps
-      # from both builds would be lost. They are only needed for line-number
-      # symbolication (this build is not obfuscated) and expire after
-      # retention-days (90), unlike the release itself.
+      # would be lost. They are only needed for line-number symbolication (this
+      # build is not obfuscated) and expire after retention-days (90), unlike
+      # the release itself.
       - name: Upload debug symbols
+        if: matrix.flavor == 'normal'
         uses: actions/upload-artifact@v7
         with:
-          name: obtainx-debug-symbols-${{ steps.extract_version.outputs.tag }}
+          name: release-symbols-${{ matrix.label }}
           path: debug_symbols/**/*.symbols
           retention-days: 90
           if-no-files-found: error
 
-      - name: Save Unsigned APKs as Action Artifacts
+      # Only the split APKs reach the Release: no Release has ever shipped a
+      # universal one, and its versionCode is the plain base, so it would sort
+      # below the per-ABI builds the updater compares. The universal builds stay
+      # available as their own workflow artifacts.
+      - name: Save the universal APK as an Action Artifact
+        if: matrix.variant == 'universal'
         uses: actions/upload-artifact@v7
         with:
-          path: build/app/outputs/flutter-apk/*
+          name: release-universal-${{ matrix.label }}
+          path: build/app/outputs/flutter-apk/*.apk
+
+      - name: Save the split APKs as Action Artifacts
+        if: matrix.variant != 'universal'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-apks-${{ matrix.label }}
+          path: build/app/outputs/flutter-apk/ObtainX-v*.apk
+          if-no-files-found: error
+
+      - name: Save pub cache
+        if: matrix.saves_cache
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.PUB_CACHE }}
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+
+  # Everything that needs the whole set: one artifact with the signed APKs,
+  # one with the symbols, then the tag and the draft release. The artifact
+  # names stay the ones the old single job produced.
+  publish:
+    needs:
+      - meta
+      - build
+    name: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download all APKs
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: release-apks-*
+          merge-multiple: true
+
+      - name: Download all debug symbols
+        uses: actions/download-artifact@v8
+        with:
+          path: symbols
+          pattern: release-symbols-*
+          merge-multiple: true
+
+      - name: List the signed APKs
+        run: ls -l dist
+
+      - name: Save the signed APKs as Action Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: artifact
+          path: dist/*.apk
+
+      - name: Save debug symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: obtainx-debug-symbols-${{ needs.meta.outputs.tag }}
+          path: symbols/**/*.symbols
+          retention-days: 90
+          if-no-files-found: error
 
       - name: Create Tag
         uses: mathieudutour/github-tag-action@v7
         with:
           github_token: ${{ secrets.GH_ACCESS_TOKEN }}
-          custom_tag: "${{ steps.extract_version.outputs.tag }}"
+          custom_tag: "${{ needs.meta.outputs.tag }}"
           tag_prefix: ""
-      
+
+      # The APKs are already signed by the build entries, so the draft Release
+      # carries them directly; nothing has to be re-uploaded by hand.
       - name: Create Draft Release
         uses: ncipollo/release-action@v1
         with:
           token: ${{ secrets.GH_ACCESS_TOKEN }}
-          tag: "${{ steps.extract_version.outputs.tag }}"
-          prerelease: "${{ steps.extract_version.outputs.beta }}"
+          tag: "${{ needs.meta.outputs.tag }}"
+          prerelease: "${{ needs.meta.outputs.beta }}"
           draft: "true"
           generateReleaseNotes: true
+          artifacts: "dist/*.apk"
+          artifactErrorsFailBuild: false
