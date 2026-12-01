@@ -5820,7 +5820,10 @@ class AppsPageState extends State<AppsPage> {
             actions: [
               TextButton(
                 onPressed: () {
-                  Navigator.of(context).pop();
+                  // The dialog's own context: showDialog pushes the dialog
+                  // on the root navigator, which may not be this page's (the
+                  // tablet split layout nests pages below it).
+                  Navigator.of(ctx).pop();
                 },
                 child: Text(tr('no')),
               ),
@@ -5876,7 +5879,7 @@ class AppsPageState extends State<AppsPage> {
                     updateInstalledInfo: false,
                   );
 
-                  Navigator.of(context).pop();
+                  Navigator.of(ctx).pop();
                 },
                 child: Text(tr('yes')),
               ),

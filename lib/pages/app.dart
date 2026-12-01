@@ -1763,6 +1763,14 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     );
   }
 
+  /// Shows a dialog on the root navigator, themed as the page.
+  ///
+  /// `showDialog` pushes the dialog on the root navigator, but an embedded
+  /// page (the tablet split layout) lives in its own nested navigator. A
+  /// button that pops through the page's context therefore pops the page,
+  /// not the dialog: the dialog stays on screen and, once the page is gone,
+  /// tapping it again throws `Navigator.of(context)`'s null check. Actions
+  /// must pop through the [builder]'s context (the dialog's own).
   Future<T?> _showPageDialog<T>({
     required BuildContext hostContext,
     required WidgetBuilder builder,
@@ -3662,13 +3670,20 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     Future<dynamic> showMarkUpdatedDialog() {
       return _showPageDialog(
         hostContext: context,
-        builder: (BuildContext ctx) {
+        // Pop through the dialog's own context, never the page's: in the
+        // tablet split layout the page lives in its own nested [Navigator]
+        // (apps.dart), while [showDialog] pushes the dialog on the root one.
+        // Pop( page context) therefore popped the embedded page and left the
+        // dialog on screen; once the page's element was gone, every later tap
+        // threw `Navigator.of(context)`, whose null check crashed with "Null
+        // check operator used on a null value" and the dialog never closed.
+        builder: (BuildContext dialogContext) {
           return AlertDialog(
             title: Text(tr('alreadyUpToDateQuestion')),
             actions: [
               TextButton(
                 onPressed: () {
-                  Navigator.of(context).pop();
+                  Navigator.of(dialogContext).pop();
                 },
                 child: Text(tr('no')),
               ),
@@ -3688,7 +3703,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                       updateInstalledInfo: false,
                     );
                   }
-                  Navigator.of(context).pop();
+                  Navigator.of(dialogContext).pop();
                 },
                 child: Text(tr('yesMarkUpdated')),
               ),
