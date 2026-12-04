@@ -5888,7 +5888,7 @@ class AppsPageState extends State<AppsPage> {
       final appsToMark = (targetApps ?? getSelectedApps()).toList();
       return showDialog(
         context: context,
-        builder: (BuildContext ctx) {
+        builder: (BuildContext dialogContext) {
           return AlertDialog(
             title: Text(
               tr(
@@ -5907,7 +5907,9 @@ class AppsPageState extends State<AppsPage> {
             actions: [
               TextButton(
                 onPressed: () {
-                  Navigator.of(context).pop();
+                  // The dialog's own context: the page may sit in a nested
+                  // navigator, while showDialog pushes on the root one.
+                  Navigator.of(dialogContext).pop();
                 },
                 child: Text(tr('no')),
               ),
@@ -5963,7 +5965,7 @@ class AppsPageState extends State<AppsPage> {
                     updateInstalledInfo: false,
                   );
 
-                  Navigator.of(context).pop();
+                  Navigator.of(dialogContext).pop();
                 },
                 child: Text(tr('yes')),
               ),

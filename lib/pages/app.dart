@@ -1765,6 +1765,14 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     );
   }
 
+  /// Shows a dialog on the root navigator, themed as the page.
+  ///
+  /// `showDialog` pushes the dialog on the root navigator, but an embedded
+  /// page (the tablet split layout) lives in its own nested navigator. A
+  /// button that pops through the page's context therefore pops the page,
+  /// not the dialog: the dialog stays on screen and, once the page is gone,
+  /// tapping it again throws `Navigator.of(context)`'s null check. Actions
+  /// must pop through the [builder]'s context (the dialog's own).
   Future<T?> _showPageDialog<T>({
     required BuildContext hostContext,
     required WidgetBuilder builder,
@@ -3664,13 +3672,15 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     Future<dynamic> showMarkUpdatedDialog() {
       return _showPageDialog(
         hostContext: context,
-        builder: (BuildContext ctx) {
+        // Pop through the dialog's own context, never the page's: see
+        // [_showPageDialog] for why the page's context pops the page instead.
+        builder: (BuildContext dialogContext) {
           return AlertDialog(
             title: Text(tr('alreadyUpToDateQuestion')),
             actions: [
               TextButton(
                 onPressed: () {
-                  Navigator.of(context).pop();
+                  Navigator.of(dialogContext).pop();
                 },
                 child: Text(tr('no')),
               ),
@@ -3690,7 +3700,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                       updateInstalledInfo: false,
                     );
                   }
-                  Navigator.of(context).pop();
+                  Navigator.of(dialogContext).pop();
                 },
                 child: Text(tr('yesMarkUpdated')),
               ),
