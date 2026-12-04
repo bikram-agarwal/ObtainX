@@ -393,6 +393,7 @@
         "other": "Trop de requêtes (limite de débit atteinte) - réessayez dans {} minutes"
     },
     "tooManyRequestsNoRetryTime": "Trop de requêtes (limite atteinte) - le serveur n'a pas indiqué quand réessayer",
+    "botVerificationBlocked": "{} bloque les requêtes automatisées avec une vérification anti-robot (CAPTCHA)",
     "apps": {
         "one": "{} application",
         "other": "{} applications"
@@ -534,7 +535,7 @@
     "onDemandOnlyAppsTitle": "À la demande uniquement",
     "onDemandOnlyEmptyTitle": "Pas d'applications à la demande",
     "onDemandOnlyEmpty": "Pas d'applications « à la demande ». Activez l'option « à la demande uniquement » dans les options supplémentaires de n'importe quelle application.",
-    "openApp": "Ouvrir l'application",
+    "openApp": "Ouvrir {}",
     "appIconActionsTitle": "Icône de l'application",
     "changeAppIcon": "Changer l'icône…",
     "searchWebForAppIcon": "Rechercher sur le Web",
@@ -713,6 +714,7 @@
     "swipeAction_edit": "Modifier l'application",
     "swipeAction_delete": "Supprimer l'application",
     "swipeAction_open": "Ouvrir l'application",
+    "swipeAction_openAppSource": "Ouvrir la source de l'application",
     "swipeAction_appInfo": "Informations sur l'application",
     "swipeAction_none": "Aucune",
     "userAppsOnly": "Utilisateur",
@@ -896,6 +898,7 @@
     "cscCode": "Code CSC",
     "deviceModel": "Modèle de l'appareil",
     "enableCertificatePinning": "Activer l'épinglage de certificat",
+    "enableCertificatePinningHelp": "Lors de la connexion à GitHub, GitLab, Codeberg et RuStore, n'accepte que les certificats émis par les autorités que ces sites utilisent, et qu'ObtainX embarque. Cela empêche un faux certificat d'intercepter vos jetons ou vos téléchargements, mais si l'un de ces sites change d'autorité de certification, il cessera de fonctionner jusqu'à la mise à jour d'ObtainX.",
     "expectedSigningCertHash": "Empreinte du certificat attendue",
     "forgejoTokenLabel": "Jeton d'accès Forgejo",
     "giteeTokenLabel": "Jeton d'accès Gitee",
@@ -939,6 +942,8 @@
     "verifySigningCertHashesHelp": "Avant l'installation, vérifiez que l'APK téléchargé est signé avec le même certificat que l'application installée. Les applications pour lesquelles des empreintes de certificat de signature sont configurées sont toujours vérifiées.",
     "categoryAlreadyExists": "Une catégorie portant ce nom existe déjà",
     "noMatchingReleaseFound": "Aucune version correspondante trouvée",
+    "importOverwritesTrackedApps": "L'import écrase {} application(s) déjà suivie(s).",
+    "importReplacesSettings": "L'import remplace les paramètres inclus dans ce fichier.",
     "addAnyway": "Ajouter quand même",
     "addWithoutCheckExplanation": "La recherche de versions a échoué de manière inattendue. Voulez-vous tout de même ajouter l'application ? Elle sera vérifiée dès qu'une connexion sera disponible et son identifiant de paquet sera résolu lors de la première installation.",
     "addWithoutCheckQuestion": "Ajouter l'application sans vérification ?",
@@ -1012,5 +1017,22 @@
     "showUpdateHealthIndicator": "Afficher l'indicateur d'état des mises à jour dans la liste des applications",
     "updateChecks": "Vérifications des mises à jour",
     "whenNotCharging": "Hors charge",
-    "whenNotOnWiFi": "Hors Wi-Fi"
+    "whenNotOnWiFi": "Hors Wi-Fi",
+    "globalVersionExtractionRegExHelp": "Utilisée pour les applications qui n'ont pas leur propre expression régulière de réduction de version ; une version qu'elle ne reconnaît pas est conservée telle quelle. La définir ou la modifier peut faire apparaître une fois une mise à jour pour les applications qui utilisent une version fictive, car leur chaîne de version change.",
+    "appNotCheckedYet": "Les publications de cette application n'ont pas encore été vérifiées. Recherchez-y des mises à jour, puis réessayez.",
+    "apkComboRetired": "APKCombo n'est plus disponible. Basculez cette application vers une autre boutique.",
+    "updateHealthDetectedIssues": "Problèmes d'état détectés",
+    "codebergTokenValidated": "Jeton d'accès Codeberg validé",
+    "codebergTokenInvalid": "Le jeton d'accès Codeberg n'est pas valide",
+    "codebergTokenValidationFailed": "Impossible de valider le jeton d'accès Codeberg",
+    "codebergTokenValidationRateLimited": "Impossible de valider le jeton d'accès Codeberg, car Codeberg a limité le débit de la requête",
+    "sortByMostStars": "Plus d'étoiles",
+    "starCountSemanticLabel": {
+        "one": "{} étoile",
+        "other": "{} étoiles"
+    },
+    "shortcutCheckUpdatesShort": "Vérifier les mises à jour",
+    "shortcutCheckUpdatesLong": "Rechercher des mises à jour pour toutes les applications",
+    "shortcutAddAppLong": "Ajouter une nouvelle application",
+    "shortcutUpdatesLong": "Mises à jour disponibles"
 }
