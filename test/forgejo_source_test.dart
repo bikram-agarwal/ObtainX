@@ -172,8 +172,10 @@ void main() {
       identifiers.indexOf('Forgejo'),
       identifiers.indexOf('FDroidRepo') + 1,
     );
-    // Gitee sits between Forgejo and GitHub ("Gitee" < "GitHub").
-    expect(identifiers.indexOf('Gitee'), identifiers.indexOf('Forgejo') + 1);
+    // GitCode and Gitee sit between Forgejo and GitHub ("GitCode" < "Gitee" <
+    // "GitHub").
+    expect(identifiers.indexOf('GitCode'), identifiers.indexOf('Forgejo') + 1);
+    expect(identifiers.indexOf('Gitee'), identifiers.indexOf('GitCode') + 1);
     expect(identifiers.indexOf('GitHub'), identifiers.indexOf('Gitee') + 1);
   });
 

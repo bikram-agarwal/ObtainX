@@ -11,6 +11,7 @@ void main() {
       'github.com': StoreSourceIconPaths.github,
       'gitlab.com': StoreSourceIconPaths.gitlab,
       'codeberg.org': StoreSourceIconPaths.codeberg,
+      'gitcode.com': StoreSourceIconPaths.gitcode,
       'codefloe.com': StoreSourceIconPaths.forgejo,
       'gitee.com': StoreSourceIconPaths.gitee,
       'f-droid.org': StoreSourceIconPaths.fdroid,
@@ -97,6 +98,10 @@ void main() {
     expect(
       storeSourceAssetPathForClassName('Gitee'),
       StoreSourceIconPaths.gitee,
+    );
+    expect(
+      storeSourceAssetPathForClassName('GitCode'),
+      StoreSourceIconPaths.gitcode,
     );
     expect(
       storeSourceAssetPathForClassName('SamsungGalaxyStore'),

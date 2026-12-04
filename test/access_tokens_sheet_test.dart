@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/app_sources/codeberg.dart';
+import 'package:obtainium/app_sources/gitcode.dart';
 import 'package:obtainium/app_sources/gitee.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/app_sources/gitlab.dart';
@@ -16,6 +17,7 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{
       GitHub.githubCredsKey: 'gh-tok',
       'gitlab-creds': 'gl-tok',
+      GitCode.tokenKey: 'gc-tok',
       Gitee.tokenKey: 'gt-tok',
     });
     final SettingsProvider sp = SettingsProvider()
@@ -25,6 +27,7 @@ void main() {
     Codeberg.setGlobalHostToken('codefloe.com', 'cf-tok', sp);
     Codeberg.storeHostTokenValidation('codefloe.com', 'cf-tok', sp);
     Codeberg.setGlobalHostToken('git.example.org', 'self-tok', sp);
+    GitCode.storeTokenValidation('gc-tok', sp);
 
     final List<SavedAccessTokenEntry> entries = loadSavedAccessTokens(sp);
     expect(entries.map((SavedAccessTokenEntry e) => e.label).toList(), <String>[
@@ -33,12 +36,15 @@ void main() {
       'Codeberg',
       'Codefloe',
       'git.example.org',
+      'GitCode',
       'Gitee',
     ]);
     expect(entries[0].validated, isTrue);
     expect(entries[1].validated, isFalse);
     expect(entries[3].validated, isTrue);
     expect(entries[4].provider, AccessTokenProvider.forgejoCustom);
+    expect(entries[5].provider, AccessTokenProvider.gitcode);
+    expect(entries[5].validated, isTrue);
   });
 
   testWidgets('AccessTokensSheet validates, saves, edits, and deletes tokens', (
@@ -105,6 +111,46 @@ void main() {
     expect(find.byIcon(Icons.open_in_new_rounded), findsOneWidget);
   });
 
+  testWidgets('GitCode can be selected, validated, and saved', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final SettingsProvider sp = SettingsProvider()
+      ..prefs = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SettingsProvider>.value(
+        value: sp,
+        child: MaterialApp(
+          home: Scaffold(
+            body: AccessTokensSheet(
+              validateToken: (
+                AccessTokenProvider provider,
+                String token, {
+                String? host,
+              }) async => null,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(DropdownButton<AccessTokenProvider>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('GitCode').last);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'gc-tok');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.save_rounded));
+    await tester.pumpAndSettle();
+
+    expect(sp.getSettingString(GitCode.tokenKey), 'gc-tok');
+    expect(GitCode.hasValidatedToken('gc-tok', sp), isTrue);
+    expect(find.text('GitCode token validated'), findsOneWidget);
+  });
+
   test('help and token-creation URLs resolve properly per source', () {
     expect(
       accessTokenHelpUrl(AccessTokenProvider.codeberg),
@@ -117,6 +163,14 @@ void main() {
     expect(
       accessTokenCreateUrl(AccessTokenProvider.codefloe),
       'https://codefloe.com/user/settings/applications',
+    );
+    expect(
+      accessTokenHelpUrl(AccessTokenProvider.gitcode),
+      'https://docs.gitcode.com/docs/apis/',
+    );
+    expect(
+      accessTokenCreateUrl(AccessTokenProvider.gitcode),
+      'https://gitcode.com/setting/token-standard',
     );
     expect(
       accessTokenHelpUrl(AccessTokenProvider.gitee),

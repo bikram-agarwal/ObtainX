@@ -115,6 +115,7 @@ class StoreSourceIconPaths {
   static const String apkpure = 'assets/graphics/ic_apkpure.png';
   static const String github = 'assets/graphics/ic_github.svg';
   static const String gitlab = 'assets/graphics/ic_gitlab.svg';
+  static const String gitcode = 'assets/graphics/ic_gitcode.svg';
   static const String codeberg = 'assets/graphics/ic_codeberg.svg';
   static const String forgejo = 'assets/graphics/ic_forgejo.svg';
   static const String gitee = 'assets/graphics/ic_gitee.svg';
@@ -162,6 +163,9 @@ String? storeSourceAssetPathForHost(String host) {
   }
   if (normalized.contains('gitlab.com')) {
     return StoreSourceIconPaths.gitlab;
+  }
+  if (normalized.contains('gitcode.com')) {
+    return StoreSourceIconPaths.gitcode;
   }
   if (normalized.contains('codeberg.org')) {
     return StoreSourceIconPaths.codeberg;
@@ -261,6 +265,8 @@ String? storeSourceAssetPathForClassName(String className) {
       return StoreSourceIconPaths.forgejo;
     case 'Gitee':
       return StoreSourceIconPaths.gitee;
+    case 'GitCode':
+      return StoreSourceIconPaths.gitcode;
     case 'FDroid':
       return StoreSourceIconPaths.fdroid;
     case 'APKMirror':

@@ -993,7 +993,7 @@ void main() {
           .toList();
       expect(names, contains('Gitee'));
       final int giteeIndex = names.indexOf('Gitee');
-      expect(names[giteeIndex - 1], 'Forgejo');
+      expect(names[giteeIndex - 1], 'GitCode');
       expect(names[giteeIndex + 1], 'GitHub');
     });
 
