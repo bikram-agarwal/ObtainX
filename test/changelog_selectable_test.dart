@@ -134,9 +134,7 @@ void main() {
           final Object? urlValue = decoded.first;
           if (urlValue is String) launchedUrls.add(urlValue);
         }
-        return const StandardMethodCodec().encodeSuccessEnvelope(<Object?>[
-          true,
-        ]);
+        return const StandardMessageCodec().encodeMessage(<Object?>[true]);
       });
     }
     addTearDown(() {
