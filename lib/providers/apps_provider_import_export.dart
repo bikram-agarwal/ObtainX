@@ -35,6 +35,7 @@ bool isSecretSettingKey(String key) {
       key == GitHub.validatedPATFingerprintKey ||
       key == GitLab.validatedPATFingerprintKey ||
       key == Codeberg.validatedTokenFingerprintKey ||
+      key == Codeberg.validatedHostTokenFingerprintsKey ||
       key == Gitee.validatedTokenFingerprintKey ||
       key == virusTotalApiKeyKey ||
       key == virusTotalValidatedApiKeyFingerprintKey;
@@ -903,6 +904,8 @@ const Set<String> obtainXOnlySettingKeys = {
   'enableVirusTotalScanning',
   'githubValidatedPATFingerprint',
   'codeberg-validated-token-fingerprint',
+  Codeberg.hostTokensKey,
+  Codeberg.validatedHostTokenFingerprintsKey,
   Gitee.validatedTokenFingerprintKey,
   'openAppInfoInAppManager',
   'folderCriteriaMigrationVersion',

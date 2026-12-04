@@ -62,7 +62,8 @@ class Gitee extends AppSource {
   /// API v5 takes it as an `access_token` query parameter, not a header.
   static const String tokenKey = 'gitee-creds';
 
-  static const String tokenHelpUrl =
+  static const String tokenHelpUrl = 'https://gitee.com/api/v5/oauth_doc';
+  static const String tokenCreateUrl =
       'https://gitee.com/profile/personal_access_tokens';
 
   /// Fingerprint of the token that was last checked against gitee.com, so the

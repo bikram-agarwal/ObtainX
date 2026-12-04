@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/app_sources/codeberg.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/layout_breakpoints.dart';
 import 'package:obtainium/components/app_page_section_title.dart';
@@ -1885,7 +1886,7 @@ class AddAppPageState extends State<AddAppPage> {
           : combined.length;
       final List<List<GeneratedFormItem>> items = cloneFormItems([
         ...combined.sublist(0, sourceConfigAt),
-        ...(pickedSourceOverride != null
+        ...(pickedSourceOverride != null || pickedSource is Forgejo
             ? pickedSource!.sourceConfigSettingFormItems.map((e) => [e])
             : []),
         ...combined.sublist(sourceConfigAt),

@@ -11,12 +11,12 @@ import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/app_distribution.dart';
-import 'package:obtainium/app_sources/codeberg.dart';
 import 'package:obtainium/installers/root_installer.dart';
 import 'package:obtainium/layout_breakpoints.dart';
 import 'package:obtainium/widgets/help_hint_icon.dart';
 import 'package:obtainium/components/m3e_slider_theme.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
+import 'package:obtainium/components/access_tokens_sheet.dart';
 import 'package:obtainium/components/app_dropdown_field.dart';
 import 'package:obtainium/components/app_page_section_title.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
@@ -30,8 +30,6 @@ import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/installers/shizuku_plugin.dart';
 import 'package:obtainium/main.dart';
 import 'package:obtainium/app_sources/github.dart';
-import 'package:obtainium/app_sources/gitee.dart';
-import 'package:obtainium/app_sources/gitlab.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/external_install_bridge.dart';
 import 'package:obtainium/providers/logs_provider.dart';
@@ -153,15 +151,9 @@ class SettingsPageState extends State<SettingsPage> {
   ];
 
   Future<bool> confirmDiscardUnsavedChanges() async {
-    final sourceSpecificState = _sourceSpecificKey.currentState;
     final integrationsState = _integrationsKey.currentState;
     final bool hasUnsavedChanges =
-        (sourceSpecificState != null &&
-            (sourceSpecificState.isGithubDirty ||
-                sourceSpecificState.isGitlabDirty ||
-                sourceSpecificState.isCodebergDirty ||
-                sourceSpecificState.isGiteeDirty)) ||
-        (integrationsState?.isVirusTotalApiKeyDirty ?? false);
+        integrationsState?.isVirusTotalApiKeyDirty ?? false;
     if (hasUnsavedChanges) {
       final bool? discard = await showDialog<bool>(
         context: context,
@@ -188,7 +180,6 @@ class SettingsPageState extends State<SettingsPage> {
         },
       );
       if (discard == true) {
-        sourceSpecificState?.discardChanges();
         integrationsState?.discardChanges();
         return true;
       }
@@ -2165,106 +2156,24 @@ class _SourceSpecificSection extends StatefulWidget {
 }
 
 class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
-  late final TextEditingController _githubPatController;
   late final TextEditingController _hubProxyController;
-  late final TextEditingController _gitlabPatController;
-  late final TextEditingController _codebergTokenController;
-  late final TextEditingController _giteeTokenController;
-  // Stored pref values as of the last sync, so [didChangeDependencies] can tell
-  // an external write (a backup import rewrites these keys with no user
-  // involvement) apart from the user's own unsaved typing.
-  String _storedGithubPat = '';
+  // Stored pref value as of the last sync, so [didChangeDependencies] can tell
+  // an external write (a backup import rewrites this key with no user
+  // involvement) apart from the user's own typing.
   String _storedHubProxy = '';
-  String _storedGitlabPat = '';
-  String _storedCodebergToken = '';
-  String _storedGiteeToken = '';
-  bool _githubChecking = false;
-  bool _gitlabChecking = false;
-  bool _codebergChecking = false;
-  bool _giteeChecking = false;
-
-  bool get isGithubDirty {
-    final String currentText = _githubPatController.text.trim();
-    final SettingsProvider sp = context.read<SettingsProvider>();
-    final String savedText = sp.getSettingString(GitHub.githubCredsKey) ?? '';
-    return currentText != savedText;
-  }
-
-  bool get isGitlabDirty {
-    final String currentText = _gitlabPatController.text.trim();
-    final SettingsProvider sp = context.read<SettingsProvider>();
-    final String savedText = sp.getSettingString('gitlab-creds') ?? '';
-    return currentText != savedText;
-  }
-
-  bool get isGiteeDirty {
-    final String currentText = _giteeTokenController.text.trim();
-    final SettingsProvider sp = context.read<SettingsProvider>();
-    final String savedText = sp.getSettingString(Gitee.tokenKey) ?? '';
-    return currentText != savedText;
-  }
-
-  bool get isCodebergDirty {
-    final String currentText = _codebergTokenController.text.trim();
-    final SettingsProvider sp = context.read<SettingsProvider>();
-    final String savedText = sp.getSettingString(Codeberg.tokenKey) ?? '';
-    return currentText != savedText;
-  }
-
-  void discardChanges() {
-    final SettingsProvider sp = context.read<SettingsProvider>();
-    _storedGithubPat = sp.getSettingString(GitHub.githubCredsKey) ?? '';
-    _storedGitlabPat = sp.getSettingString('gitlab-creds') ?? '';
-    _storedCodebergToken = sp.getSettingString(Codeberg.tokenKey) ?? '';
-    _storedGiteeToken = sp.getSettingString(Gitee.tokenKey) ?? '';
-    _githubPatController.text = _storedGithubPat;
-    _gitlabPatController.text = _storedGitlabPat;
-    _codebergTokenController.text = _storedCodebergToken;
-    _giteeTokenController.text = _storedGiteeToken;
-    setState(() {});
-  }
 
   @override
   void initState() {
     super.initState();
     final SettingsProvider sp = context.read<SettingsProvider>();
-    _storedGithubPat = sp.getSettingString(GitHub.githubCredsKey) ?? '';
     _storedHubProxy = sp.getSettingString(GitHub.githubReqPrefixKey) ?? '';
-    _storedGitlabPat = sp.getSettingString('gitlab-creds') ?? '';
-    _storedCodebergToken = sp.getSettingString(Codeberg.tokenKey) ?? '';
-    _storedGiteeToken = sp.getSettingString(Gitee.tokenKey) ?? '';
-    _githubPatController = TextEditingController(text: _storedGithubPat);
     _hubProxyController = TextEditingController(text: _storedHubProxy);
-    _gitlabPatController = TextEditingController(text: _storedGitlabPat);
-    _codebergTokenController = TextEditingController(
-      text: _storedCodebergToken,
-    );
-    _giteeTokenController = TextEditingController(text: _storedGiteeToken);
   }
 
-  // Home keeps every tab mounted, so this section - and the controllers seeded
-  // once in initState - survives an import run on the Import/Export tab.
-  // Nothing else re-reads the prefs, so the fields kept showing the pre-import
-  // text and the dirty getters above read that stale text as unsaved user
-  // input, raising the discard-changes dialog over an edit nobody made.
-  //
-  // Both guards matter: the stored-value comparison limits re-seeding to
-  // external writes so genuine unsaved typing isn't wiped by an unrelated
-  // settings notification, and the text comparison skips a write the field
-  // already reflects (the hub proxy saves on every keystroke, and assigning
-  // `text` would drop the cursor to the end mid-edit).
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final SettingsProvider sp = context.read<SettingsProvider>();
-    final String storedGithubPat =
-        sp.getSettingString(GitHub.githubCredsKey) ?? '';
-    if (storedGithubPat != _storedGithubPat) {
-      _storedGithubPat = storedGithubPat;
-      if (_githubPatController.text != storedGithubPat) {
-        _githubPatController.text = storedGithubPat;
-      }
-    }
     final String storedHubProxy =
         sp.getSettingString(GitHub.githubReqPrefixKey) ?? '';
     if (storedHubProxy != _storedHubProxy) {
@@ -2273,37 +2182,11 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
         _hubProxyController.text = storedHubProxy;
       }
     }
-    final String storedGitlabPat = sp.getSettingString('gitlab-creds') ?? '';
-    if (storedGitlabPat != _storedGitlabPat) {
-      _storedGitlabPat = storedGitlabPat;
-      if (_gitlabPatController.text != storedGitlabPat) {
-        _gitlabPatController.text = storedGitlabPat;
-      }
-    }
-    final String storedCodebergToken =
-        sp.getSettingString(Codeberg.tokenKey) ?? '';
-    if (storedCodebergToken != _storedCodebergToken) {
-      _storedCodebergToken = storedCodebergToken;
-      if (_codebergTokenController.text != storedCodebergToken) {
-        _codebergTokenController.text = storedCodebergToken;
-      }
-    }
-    final String storedGiteeToken = sp.getSettingString(Gitee.tokenKey) ?? '';
-    if (storedGiteeToken != _storedGiteeToken) {
-      _storedGiteeToken = storedGiteeToken;
-      if (_giteeTokenController.text != storedGiteeToken) {
-        _giteeTokenController.text = storedGiteeToken;
-      }
-    }
   }
 
   @override
   void dispose() {
-    _githubPatController.dispose();
     _hubProxyController.dispose();
-    _gitlabPatController.dispose();
-    _codebergTokenController.dispose();
-    _giteeTokenController.dispose();
     super.dispose();
   }
 
@@ -2311,6 +2194,9 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
   Widget build(BuildContext context) {
     final SettingsProvider sp = context.watch<SettingsProvider>();
     final ColorScheme cs = Theme.of(context).colorScheme;
+    final List<String> configuredTokenLabels = loadSavedAccessTokens(
+      sp,
+    ).map((SavedAccessTokenEntry entry) => entry.label).toList();
 
     return M3eExpressiveSettingsCard(
       colorScheme: cs,
@@ -2337,177 +2223,17 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
           onTap: () =>
               sp.enableCertificatePinning = !sp.enableCertificatePinning,
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            kM3eSettingsCardHorizontalInset,
-            12,
-            kM3eSettingsCardTrailingInset,
-            12,
+        ListTile(
+          title: Text(tr('accessTokens')),
+          subtitle: Text(
+            configuredTokenLabels.isEmpty
+                ? tr('accessTokensNoTokensConfigured')
+                : configuredTokenLabels.join(', '),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Text(
-                    tr('personalAccessTokenPAT'),
-                    style: Theme.of(context).textTheme.titleSmall
-                        ?.copyWith(fontWeight: FontWeight.bold),
-                  ),
-                  HelpHintIcon(
-                    message: tr('patExplanationTooltip'),
-                    size: 18,
-                    padding: const EdgeInsets.only(left: 8),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _githubPatController,
-                      obscureText: true,
-                      decoration:
-                          appPageOutlinedInputDecoration(
-                            context,
-                            labelText: tr('githubPATLabel'),
-                            isDense: true,
-                          ).copyWith(
-                            suffixIcon: IconButton(
-                              icon: const Icon(Icons.open_in_new_rounded),
-                              onPressed: () => _openExternalUrl(
-                                'https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens',
-                              ),
-                              tooltip: tr('about'),
-                            ),
-                          ),
-                      onChanged: (val) {
-                        setState(() {});
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Builder(
-                    builder: (context) {
-                      final String enteredText = _githubPatController.text
-                          .trim();
-                      final String savedText =
-                          sp.getSettingString(GitHub.githubCredsKey) ?? '';
-                      final bool isDirty = enteredText != savedText;
-                      final bool isValidated = GitHub.hasValidatedPAT(
-                        enteredText,
-                        sp,
-                      );
-                      final bool buttonIsEnabled =
-                          isDirty || (enteredText.isNotEmpty && !isValidated);
-
-                      return SizedBox(
-                        width: 48,
-                        height: 56,
-                        child: Center(
-                          child: _githubChecking
-                              ? SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: ExpressiveLoadingIndicator(
-                                    color: cs.primary,
-                                    constraints: const BoxConstraints.tightFor(
-                                      width: 20,
-                                      height: 20,
-                                    ),
-                                  ),
-                                )
-                              // Show the validated shield only when the PAT is
-                              // BOTH validated AND actually saved (!isDirty).
-                              // Keying the shield on the stored fingerprint
-                              // alone hid the save button when a matching
-                              // fingerprint existed without saved creds (e.g.
-                              // validated via the add-app form), stranding the
-                              // field dirty with no way to persist it.
-                              : (GitHub.hasValidatedPAT(enteredText, sp) &&
-                                        !isDirty
-                                    ? Tooltip(
-                                        message: tr('githubPATValidated'),
-                                        child: Icon(
-                                          Icons.verified_user,
-                                          color: cs.primary,
-                                        ),
-                                      )
-                                    : IconButton.filledTonal(
-                                        icon: const Icon(Icons.save_rounded),
-                                        onPressed: buttonIsEnabled
-                                            ? () async {
-                                                FocusManager
-                                                    .instance
-                                                    .primaryFocus
-                                                    ?.unfocus();
-                                                if (enteredText.isEmpty) {
-                                                  sp.setSettingString(
-                                                    GitHub.githubCredsKey,
-                                                    '',
-                                                  );
-                                                  GitHub.clearPATValidation(sp);
-                                                  ScaffoldMessenger.of(context)
-                                                      .showSnackBar(
-                                                        buildAppSnackBar(
-                                                          context,
-                                                          tr('dismiss'),
-                                                        ),
-                                                      );
-                                                  setState(() {});
-                                                  return;
-                                                }
-                                                setState(() {
-                                                  _githubChecking = true;
-                                                });
-                                                final String? error =
-                                                    await GitHub.validatePAT(
-                                                      enteredText,
-                                                    );
-                                                if (!context.mounted) return;
-                                                setState(() {
-                                                  _githubChecking = false;
-                                                });
-                                                if (error == null) {
-                                                  sp.setSettingString(
-                                                    GitHub.githubCredsKey,
-                                                    enteredText,
-                                                  );
-                                                  GitHub.storePATValidation(
-                                                    enteredText,
-                                                    sp,
-                                                  );
-                                                  ScaffoldMessenger.of(
-                                                    context,
-                                                  ).showSnackBar(
-                                                    buildAppSnackBar(
-                                                      context,
-                                                      tr('githubPATValidated'),
-                                                      type: ToastType.success,
-                                                    ),
-                                                  );
-                                                } else {
-                                                  ScaffoldMessenger.of(context)
-                                                      .showSnackBar(
-                                                        buildAppSnackBar(
-                                                          context,
-                                                          error,
-                                                          type: ToastType.error,
-                                                        ),
-                                                      );
-                                                }
-                                              }
-                                            : null,
-                                      )),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ],
-          ),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => showAccessTokensSheet(context),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(
@@ -2551,442 +2277,6 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
           onChanged: (val) {
             sp.setSettingBool('checkRepoRename', val);
           },
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            kM3eSettingsCardHorizontalInset,
-            12,
-            kM3eSettingsCardTrailingInset,
-            12,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _gitlabPatController,
-                  obscureText: true,
-                  decoration:
-                      appPageOutlinedInputDecoration(
-                        context,
-                        labelText: tr('gitlabPATLabel'),
-                        isDense: true,
-                      ).copyWith(
-                        suffixIcon: IconButton(
-                          icon: const Icon(Icons.open_in_new_rounded),
-                          onPressed: () => _openExternalUrl(
-                            'https://docs.gitlab.com/ee/user/profile/personal_access_tokens.html#create-a-personal-access-token',
-                          ),
-                          tooltip: tr('about'),
-                        ),
-                      ),
-                  onChanged: (val) {
-                    setState(() {});
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              Builder(
-                builder: (context) {
-                  final String enteredText = _gitlabPatController.text.trim();
-                  final String savedText =
-                      sp.getSettingString('gitlab-creds') ?? '';
-                  final bool isDirty = enteredText != savedText;
-                  final bool isValidated = GitLab.hasValidatedPAT(
-                    enteredText,
-                    sp,
-                  );
-                  final bool buttonIsEnabled =
-                      isDirty || (enteredText.isNotEmpty && !isValidated);
-
-                  return SizedBox(
-                    width: 48,
-                    height: 56,
-                    child: Center(
-                      child: _gitlabChecking
-                          ? SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: ExpressiveLoadingIndicator(
-                                color: cs.primary,
-                                constraints: const BoxConstraints.tightFor(
-                                  width: 20,
-                                  height: 20,
-                                ),
-                              ),
-                            )
-                          // Shield only when validated AND saved (see the GitHub
-                          // field above for why fingerprint-alone is wrong).
-                          : (GitLab.hasValidatedPAT(enteredText, sp) && !isDirty
-                                ? Tooltip(
-                                    message: tr('gitlabPATValidated'),
-                                    child: Icon(
-                                      Icons.verified_user,
-                                      color: cs.primary,
-                                    ),
-                                  )
-                                : IconButton.filledTonal(
-                                    icon: const Icon(Icons.save_rounded),
-                                    onPressed: buttonIsEnabled
-                                        ? () async {
-                                            FocusManager.instance.primaryFocus
-                                                ?.unfocus();
-                                            if (enteredText.isEmpty) {
-                                              sp.setSettingString(
-                                                'gitlab-creds',
-                                                '',
-                                              );
-                                              GitLab.clearPATValidation(sp);
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                    buildAppSnackBar(
-                                                      context,
-                                                      tr('dismiss'),
-                                                    ),
-                                                  );
-                                              setState(() {});
-                                              return;
-                                            }
-                                            setState(() {
-                                              _gitlabChecking = true;
-                                            });
-                                            final String? error =
-                                                await GitLab.validatePAT(
-                                                  enteredText,
-                                                );
-                                            if (!context.mounted) return;
-                                            setState(() {
-                                              _gitlabChecking = false;
-                                            });
-                                            if (error == null) {
-                                              sp.setSettingString(
-                                                'gitlab-creds',
-                                                enteredText,
-                                              );
-                                              GitLab.storePATValidation(
-                                                enteredText,
-                                                sp,
-                                              );
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                    buildAppSnackBar(
-                                                      context,
-                                                      tr('gitlabPATValidated'),
-                                                      type: ToastType.success,
-                                                    ),
-                                                  );
-                                            } else {
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                    buildAppSnackBar(
-                                                      context,
-                                                      error,
-                                                      type: ToastType.error,
-                                                    ),
-                                                  );
-                                            }
-                                          }
-                                        : null,
-                                  )),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-        // codeberg.org only: a Forgejo instance's token is set per app, so
-        // this one never goes to another host (D15). Saved and validated like
-        // the GitLab PAT above.
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            kM3eSettingsCardHorizontalInset,
-            12,
-            kM3eSettingsCardTrailingInset,
-            12,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _codebergTokenController,
-                  obscureText: true,
-                  decoration:
-                      appPageOutlinedInputDecoration(
-                        context,
-                        labelText: tr('codebergTokenLabel'),
-                        isDense: true,
-                      ).copyWith(
-                        suffixIcon: IconButton(
-                          icon: const Icon(Icons.open_in_new_rounded),
-                          onPressed: () =>
-                              _openExternalUrl(Codeberg.tokenHelpUrl),
-                          tooltip: tr('about'),
-                        ),
-                      ),
-                  onChanged: (val) {
-                    setState(() {});
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              Builder(
-                builder: (context) {
-                  final String enteredText = _codebergTokenController.text
-                      .trim();
-                  final String savedText =
-                      sp.getSettingString(Codeberg.tokenKey) ?? '';
-                  final bool isDirty = enteredText != savedText;
-                  final bool isValidated = Codeberg.hasValidatedToken(
-                    enteredText,
-                    sp,
-                  );
-                  final bool buttonIsEnabled =
-                      isDirty || (enteredText.isNotEmpty && !isValidated);
-
-                  return SizedBox(
-                    width: 48,
-                    height: 56,
-                    child: Center(
-                      child: _codebergChecking
-                          ? SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: ExpressiveLoadingIndicator(
-                                color: cs.primary,
-                                constraints: const BoxConstraints.tightFor(
-                                  width: 20,
-                                  height: 20,
-                                ),
-                              ),
-                            )
-                          // Shield only when validated AND saved (see the GitHub
-                          // field above for why fingerprint-alone is wrong).
-                          : (isValidated && !isDirty
-                                ? Tooltip(
-                                    message: tr('codebergTokenValidated'),
-                                    child: Icon(
-                                      Icons.verified_user,
-                                      color: cs.primary,
-                                    ),
-                                  )
-                                : IconButton.filledTonal(
-                                    icon: const Icon(Icons.save_rounded),
-                                    onPressed: buttonIsEnabled
-                                        ? () async {
-                                            FocusManager.instance.primaryFocus
-                                                ?.unfocus();
-                                            if (enteredText.isEmpty) {
-                                              _storedCodebergToken = '';
-                                              sp.setSettingString(
-                                                Codeberg.tokenKey,
-                                                '',
-                                              );
-                                              Codeberg.clearTokenValidation(sp);
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                    buildAppSnackBar(
-                                                      context,
-                                                      tr('dismiss'),
-                                                    ),
-                                                  );
-                                              setState(() {});
-                                              return;
-                                            }
-                                            setState(() {
-                                              _codebergChecking = true;
-                                            });
-                                            final String? error =
-                                                await Codeberg.validateToken(
-                                                  enteredText,
-                                                );
-                                            if (!context.mounted) return;
-                                            setState(() {
-                                              _codebergChecking = false;
-                                            });
-                                            if (error == null) {
-                                              _storedCodebergToken =
-                                                  enteredText;
-                                              sp.setSettingString(
-                                                Codeberg.tokenKey,
-                                                enteredText,
-                                              );
-                                              Codeberg.storeTokenValidation(
-                                                enteredText,
-                                                sp,
-                                              );
-                                              ScaffoldMessenger.of(
-                                                context,
-                                              ).showSnackBar(
-                                                buildAppSnackBar(
-                                                  context,
-                                                  tr('codebergTokenValidated'),
-                                                  type: ToastType.success,
-                                                ),
-                                              );
-                                            } else {
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                    buildAppSnackBar(
-                                                      context,
-                                                      error,
-                                                      type: ToastType.error,
-                                                    ),
-                                                  );
-                                            }
-                                          }
-                                        : null,
-                                  )),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-        // Gitee: this token only ever goes to gitee.com, and saving it validates
-        // it first (see Gitee.validateToken), so a wrong token never lands in
-        // prefs. Same shape as the rows above.
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            kM3eSettingsCardHorizontalInset,
-            12,
-            kM3eSettingsCardTrailingInset,
-            12,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _giteeTokenController,
-                  obscureText: true,
-                  decoration:
-                      appPageOutlinedInputDecoration(
-                        context,
-                        labelText: tr('giteeTokenLabel'),
-                        isDense: true,
-                      ).copyWith(
-                        suffixIcon: IconButton(
-                          icon: const Icon(Icons.open_in_new_rounded),
-                          onPressed: () => _openExternalUrl(Gitee.tokenHelpUrl),
-                          tooltip: tr('about'),
-                        ),
-                      ),
-                  onChanged: (val) {
-                    setState(() {});
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              Builder(
-                builder: (context) {
-                  final String enteredText = _giteeTokenController.text.trim();
-                  final String savedText =
-                      sp.getSettingString(Gitee.tokenKey) ?? '';
-                  final bool isDirty = enteredText != savedText;
-                  final bool isValidated = Gitee.hasValidatedToken(
-                    enteredText,
-                    sp,
-                  );
-                  final bool buttonIsEnabled =
-                      isDirty || (enteredText.isNotEmpty && !isValidated);
-
-                  return SizedBox(
-                    width: 48,
-                    height: 56,
-                    child: Center(
-                      child: _giteeChecking
-                          ? SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: ExpressiveLoadingIndicator(
-                                color: cs.primary,
-                                constraints: const BoxConstraints.tightFor(
-                                  width: 20,
-                                  height: 20,
-                                ),
-                              ),
-                            )
-                          // Shield only when validated AND saved, like the rows
-                          // above: a fingerprint alone can belong to old text.
-                          : (isValidated && !isDirty
-                                ? Tooltip(
-                                    message: tr('giteeTokenValidated'),
-                                    child: Icon(
-                                      Icons.verified_user,
-                                      color: cs.primary,
-                                    ),
-                                  )
-                                : IconButton.filledTonal(
-                                    icon: const Icon(Icons.save_rounded),
-                                    onPressed: buttonIsEnabled
-                                        ? () async {
-                                            FocusManager.instance.primaryFocus
-                                                ?.unfocus();
-                                            if (enteredText.isEmpty) {
-                                              _storedGiteeToken = '';
-                                              sp.setSettingString(
-                                                Gitee.tokenKey,
-                                                '',
-                                              );
-                                              Gitee.clearTokenValidation(sp);
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                    buildAppSnackBar(
-                                                      context,
-                                                      tr('dismiss'),
-                                                    ),
-                                                  );
-                                              setState(() {});
-                                              return;
-                                            }
-                                            setState(() {
-                                              _giteeChecking = true;
-                                            });
-                                            final String? error =
-                                                await Gitee.validateToken(
-                                                  enteredText,
-                                                );
-                                            if (!context.mounted) return;
-                                            setState(() {
-                                              _giteeChecking = false;
-                                            });
-                                            if (error == null) {
-                                              _storedGiteeToken = enteredText;
-                                              sp.setSettingString(
-                                                Gitee.tokenKey,
-                                                enteredText,
-                                              );
-                                              Gitee.storeTokenValidation(
-                                                enteredText,
-                                                sp,
-                                              );
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                    buildAppSnackBar(
-                                                      context,
-                                                      tr('giteeTokenValidated'),
-                                                      type: ToastType.success,
-                                                    ),
-                                                  );
-                                            } else {
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                    buildAppSnackBar(
-                                                      context,
-                                                      error,
-                                                      type: ToastType.error,
-                                                    ),
-                                                  );
-                                            }
-                                          }
-                                        : null,
-                                  )),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
         ),
       ],
     );
