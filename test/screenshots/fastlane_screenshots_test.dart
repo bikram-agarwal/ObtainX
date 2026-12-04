@@ -52,6 +52,7 @@ import 'package:obtainium/main.dart'
 import 'package:obtainium/models/app.dart';
 import 'package:obtainium/pages/app.dart';
 import 'package:obtainium/pages/home.dart';
+import 'package:obtainium/models/progress_bar_state.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/external_install_bridge.dart';
 import 'package:obtainium/providers/logs_provider.dart';
@@ -276,9 +277,16 @@ class _DemoAppsProvider extends ChangeNotifier implements AppsProvider {
   bool get iconsCacheDirReady => true;
 
   @override
-  final ValueNotifier<double?> refreshProgressNotifier = ValueNotifier<double?>(
-    null,
+  final ValueNotifier<ProgressBarState> refreshProgressNotifier = ValueNotifier(
+    const ProgressIdle(),
   );
+
+  @override
+  ProgressBarState get refreshProgress => refreshProgressNotifier.value;
+
+  @override
+  set refreshProgress(ProgressBarState value) =>
+      refreshProgressNotifier.value = value;
 
   @override
   final Map<String, ({String? title, String message})> appPageErrors =

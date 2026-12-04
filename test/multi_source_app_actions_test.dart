@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:obtainium/components/app_detail_widgets.dart';
 import 'package:obtainium/main.dart';
 import 'package:obtainium/pages/app.dart';
+import 'package:obtainium/models/progress_bar_state.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/logs_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
@@ -181,7 +182,7 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   @override
   CancellationToken? updateCheckCancellation;
   @override
-  double? refreshProgress;
+  ProgressBarState refreshProgress = const ProgressIdle();
 
   @override
   void clearAppPageError(String appId) {
@@ -408,7 +409,7 @@ void main() {
     });
     expect(provider.apps[first.listingKey]!.app.latestVersion, '2.0');
     expect(provider.apps[second.listingKey]!.app.latestVersion, '3.0');
-    expect(provider.refreshProgress, isNull);
+    expect(provider.refreshProgress, isA<ProgressFinished>());
     expect(provider.updateCheckCompleter, isNull);
   });
 

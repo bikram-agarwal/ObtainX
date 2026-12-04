@@ -8,6 +8,7 @@ import 'package:obtainium/components/generated_form_model.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/folders/app_folder.dart';
 import 'package:obtainium/http/source_request_session.dart';
+import 'package:obtainium/models/progress_bar_state.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
@@ -1224,6 +1225,9 @@ extension AppsProviderUpdates on AppsProvider {
     List<String>? specificIds,
     bool forceAll = false,
   }) {
+    if (!refreshProgress.isActive) {
+      refreshProgress = const ProgressStarting();
+    }
     return runUpdateCheckKeptAlive(
       (void Function(int completed, int total)? onProgress) => checkUpdates(
         specificIds: specificIds,
@@ -1261,14 +1265,14 @@ extension AppsProviderUpdates on AppsProvider {
     var completed = 0;
     var total = 0;
     DateTime lastProgressNotification = DateTime.fromMillisecondsSinceEpoch(0);
-    refreshProgress = 0.0;
+    refreshProgress = const ProgressStarting();
     void reportProgress({bool force = false}) {
       final DateTime now = DateTime.now();
       if (force ||
           now.difference(lastProgressNotification) >=
               const Duration(milliseconds: 250)) {
         lastProgressNotification = now;
-        refreshProgress = total > 0 ? completed / total : 0.0;
+        refreshProgress = ProgressRunning(completed: completed, total: total);
         onProgress?.call(completed, total);
       }
     }
@@ -1305,6 +1309,7 @@ extension AppsProviderUpdates on AppsProvider {
         );
       }
       total = appIds.length;
+      refreshProgress = ProgressRunning(completed: 0, total: total);
       final List<_FetchedAppUpdate> pendingResults = [];
       // Checked, but the source had nothing usable (see
       // sourceAnsweredWithoutUpdate), keyed to that answer. Saved with the
@@ -1487,7 +1492,7 @@ extension AppsProviderUpdates on AppsProvider {
       // going away) has nothing to cancel; a queued check sets its own token.
       updateCheckCancellation = null;
       finishPendingAutoExport();
-      refreshProgress = null;
+      refreshProgress = const ProgressFinished();
     }
   }
 

@@ -17,17 +17,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:obtainium/components/rippling_wavy_progress/linear.dart';
 import 'package:obtainium/models/app.dart';
+import 'package:obtainium/models/progress_bar_state.dart';
 import 'package:obtainium/pages/apps.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
+import 'package:progress_indicator_m3e/progress_indicator_m3e.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Records the keys read in the synchronous turn in which a check starts.
-/// `_checkUpdatesInSession` sets `refreshProgress` to 0 and then resolves the
-/// IDs it was asked to check before its first await, so that record is
-/// exactly the IDs refresh() passed, with nothing from list rebuilds.
+/// `_checkUpdatesInSession` sets its completer and resolves the requested IDs
+/// before its first await, so the record excludes reads from list rebuilds.
 class _RecordingListings extends AppListings {
   Set<String>? _recording;
   final List<Set<String>> checkedIds = [];
@@ -60,21 +61,26 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   int appsListRevision = 0;
   @override
   int get pendingUpdateCount => 0;
+  Completer<List<App>>? _updateCheckCompleter;
   @override
-  Completer<List<App>>? updateCheckCompleter;
+  Completer<List<App>>? get updateCheckCompleter => _updateCheckCompleter;
+  @override
+  set updateCheckCompleter(Completer<List<App>>? value) {
+    _updateCheckCompleter = value;
+    if (value != null) apps.recordThisTurn();
+  }
+
   @override
   CancellationToken? updateCheckCancellation;
   @override
-  final ValueNotifier<double?> refreshProgressNotifier = ValueNotifier(null);
+  final ValueNotifier<ProgressBarState> refreshProgressNotifier = ValueNotifier(
+    const ProgressIdle(),
+  );
   @override
-  double? get refreshProgress => refreshProgressNotifier.value;
+  ProgressBarState get refreshProgress => refreshProgressNotifier.value;
   @override
-  set refreshProgress(double? value) {
-    if (value == 0.0 && refreshProgressNotifier.value == null) {
-      apps.recordThisTurn();
-    }
-    refreshProgressNotifier.value = value;
-  }
+  set refreshProgress(ProgressBarState value) =>
+      refreshProgressNotifier.value = value;
 
   @override
   void finishPendingAutoExport() {}
@@ -233,9 +239,112 @@ void main() {
       {'org.example.one', 'org.example.two'},
     ], reason: 'the on-demand app is not on the main list');
     expect(nativeCalls, ['startUpdateCheckForegroundService']);
-    expect(provider.refreshProgress, isNull);
+    expect(provider.refreshProgress, isA<ProgressFinished>());
     expect(provider.updateCheckCancellation, isNull);
     expect(haptics, isEmpty, reason: 'a tap gets no haptic');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('refresh waits at zero before startup and holds completion', (
+    tester,
+  ) async {
+    await openApps(tester);
+    var serviceStart = Completer<bool>();
+    var workerCount = Completer<void>();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dev.imranr.obtainium/notifications'),
+      (call) async => call.method == 'startUpdateCheckForegroundService'
+          ? await serviceStart.future
+          : null,
+    );
+    messenger.setMockMethodCallHandler(_deviceInfoChannel, (_) async {
+      await workerCount.future;
+      throw PlatformException(code: 'unavailable');
+    });
+
+    final bar = find.byType(LinearRipplingWavyProgressIndicator);
+    final painter = find.byType(LinearProgressIndicatorM3E);
+    for (var run = 0; run < 2; run++) {
+      await tester.tap(find.text(tr('appsString')));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(provider.refreshProgress, isA<ProgressStarting>());
+      expect(tester.widget<LinearRipplingWavyProgressIndicator>(bar).value, 0);
+      final height = tester.getSize(bar).height;
+
+      serviceStart.complete(false);
+      await tester.pump();
+      expect(
+        provider.refreshProgress,
+        isA<ProgressRunning>()
+            .having((p) => p.completed, 'completed', 0)
+            .having((p) => p.total, 'total', 2),
+      );
+      expect(tester.widget<LinearProgressIndicatorM3E>(painter).value, 0);
+      expect(tester.getSize(bar).height, height);
+
+      provider.refreshProgress = const ProgressRunning(completed: 1, total: 2);
+      await tester.pump();
+      await tester.pump(
+        LinearRipplingWavyProgressIndicator.defaultDragDuration,
+      );
+      expect(tester.widget<LinearProgressIndicatorM3E>(painter).value, 0.5);
+      expect(tester.getSize(bar).height, height);
+
+      provider.refreshProgress = const ProgressFinished();
+      await tester.pump();
+      await tester.pump(
+        LinearRipplingWavyProgressIndicator.defaultDragDuration,
+      );
+      expect(tester.widget<LinearProgressIndicatorM3E>(painter).value, 1);
+      expect(tester.getSize(bar).height, height);
+
+      workerCount.complete();
+      await finishRefresh(tester);
+      expect(bar, findsNothing);
+      serviceStart = Completer<bool>();
+      workerCount = Completer<void>();
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a queued pull ignores the previous check progress', (tester) async {
+    await openApps(tester);
+    final priorCheck = Completer<List<App>>();
+    addTearDown(() {
+      if (!priorCheck.isCompleted) priorCheck.complete([]);
+    });
+    provider.updateCheckCompleter = priorCheck;
+    provider.refreshProgress = const ProgressRunning(completed: 1, total: 2);
+    await tester.fling(
+      find.byType(CustomScrollView),
+      const Offset(0, 400),
+      1000,
+    );
+    for (
+      var step = 0;
+      step < 20 && !nativeCalls.contains('startUpdateCheckForegroundService');
+      step++
+    ) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(nativeCalls, contains('startUpdateCheckForegroundService'));
+    final bar = find.byType(LinearRipplingWavyProgressIndicator);
+    expect(tester.widget<LinearRipplingWavyProgressIndicator>(bar).value, 0);
+    provider.refreshProgress = const ProgressRunning(completed: 2, total: 2);
+    await tester.pump();
+    expect(tester.widget<LinearRipplingWavyProgressIndicator>(bar).value, 0);
+    provider.refreshProgress = const ProgressFinished();
+    await tester.pump();
+    expect(tester.widget<LinearRipplingWavyProgressIndicator>(bar).value, 0);
+
+    provider.updateCheckCompleter = null;
+    priorCheck.complete([]);
+    await finishRefresh(tester);
+    expect(provider.refreshProgress, isA<ProgressFinished>());
+    expect(bar, findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -270,14 +379,19 @@ void main() {
     await openApps(tester);
     // Another check is running (a pull on another page, check on start, a
     // link): the title can't stop it and mustn't queue one behind it.
-    provider.refreshProgressNotifier.value = 0.4;
-    await tester.tap(find.text(tr('appsString')));
-    await finishRefresh(tester);
-    expect(provider.apps.checkedIds, isEmpty);
-    expect(nativeCalls, isEmpty);
+    for (final progress in const <ProgressBarState>[
+      ProgressStarting(),
+      ProgressRunning(completed: 4, total: 10),
+    ]) {
+      provider.refreshProgress = progress;
+      await tester.tap(find.text(tr('appsString')));
+      await finishRefresh(tester);
+      expect(provider.apps.checkedIds, isEmpty);
+      expect(nativeCalls, isEmpty);
+    }
 
     // Two quick taps start one check.
-    provider.refreshProgressNotifier.value = null;
+    provider.refreshProgressNotifier.value = const ProgressIdle();
     await tester.tap(find.text(tr('appsString')));
     await tester.pump(const Duration(milliseconds: 50));
     await tester.tap(find.text(tr('appsString')));
@@ -355,10 +469,8 @@ void main() {
       expect(nativeCalls, ['startUpdateCheckForegroundService']);
       await tester.pump();
 
-      // Before _checkUpdatesInSession sets refreshProgress = 0.0,
-      // refreshProgressNotifier.value is still null. The bar must start at 0.0,
-      // not flash 1.0 first.
-      expect(provider.refreshProgress, isNull);
+      // The bar stays empty while the foreground service starts.
+      expect(provider.refreshProgress, isA<ProgressStarting>());
       final LinearRipplingWavyProgressIndicator initialBar = tester.widget(
         find.byType(LinearRipplingWavyProgressIndicator),
       );
@@ -368,8 +480,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      // Once the check finishes and resets refreshProgress to null during the
-      // 500 ms dismissal hold, the bar holds at 1.0 before unmounting.
+      // The completed state holds at 100% until the bar is dismissed.
+      expect(provider.refreshProgress, isA<ProgressFinished>());
       final LinearRipplingWavyProgressIndicator completingBar = tester.widget(
         find.byType(LinearRipplingWavyProgressIndicator),
       );
