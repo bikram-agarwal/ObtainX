@@ -3670,13 +3670,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     Future<dynamic> showMarkUpdatedDialog() {
       return _showPageDialog(
         hostContext: context,
-        // Pop through the dialog's own context, never the page's: in the
-        // tablet split layout the page lives in its own nested [Navigator]
-        // (apps.dart), while [showDialog] pushes the dialog on the root one.
-        // Pop( page context) therefore popped the embedded page and left the
-        // dialog on screen; once the page's element was gone, every later tap
-        // threw `Navigator.of(context)`, whose null check crashed with "Null
-        // check operator used on a null value" and the dialog never closed.
+        // Pop through the dialog's own context, never the page's: see
+        // [_showPageDialog] for why the page's context pops the page instead.
         builder: (BuildContext dialogContext) {
           return AlertDialog(
             title: Text(tr('alreadyUpToDateQuestion')),
