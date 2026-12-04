@@ -3,7 +3,7 @@
     package="dev.imranr.obtainium">
     <application
         android:label="@string/label"
-        android:name="${applicationName}"
+        android:name=".ObtainXApplication"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner"
         android:requestLegacyExternalStorage="true"
@@ -125,6 +125,11 @@
         <service
             android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
             android:foregroundServiceType="specialUse"
+            android:exported="false" />
+        <!-- AlarmManager wake-up receiver for useFGService (#425), so checks
+             wake the device on schedule without holding a permanent wake lock. -->
+        <receiver
+            android:name=".BgUpdateAlarmReceiver"
             android:exported="false" />
         <receiver
             android:name=".DownloadActionReceiver"

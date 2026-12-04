@@ -2184,6 +2184,7 @@ Future<void> bgUpdateCheck(
   NotificationsProvider? notifs,
   SettingsProvider? settings,
   bool forceAll = false,
+  Future<void> Function()? onWorkStarted,
 }) async {
   final bgLogs = logs ?? LogsProvider();
   WidgetsFlutterBinding.ensureInitialized();
@@ -2318,8 +2319,15 @@ Future<void> bgUpdateCheck(
   ];
 
   final silentlyInstallable = <String>[];
+  bool workStartedNotified = false;
+  Future<void> notifyWorkStarted() async {
+    if (workStartedNotified) return;
+    workStartedNotified = true;
+    await onWorkStarted?.call();
+  }
 
   if (toCheck.isNotEmpty) {
+    await notifyWorkStarted();
     final result = await _bgRunUpdateCheck(
       taskId,
       toCheck,
@@ -2451,6 +2459,9 @@ Future<void> bgUpdateCheck(
   // Whether a background install is still waiting after this run: one that
   // failed or was postponed for the screen, or one held back because this run
   // may only check (a "check only" guard, or a manual run).
+  if (canInstall && silentlyInstallable.isNotEmpty) {
+    await notifyWorkStarted();
+  }
   final bool installWaiting = canInstall
       ? await _runBGInstallMode(
           silentlyInstallable,
