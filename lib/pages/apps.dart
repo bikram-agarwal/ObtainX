@@ -741,10 +741,10 @@ int _appsPageSettingsRebuildToken(SettingsProvider s, String? viewSettingsId) {
 
 /// Progress bar shown during pull-to-refresh and initial app-load.
 ///
-/// Subscribes to [AppsProvider] via a narrow [context.select] that returns
-/// only `(loadingApps, refreshProgressNotifier)`. The notifier updates this
-/// widget without notifying the provider, so the surrounding [AppsPage]
-/// (filter / sort / sliver list) does not rescan the whole app collection.
+/// Selects only `loadingApps` from [AppsProvider] and listens to
+/// `refreshProgressNotifier` directly. Progress updates this widget without
+/// notifying the provider, so the surrounding [AppsPage] (filter / sort /
+/// sliver list) does not rescan the whole app collection.
 ///
 /// App metadata changes advance [AppsProvider.appsListRevision] once after the
 /// batched save, while intermediate progress stays isolated here.
