@@ -2,7 +2,9 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/app_sources/codeberg.dart';
 import 'package:obtainium/app_sources/github.dart';
+import 'package:obtainium/utils/update_health.dart' show updateHealthSectionKey;
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
 import 'package:obtainium/components/version_regex_assist_dialog.dart';
@@ -257,7 +259,28 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
       app.url,
       overrideSource: app.overrideSource,
     );
-    _items = cloneFormItems(source.combinedAppSpecificSettingFormItems);
+    final List<List<GeneratedFormItem>> combined =
+        source.combinedAppSpecificSettingFormItems;
+    final bool includeSourceConfig =
+        app.overrideSource != null || source is Forgejo;
+    if (includeSourceConfig && source.sourceConfigSettingFormItems.isNotEmpty) {
+      final int updateHealthCardStart = combined.indexWhere(
+        (List<GeneratedFormItem> row) =>
+            row.any((GeneratedFormItem item) => item.key == updateHealthSectionKey),
+      );
+      final int sourceConfigAt = updateHealthCardStart >= 0
+          ? updateHealthCardStart
+          : combined.length;
+      _items = cloneFormItems([
+        ...combined.sublist(0, sourceConfigAt),
+        ...source.sourceConfigSettingFormItems.map(
+          (GeneratedFormItem item) => <GeneratedFormItem>[item],
+        ),
+        ...combined.sublist(sourceConfigAt),
+      ]);
+    } else {
+      _items = cloneFormItems(combined);
+    }
     for (final List<GeneratedFormItem> row in _items) {
       for (final GeneratedFormItem element in row) {
         if (appAdditionalSettings[element.key] != null) {
@@ -273,6 +296,13 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
           } else {
             element.value = stored;
           }
+        }
+        if (element is GeneratedFormTextField &&
+            element.invertToggleKey != null &&
+            appAdditionalSettings[element.invertToggleKey!] != null) {
+          element.invertToggleValue = element.ensureInvertValue(
+            appAdditionalSettings[element.invertToggleKey!],
+          );
         }
         // Same shape as the build-verification gating below: the switch stays
         // visible but inert when VirusTotal scanning isn't usable, so people can

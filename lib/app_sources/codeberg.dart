@@ -30,80 +30,271 @@ const List<String> _githubOnlySettingKeys = [
 /// this" — no per-URL special cases. The API behaviour lives here and
 /// [Forgejo] inherits all of it.
 class Codeberg extends AppSource {
-  static const String _defaultHost = 'codeberg.org';
+  static const String defaultHost = 'codeberg.org';
+  static const List<String> suggestedTokenHosts = <String>[
+    defaultHost,
+    'codefloe.com',
+  ];
 
-  /// The Forgejo access token (upstream #2788, v1.6.17 sync D15). Saved
-  /// globally for codeberg.org in Settings → Source-specific, or per app for
-  /// an overridden host or a [Forgejo] instance.
+  /// The Forgejo access token (upstream #2788, v1.6.17 sync D15). Saved per app
+  /// under this key, and mirrored for codeberg.org alongside [hostTokensKey]
+  /// for backwards compatibility with older backups.
   static const String tokenKey = 'forgejo-creds';
+
+  /// Global Forgejo/Codeberg access tokens keyed by normalized host
+  /// (`{"codeberg.org": "...", "codefloe.com": "..."}`). Ends in `-creds` so
+  /// backup redaction treats it as a secret automatically.
+  static const String hostTokensKey = 'forgejo-host-creds';
   static const String tokenHelpUrl =
       'https://forgejo.org/docs/latest/user/api-usage/#authentication';
+  static const String codebergTokenHelpUrl =
+      'https://docs.codeberg.org/advanced/access-token/';
 
   // Token validation for the Settings field, like GitHub's and GitLab's PAT
-  // checks: saving validates the token against codeberg.org, and a
-  // fingerprint of the last validated token is stored so the field can show
-  // it as validated.
+  // checks: saving validates the token against the host, and a fingerprint of
+  // the last validated token is stored so the UI can show it as validated.
   static const String validatedTokenFingerprintKey =
       'codeberg-validated-token-fingerprint';
+  static const String validatedHostTokenFingerprintsKey =
+      'forgejo-validated-host-token-fingerprints';
+
+  /// Normalizes a user-entered host or URL (e.g. `https://www.codefloe.com/a/b`
+  /// or `git.example.org:3000`) to the canonical lowercase host key used for
+  /// global Forgejo tokens. Returns null if [raw] is not a valid host.
+  static String? normalizeTokenHost(String raw) {
+    final String trimmed = raw.trim();
+    if (trimmed.isEmpty || RegExp(r'\s').hasMatch(trimmed)) return null;
+    final Uri? parsed = Uri.tryParse(
+      trimmed.contains('://') ? trimmed : 'https://$trimmed',
+    );
+    if (parsed == null) return null;
+    String host = parsed.host.toLowerCase();
+    if (host.startsWith('www.')) {
+      host = host.substring(4);
+    }
+    if (host.isEmpty || host.startsWith('.') || host.endsWith('.')) {
+      return null;
+    }
+    if (parsed.hasPort && parsed.port != 443 && parsed.port != 80) {
+      return '$host:${parsed.port}';
+    }
+    return host;
+  }
+
+  static String _bareHost(String normalizedHost) {
+    final int colon = normalizedHost.lastIndexOf(':');
+    if (colon <= 0 || normalizedHost.contains(']')) return normalizedHost;
+    return normalizedHost.substring(0, colon);
+  }
+
+  static Map<String, String> _decodeNormalizedHostMap(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return <String, String>{};
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is! Map) return <String, String>{};
+      final Map<String, String> result = <String, String>{};
+      decoded.forEach((Object? key, Object? value) {
+        if (key is! String || value is! String) return;
+        final String? host = normalizeTokenHost(key);
+        final String trimmedValue = value.trim();
+        if (host != null && trimmedValue.isNotEmpty) {
+          result[host] = trimmedValue;
+        }
+      });
+      return result;
+    } catch (_) {
+      return <String, String>{};
+    }
+  }
+
+  /// Returns all globally configured Forgejo/Codeberg tokens keyed by
+  /// normalized host. Falls back to the legacy [tokenKey] for `codeberg.org`
+  /// so existing installations and older backups migrate transparently.
+  static Map<String, String> getGlobalHostTokens(
+    SettingsProvider settingsProvider,
+  ) {
+    final Map<String, String> tokens = _decodeNormalizedHostMap(
+      settingsProvider.getSettingString(hostTokensKey),
+    );
+    if (!tokens.containsKey(defaultHost)) {
+      final String legacy =
+          settingsProvider.getSettingString(tokenKey)?.trim() ?? '';
+      if (legacy.isNotEmpty) {
+        tokens[defaultHost] = legacy;
+      }
+    }
+    return tokens;
+  }
+
+  /// Looks up a globally configured Forgejo/Codeberg token for [host].
+  static String? getGlobalTokenForHost(
+    String host,
+    SettingsProvider settingsProvider,
+  ) {
+    final String? normalized = normalizeTokenHost(host);
+    if (normalized == null) return null;
+    final Map<String, String> tokens = getGlobalHostTokens(settingsProvider);
+    return tokens[normalized] ?? tokens[_bareHost(normalized)];
+  }
+
+  /// Saves or removes (when [token] is blank) the global token for [host].
+  static void setGlobalHostToken(
+    String host,
+    String token,
+    SettingsProvider settingsProvider,
+  ) {
+    final String? normalized = normalizeTokenHost(host);
+    if (normalized == null) return;
+    final String trimmed = token.trim();
+    final Map<String, String> tokens = getGlobalHostTokens(settingsProvider);
+    if (trimmed.isEmpty) {
+      tokens.remove(normalized);
+    } else {
+      tokens[normalized] = trimmed;
+    }
+    settingsProvider.setSettingString(
+      hostTokensKey,
+      tokens.isEmpty ? '' : jsonEncode(tokens),
+    );
+    if (normalized == defaultHost) {
+      settingsProvider.setSettingString(tokenKey, trimmed);
+    }
+  }
 
   static String? tokenFingerprint(String? token) {
     if (token == null || token.isEmpty) return null;
     return sha256.convert(utf8.encode(token)).toString();
   }
 
-  static bool hasValidatedToken(
+  static bool hasValidatedHostToken(
+    String host,
     String? token,
     SettingsProvider settingsProvider,
   ) {
+    final String? normalized = normalizeTokenHost(host);
     final String? fingerprint = tokenFingerprint(token);
-    if (fingerprint == null) return false;
-    return settingsProvider.getSettingString(validatedTokenFingerprintKey) ==
-        fingerprint;
+    if (normalized == null || fingerprint == null) return false;
+    final Map<String, String> fingerprints = _decodeNormalizedHostMap(
+      settingsProvider.getSettingString(validatedHostTokenFingerprintsKey),
+    );
+    if (fingerprints[normalized] == fingerprint) return true;
+    if (normalized == defaultHost) {
+      return settingsProvider.getSettingString(validatedTokenFingerprintKey) ==
+          fingerprint;
+    }
+    return false;
   }
 
-  static void clearTokenValidation(SettingsProvider settingsProvider) {
-    settingsProvider.setSettingString(validatedTokenFingerprintKey, '');
+  static void storeHostTokenValidation(
+    String host,
+    String token,
+    SettingsProvider settingsProvider,
+  ) {
+    final String? normalized = normalizeTokenHost(host);
+    final String? fingerprint = tokenFingerprint(token);
+    if (normalized == null || fingerprint == null) return;
+    final Map<String, String> fingerprints = _decodeNormalizedHostMap(
+      settingsProvider.getSettingString(validatedHostTokenFingerprintsKey),
+    );
+    fingerprints[normalized] = fingerprint;
+    settingsProvider.setSettingString(
+      validatedHostTokenFingerprintsKey,
+      jsonEncode(fingerprints),
+    );
+    if (normalized == defaultHost) {
+      settingsProvider.setSettingString(
+        validatedTokenFingerprintKey,
+        fingerprint,
+      );
+    }
   }
+
+  static void clearHostTokenValidation(
+    String host,
+    SettingsProvider settingsProvider,
+  ) {
+    final String? normalized = normalizeTokenHost(host);
+    if (normalized == null) return;
+    final Map<String, String> fingerprints = _decodeNormalizedHostMap(
+      settingsProvider.getSettingString(validatedHostTokenFingerprintsKey),
+    );
+    fingerprints.remove(normalized);
+    settingsProvider.setSettingString(
+      validatedHostTokenFingerprintsKey,
+      fingerprints.isEmpty ? '' : jsonEncode(fingerprints),
+    );
+    if (normalized == defaultHost) {
+      settingsProvider.setSettingString(validatedTokenFingerprintKey, '');
+    }
+  }
+
+  static bool hasValidatedToken(
+    String? token,
+    SettingsProvider settingsProvider,
+  ) => hasValidatedHostToken(defaultHost, token, settingsProvider);
+
+  static void clearTokenValidation(SettingsProvider settingsProvider) =>
+      clearHostTokenValidation(defaultHost, settingsProvider);
 
   static void storeTokenValidation(
     String token,
     SettingsProvider settingsProvider,
-  ) {
-    final String? fingerprint = tokenFingerprint(token);
-    if (fingerprint == null) return;
-    settingsProvider.setSettingString(
-      validatedTokenFingerprintKey,
-      fingerprint,
-    );
-  }
+  ) => storeHostTokenValidation(defaultHost, token, settingsProvider);
 
-  /// The error to show for codeberg.org's answer to `GET /api/v1/user` with
+  /// The error to show for a Forgejo host's answer to `GET /api/v1/user` with
   /// the token, or null when the token is valid.
   ///
   /// A valid token that lacks the `read:user` scope gets a 403 naming the
   /// scope. ObtainX only reads repositories with it, so that still counts as
   /// valid; an invalid token gets 401.
-  static String? tokenValidationError(int statusCode, String body) {
+  static String? tokenValidationError(
+    int statusCode,
+    String body, {
+    String host = defaultHost,
+  }) {
+    final bool isCodeberg =
+        (normalizeTokenHost(host) ?? defaultHost) == defaultHost;
     if (statusCode == 200) return null;
-    if (statusCode == 401) return tr('codebergTokenInvalid');
+    if (statusCode == 401) {
+      return tr(isCodeberg ? 'codebergTokenInvalid' : 'forgejoTokenInvalid');
+    }
     if (statusCode == 403 && body.toLowerCase().contains('scope')) return null;
     if (statusCode == 403 || statusCode == 429) {
-      return tr('codebergTokenValidationRateLimited');
+      return tr(
+        isCodeberg
+            ? 'codebergTokenValidationRateLimited'
+            : 'forgejoTokenValidationRateLimited',
+      );
     }
-    return tr('codebergTokenValidationFailed');
+    return tr(
+      isCodeberg
+          ? 'codebergTokenValidationFailed'
+          : 'forgejoTokenValidationFailed',
+    );
   }
 
-  /// Checks [token] against codeberg.org. Returns null when it is valid,
-  /// otherwise a message for the user. Goes through HttpService, so
-  /// certificate pinning applies when it is on.
-  static Future<String?> validateToken(String token) async {
+  /// Checks [token] against [host] (defaulting to codeberg.org). Returns null
+  /// when it is valid, otherwise a message for the user. Goes through
+  /// HttpService, so certificate pinning applies when it is on.
+  static Future<String?> validateToken(
+    String token, {
+    String host = defaultHost,
+  }) async {
+    final String? normalizedHost = normalizeTokenHost(host);
+    final bool isCodeberg = normalizedHost == defaultHost;
     final String trimmed = token.trim();
-    if (trimmed.isEmpty) return tr('codebergTokenValidationFailed');
+    if (normalizedHost == null || trimmed.isEmpty) {
+      return tr(
+        isCodeberg
+            ? 'codebergTokenValidationFailed'
+            : 'forgejoTokenValidationFailed',
+      );
+    }
     try {
       final HttpService service = HttpService();
       final streamed = await service.sourceRequestStreamResponse(
         'GET',
-        'https://$_defaultHost/api/v1/user',
+        'https://$normalizedHost/api/v1/user',
         <String, String>{
           'Authorization': 'token $trimmed',
           'Accept': 'application/json',
@@ -117,15 +308,24 @@ class Codeberg extends AppSource {
             streamed.key.toString(),
             streamed.value.value,
           );
-      return tokenValidationError(response.statusCode, response.body);
+      return tokenValidationError(
+        response.statusCode,
+        response.body,
+        host: normalizedHost,
+      );
     } catch (_) {
-      return tr('codebergTokenValidationFailed');
+      return tr(
+        isCodeberg
+            ? 'codebergTokenValidationFailed'
+            : 'forgejoTokenValidationFailed',
+      );
     }
   }
 
-  /// Whether this source may fall back to the global token. Only codeberg.org's
-  /// own source does: [Forgejo] instances and overridden hosts use their
-  /// per-app token only, so the codeberg.org token never reaches another host.
+  /// Whether this source's default branding is Codeberg.org (used for field
+  /// labels). Global token lookup itself is host-scoped for both [Codeberg]
+  /// and [Forgejo] via [getGlobalTokenForHost], so a token only ever reaches
+  /// its matching host.
   bool readsGlobalToken = true;
 
   final GitHub _gh;
@@ -134,7 +334,7 @@ class Codeberg extends AppSource {
   /// calls, for tests.
   Codeberg({GitHub? apiHelper}) : _gh = apiHelper ?? GitHub(hostChanged: true) {
     name = 'Codeberg';
-    hosts = [_defaultHost];
+    hosts = [defaultHost];
     canSearch = true;
     // Same deal as GitHub: the repo is right there, so try to read the app id
     // out of it instead of making the user download an APK first. Optional
@@ -218,36 +418,57 @@ class Codeberg extends AppSource {
       label: tr(_usesGlobalToken ? 'codebergTokenLabel' : 'forgejoTokenLabel'),
       password: true,
       required: false,
-      helpUrl: tokenHelpUrl,
+      helpUrl: _usesGlobalToken ? codebergTokenHelpUrl : tokenHelpUrl,
     ),
   ];
 
   @override
   Future<Map<String, String>> getSourceConfigValues(
     Map<String, dynamic> additionalSettings,
-    SettingsProvider settingsProvider,
-  ) async {
-    if (_usesGlobalToken) {
-      return super.getSourceConfigValues(additionalSettings, settingsProvider);
+    SettingsProvider settingsProvider, {
+    String? requestUrl,
+  }) async {
+    if (requestUrl != null && !_isOwnHost(requestUrl)) {
+      return const <String, String>{};
     }
     final Object? perApp = additionalSettings[tokenKey];
-    return {if (perApp is String && perApp.trim().isNotEmpty) tokenKey: perApp};
+    if (perApp is String && perApp.trim().isNotEmpty) {
+      return <String, String>{tokenKey: perApp.trim()};
+    }
+    final String? targetHost = requestUrl != null
+        ? normalizeTokenHost(requestUrl)
+        : (hosts.isNotEmpty ? normalizeTokenHost(hosts[0]) : null);
+    if (targetHost == null) return const <String, String>{};
+    final String? globalToken = getGlobalTokenForHost(
+      targetHost,
+      settingsProvider,
+    );
+    return <String, String>{
+      if (globalToken != null && globalToken.trim().isNotEmpty)
+        tokenKey: globalToken.trim(),
+    };
   }
 
   /// [settings] without the GitHub-only keys, with the effective token in
   /// GitHub's key so the delegated header logic sends it. A token saved by an
   /// older version under GitHub's key (per app) still counts.
   Future<Map<String, dynamic>> _requestSettings(
-    Map<String, dynamic> settings,
-  ) async {
+    Map<String, dynamic> settings, {
+    String? requestUrl,
+  }) async {
     final Map<String, dynamic> cleaned = Map<String, dynamic>.from(settings)
       ..removeWhere((key, _) => _githubOnlySettingKeys.contains(key));
+    if (requestUrl != null && !_isOwnHost(requestUrl)) {
+      cleaned.remove(GitHub.githubCredsKey);
+      return cleaned;
+    }
     // Only a stored value is read, so skip SettingsProvider's one-time init.
     final SettingsProvider settingsProvider = SettingsProvider()
       ..prefs = await SharedPreferences.getInstance();
     final Map<String, String> sourceConfig = await getSourceConfigValues(
       cleaned,
       settingsProvider,
+      requestUrl: requestUrl,
     );
     String? token = sourceConfig[tokenKey];
     if (token == null || token.trim().isEmpty) {
@@ -260,13 +481,16 @@ class Codeberg extends AppSource {
     return cleaned;
   }
 
-  /// Whether [url] is on this source's own host. The token is only for that
-  /// host: a release asset can link to another one, which must not receive it.
+  /// Whether [url] is on one of this source's own hosts. The token is only for
+  /// that host: a release asset can link to another one, which must not receive
+  /// it.
   bool _isOwnHost(String url) {
     final String? host = Uri.tryParse(url)?.host.toLowerCase();
     if (host == null || host.isEmpty) return false;
-    final String own = hosts[0].toLowerCase();
-    return host == own || host == 'www.$own';
+    return hosts.any((String configured) {
+      final String own = configured.toLowerCase();
+      return host == own || host == 'www.$own';
+    });
   }
 
   @override
@@ -277,6 +501,7 @@ class Codeberg extends AppSource {
   }) async {
     final Map<String, dynamic> settings = await _requestSettings(
       additionalSettings,
+      requestUrl: url,
     );
     if (!_isOwnHost(url)) settings.remove(GitHub.githubCredsKey);
     return _gh.getRequestHeaders(settings, url, forAPKDownload: forAPKDownload);
@@ -292,7 +517,7 @@ class Codeberg extends AppSource {
     Object? postBody,
   }) async => _gh.sourceRequest(
     url,
-    await _requestSettings(additionalSettings),
+    await _requestSettings(additionalSettings, requestUrl: url),
     followRedirects: followRedirects,
     postBody: postBody,
   );
@@ -353,6 +578,7 @@ class Codeberg extends AppSource {
       _gh.previouslyCheckedApp = previouslyCheckedApp;
       final Map<String, dynamic> settings = await _requestSettings(
         additionalSettings,
+        requestUrl: standardUrl,
       );
       return await _gh.fetchReleaseDetailsWithTagFallback(
         standardUrl,
@@ -392,7 +618,7 @@ class Codeberg extends AppSource {
       querySettings: querySettings,
       // The saved codeberg.org token, sent without prompting (upstream's
       // search prompt is dropped: it disables result caching for every source).
-      additionalSettings: await _requestSettings(const {}),
+      additionalSettings: await _requestSettings(const {}, requestUrl: origin),
     );
   }
 

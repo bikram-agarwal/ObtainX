@@ -454,6 +454,65 @@ List<String> folderIdsForApp(App app) {
   return List<String>.from(raw as List);
 }
 
+/// Per-app opt-in used by the Home page: "show this app on Home even though
+/// it belongs to a folder". Stored in [App.additionalSettings] so it survives
+/// folder deletion, smart-folder re-evaluation and on-demand cleanup — unlike
+/// folder membership, which [clearAllFoldersFromApp] wipes.
+const String showOnHomeKey = 'showOnHome';
+
+bool appOptedIntoHome(App app) => app.additionalSettings[showOnHomeKey] == true;
+
+/// Whether [app] belongs on the main (Home) page.
+///
+/// Home is a view, not a folder: apps that belong to no existing folder are
+/// always listed there. Apps that do belong to a folder are hidden unless the
+/// user opted them back in per app via [showOnHomeKey] (this is independent of
+/// the global "show foldered apps on the main page" switch).
+bool appShowsOnMainPage(App app, Set<String> existingFolderIds) {
+  final liveFolderIds = folderIdsForApp(app).where(existingFolderIds.contains);
+  if (liveFolderIds.isEmpty) return true;
+  return appOptedIntoHome(app);
+}
+
+void setAppShowsOnHome(App app, bool value) {
+  if (value) {
+    app.additionalSettings[showOnHomeKey] = true;
+  } else {
+    app.additionalSettings.remove(showOnHomeKey);
+  }
+}
+
+/// The subset of [apps] that a "Show on Home" toggle may act on.
+///
+/// Only apps that live in a folder that still exists qualify: an unfoldered
+/// app is always on Home, so writing (or clearing) the flag on it would be
+/// dead bookkeeping, and a bulk toggle over a mixed selection would leave a
+/// stale opt-in behind on the unfoldered ones.
+List<App> appsEligibleForHomeToggle(
+  Iterable<App> apps,
+  Set<String> existingFolderIds,
+) => apps
+    .where((app) => folderIdsForApp(app).any(existingFolderIds.contains))
+    .toList();
+
+/// Flag value to store after a folder-assign save.
+///
+/// [touched] says whether the user actually toggled the "Show on Home" box this
+/// time: a mixed multi-selection starts with the box unchecked, so an untouched
+/// box must not clear an opt-in that was already there. An explicit tick only
+/// sticks while the app really belongs to an existing folder — with no folder
+/// left there is nothing to be shown from, and keeping the flag would silently
+/// bring the app back to Home after a later folder add.
+bool resolveShowOnHomeAfterSave({
+  required bool touched,
+  required bool desired,
+  required bool hasLiveFolder,
+  required bool current,
+}) {
+  if (touched) return desired && hasLiveFolder;
+  return hasLiveFolder && current;
+}
+
 Map<String, String> folderOverridesForApp(App app) {
   final raw = app.additionalSettings['folderOverrides'];
   if (raw is! Map) return {};

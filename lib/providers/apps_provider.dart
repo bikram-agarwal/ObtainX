@@ -1559,6 +1559,7 @@ class AppsProvider with ChangeNotifier {
   Stream<FGBGType>? foregroundStream;
   StreamSubscription<FGBGType>? foregroundSubscription;
   late final SettingsProvider settingsProvider;
+  bool _lastTreatNewAssetSameVersionAsUpdate = false;
   Directory? _apkDir;
   Directory? _iconsCacheDir;
   Directory? _userAppIconsDir;
@@ -1582,6 +1583,12 @@ class AppsProvider with ChangeNotifier {
   // disk purge fires after a short delay unless the user undoes it. Public so
   // the lifecycle extension can reach them across library files.
   final Map<String, Timer> deferredObtainiumTimers = {};
+
+  // Packages the user explicitly asked to uninstall from the device while
+  // keeping their ObtainX listing(s). Used when ACTION_PACKAGE_REMOVED lands so
+  // the listing is marked uninstalled rather than deleted by
+  // removeOnExternalUninstall.
+  final Set<String> pendingInAppUninstallOnlyPackages = <String>{};
   final Map<String, AppInMemory> deferredObtainiumSnapshots = {};
 
   // Apps handed to a third-party installer that returned without confirming the
@@ -1822,6 +1829,9 @@ class AppsProvider with ChangeNotifier {
   }) {
     _isBg = isBg;
     this.settingsProvider = settingsProvider ?? SettingsProvider();
+    _lastTreatNewAssetSameVersionAsUpdate =
+        this.settingsProvider.treatNewAssetSameVersionAsUpdate;
+    this.settingsProvider.addListener(_onSettingsProviderChanged);
     logs = logsProvider ?? LogsProvider();
     // Subscribe to changes in the app foreground status
     foregroundStream = FGBGEvents.instance.stream.asBroadcastStream();
@@ -1870,6 +1880,8 @@ class AppsProvider with ChangeNotifier {
     }
     () async {
       await this.settingsProvider.initializeSettings();
+      _lastTreatNewAssetSameVersionAsUpdate =
+          this.settingsProvider.treatNewAssetSameVersionAsUpdate;
       Directory? cacheRoot;
       try {
         cacheRoot = selectPrimaryExternalCache(
@@ -1935,8 +1947,19 @@ class AppsProvider with ChangeNotifier {
     if (!_initialLoadDone.isCompleted) _initialLoadDone.complete();
   }
 
+  void _onSettingsProviderChanged() {
+    if (_disposed) return;
+    final bool currentFlag = settingsProvider.treatNewAssetSameVersionAsUpdate;
+    if (currentFlag != _lastTreatNewAssetSameVersionAsUpdate) {
+      _lastTreatNewAssetSameVersionAsUpdate = currentFlag;
+      markAppsChanged();
+      notify();
+    }
+  }
+
   @override
   void dispose() {
+    settingsProvider.removeListener(_onSettingsProviderChanged);
     // Unhook the static notification callbacks only while they still point at
     // this instance, and stop its in-flight downloads (upstream 8c33f251).
     if (NotificationsProvider.onDownloadCancelRequested == cancelDownload) {
@@ -2161,6 +2184,7 @@ Future<void> bgUpdateCheck(
   NotificationsProvider? notifs,
   SettingsProvider? settings,
   bool forceAll = false,
+  Future<void> Function()? onWorkStarted,
 }) async {
   final bgLogs = logs ?? LogsProvider();
   WidgetsFlutterBinding.ensureInitialized();
@@ -2295,8 +2319,15 @@ Future<void> bgUpdateCheck(
   ];
 
   final silentlyInstallable = <String>[];
+  bool workStartedNotified = false;
+  Future<void> notifyWorkStarted() async {
+    if (workStartedNotified) return;
+    workStartedNotified = true;
+    await onWorkStarted?.call();
+  }
 
   if (toCheck.isNotEmpty) {
+    await notifyWorkStarted();
     final result = await _bgRunUpdateCheck(
       taskId,
       toCheck,
@@ -2428,6 +2459,9 @@ Future<void> bgUpdateCheck(
   // Whether a background install is still waiting after this run: one that
   // failed or was postponed for the screen, or one held back because this run
   // may only check (a "check only" guard, or a manual run).
+  if (canInstall && silentlyInstallable.isNotEmpty) {
+    await notifyWorkStarted();
+  }
   final bool installWaiting = canInstall
       ? await _runBGInstallMode(
           silentlyInstallable,

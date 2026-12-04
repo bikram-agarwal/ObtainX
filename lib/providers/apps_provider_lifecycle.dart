@@ -2029,21 +2029,17 @@ extension AppsProviderLifecycle on AppsProvider {
       }
     }
     if (uninstall) {
-      // Uninstall-only: clear the recorded installed version so the row updates
-      // immediately (the real uninstall is reconciled on the next load too).
-      // An uninstall through ObtainX also retires any user mark — it is a newer,
-      // more explicit statement than the mark it replaces.
-      final List<App> cleared = appsToAffect
-          .map(
-            (a) => a.copyWith(
-              installedVersion: null,
-              additionalSettings: Map<String, dynamic>.from(
-                a.additionalSettings,
-              )..remove(trackOnlyUserMarkedInstalledKey),
-            ),
-          )
-          .toList();
-      await saveApps(cleared, attemptToCorrectInstallStatus: false);
+      // Uninstall-only: ACTION_DELETE opens Android's confirmation prompt and
+      // returns immediately. Do not clear installedVersion here — if the user
+      // cancels the system dialog, the app is still installed. Once Android
+      // actually removes the package, ACTION_PACKAGE_REMOVED (and resume
+      // reconciliation) clears installedVersion across all listings of the
+      // package.
+      for (final App appEntry in appsToAffect) {
+        if (appEntry.installedVersion != null) {
+          pendingInAppUninstallOnlyPackages.add(appEntry.id);
+        }
+      }
       return const RemoveAppsWithModalResult._(confirmed: true);
     }
     return RemoveAppsWithModalResult.cancelled;

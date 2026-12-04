@@ -11,22 +11,39 @@ typedef ThirdPartyInstallPackageChangedCallback = FutureOr<void> Function(
 );
 
 ThirdPartyInstallPackageChangedCallback? _thirdPartyInstallPackageChanged;
+ThirdPartyInstallPackageChangedCallback? _packageRemovedCallback;
+
+void _ensureInstallerChannelHandler() {
+  if (!Platform.isAndroid) return;
+  _channel.setMethodCallHandler((call) async {
+    final arguments = call.arguments;
+    if (arguments is! Map) return;
+    final packageName = arguments['packageName']?.toString();
+    if (packageName == null || packageName.isEmpty) return;
+    if (call.method == 'thirdPartyInstallPackageChanged') {
+      await _thirdPartyInstallPackageChanged?.call(packageName);
+      return;
+    }
+    if (call.method == 'packageRemoved') {
+      await _packageRemovedCallback?.call(packageName);
+      return;
+    }
+    throw MissingPluginException();
+  });
+}
 
 void registerThirdPartyInstallPackageChangedCallback(
   ThirdPartyInstallPackageChangedCallback? callback,
 ) {
   _thirdPartyInstallPackageChanged = callback;
-  if (!Platform.isAndroid) return;
-  _channel.setMethodCallHandler((call) async {
-    if (call.method != 'thirdPartyInstallPackageChanged') {
-      throw MissingPluginException();
-    }
-    final arguments = call.arguments;
-    if (arguments is! Map) return;
-    final packageName = arguments['packageName']?.toString();
-    if (packageName == null || packageName.isEmpty) return;
-    await _thirdPartyInstallPackageChanged?.call(packageName);
-  });
+  _ensureInstallerChannelHandler();
+}
+
+void registerPackageRemovedCallback(
+  ThirdPartyInstallPackageChangedCallback? callback,
+) {
+  _packageRemovedCallback = callback;
+  _ensureInstallerChannelHandler();
 }
 
 /// Sends one or more APK paths to a user-chosen third-party installer (Settings: Third-Party mode).

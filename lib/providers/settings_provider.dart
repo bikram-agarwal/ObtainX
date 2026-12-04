@@ -39,6 +39,33 @@ bool _tactileFeedbackEnabled = true;
 // SettingsProvider instance. Kept in sync by initializeSettings and the setter.
 String? _globalApkFilterRegExMirror;
 
+// Cached mirror of [SettingsProvider.treatNewAssetSameVersionAsUpdate], read by
+// pure version-decision helpers without a SettingsProvider instance.
+bool _treatNewAssetSameVersionAsUpdateMirror = false;
+
+const String treatNewAssetSameVersionAsUpdateKey =
+    'treatNewAssetSameVersionAsUpdate';
+
+bool get activeGlobalTreatNewAssetSameVersionAsUpdate =>
+    _treatNewAssetSameVersionAsUpdateMirror;
+
+@visibleForTesting
+void setGlobalTreatNewAssetSameVersionAsUpdateForTesting(bool value) {
+  _treatNewAssetSameVersionAsUpdateMirror = value;
+}
+
+/// Effective per-app setting: `'on'`/`true` enables, `'off'`/`false` disables,
+/// and `''`/unset inherits [activeGlobalTreatNewAssetSameVersionAsUpdate].
+bool effectiveTreatNewAssetSameVersionAsUpdate(
+  Map<String, dynamic> additionalSettings, {
+  bool? globalOverride,
+}) {
+  final dynamic raw = additionalSettings[treatNewAssetSameVersionAsUpdateKey];
+  if (raw == true || raw == 'on') return true;
+  if (raw == false || raw == 'off') return false;
+  return globalOverride ?? _treatNewAssetSameVersionAsUpdateMirror;
+}
+
 /// [regEx] if it is set and compiles, else null. A stored global filter that
 /// doesn't compile is ignored, rather than failing every update check.
 String? usableApkFilterRegEx(String? regEx) {
@@ -286,6 +313,8 @@ class SettingsProvider with ChangeNotifier {
       _appFoldersMemory = null;
       _folderViewCache.clear();
       _globalApkFilterRegExMirror = globalApkFilterRegEx;
+      _treatNewAssetSameVersionAsUpdateMirror =
+          treatNewAssetSameVersionAsUpdate;
       _tactileFeedbackEnabled = tactileFeedbackEnabled;
       HttpService.setDefaultCertificatePinning(enableCertificatePinning);
       notifyListeners();
@@ -310,6 +339,7 @@ class SettingsProvider with ChangeNotifier {
         info.systemFeatures.contains('android.software.leanback');
     _tactileFeedbackEnabled = prefs?.getBool('tactileFeedbackEnabled') ?? true;
     _globalApkFilterRegExMirror = globalApkFilterRegEx;
+    _treatNewAssetSameVersionAsUpdateMirror = treatNewAssetSameVersionAsUpdate;
     HttpService.setDefaultCertificatePinning(enableCertificatePinning);
     _settingsInitialized = true;
     notifyListeners();
@@ -369,6 +399,15 @@ class SettingsProvider with ChangeNotifier {
 
   set includePrereleasesByDefault(bool val) {
     prefs?.setBool('includePrereleasesByDefault', val);
+    notifyListeners();
+  }
+
+  bool get treatNewAssetSameVersionAsUpdate =>
+      prefs?.getBool(treatNewAssetSameVersionAsUpdateKey) ?? false;
+
+  set treatNewAssetSameVersionAsUpdate(bool val) {
+    prefs?.setBool(treatNewAssetSameVersionAsUpdateKey, val);
+    _treatNewAssetSameVersionAsUpdateMirror = val;
     notifyListeners();
   }
 
@@ -2236,6 +2275,17 @@ class SettingsProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether the app details page turns the disabled primary action into a
+  /// Reinstall button when the app is already up to date (off by default).
+  bool get showReinstall {
+    return prefs?.getBool('showReinstall') ?? false;
+  }
+
+  set showReinstall(bool val) {
+    prefs?.setBool('showReinstall', val);
+    notifyListeners();
+  }
+
   /// Search profiles left out of a search. Keyed by profile id: a source
   /// with one profile uses its name, so lists saved before search profiles
   /// (v1.7.4 sync, D20) still apply.
@@ -2248,6 +2298,68 @@ class SettingsProvider with ChangeNotifier {
 
   set searchDeselected(List<String> list) {
     prefs?.setStringList('searchDeselected', list);
+    notifyListeners();
+  }
+
+  static const int maxSavedGitHubStarUsernames = 5;
+  static const String savedGitHubStarUsernamesKey = 'savedGitHubStarUsernames';
+
+  /// Saved GitHub usernames for quick star imports, capped at
+  /// [maxSavedGitHubStarUsernames] and deduplicated case-insensitively.
+  List<String> get savedGitHubStarUsernames {
+    final List<String>? stored = prefs?.getStringList(
+      savedGitHubStarUsernamesKey,
+    );
+    if (stored == null || stored.isEmpty) {
+      return const <String>[];
+    }
+    final List<String> normalized = <String>[];
+    final Set<String> seenLower = <String>{};
+    for (final String entry in stored) {
+      final String trimmed = entry.trim();
+      if (trimmed.isEmpty) continue;
+      if (seenLower.add(trimmed.toLowerCase())) {
+        normalized.add(trimmed);
+        if (normalized.length >= maxSavedGitHubStarUsernames) {
+          break;
+        }
+      }
+    }
+    return List<String>.unmodifiable(normalized);
+  }
+
+  /// Saves [username] at the front of the list (most recently used first),
+  /// deduplicating case-insensitively and keeping at most
+  /// [maxSavedGitHubStarUsernames] entries.
+  void addSavedGitHubStarUsername(String username) {
+    final String trimmed = username.trim();
+    if (trimmed.isEmpty) return;
+    final String lower = trimmed.toLowerCase();
+    final List<String> updated = <String>[
+      trimmed,
+      ...savedGitHubStarUsernames.where(
+        (String existing) => existing.toLowerCase() != lower,
+      ),
+    ];
+    if (updated.length > maxSavedGitHubStarUsernames) {
+      updated.removeRange(maxSavedGitHubStarUsernames, updated.length);
+    }
+    prefs?.setStringList(savedGitHubStarUsernamesKey, updated);
+    notifyListeners();
+  }
+
+  void removeSavedGitHubStarUsername(String username) {
+    final String lower = username.trim().toLowerCase();
+    if (lower.isEmpty) return;
+    final List<String> current = savedGitHubStarUsernames.toList();
+    final int previousLength = current.length;
+    current.removeWhere((String existing) => existing.toLowerCase() == lower);
+    if (current.length == previousLength) return;
+    if (current.isEmpty) {
+      prefs?.remove(savedGitHubStarUsernamesKey);
+    } else {
+      prefs?.setStringList(savedGitHubStarUsernamesKey, current);
+    }
     notifyListeners();
   }
 

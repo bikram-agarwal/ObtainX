@@ -188,23 +188,80 @@ void callbackDispatcher() {
   });
 }
 
+const MethodChannel _bgUpdateServiceChannel = MethodChannel(
+  'dev.imranr.obtainium/bg_update_service',
+);
+
 @pragma('vm:entry-point')
 void startCallback() {
   FlutterForegroundTask.setTaskHandler(MyTaskHandler());
 }
 
 class MyTaskHandler extends TaskHandler {
-  static const String incrementCountCommand = 'incrementCount';
+  static const String bgCheckCommand = 'bg_check';
+
+  final Future<void> Function({Future<void> Function()? onWorkStarted})
+  _runCheck;
+
+  MyTaskHandler({
+    Future<void> Function({Future<void> Function()? onWorkStarted})? runCheck,
+  }) : _runCheck =
+           runCheck ??
+           (({onWorkStarted}) =>
+               bgUpdateCheck('bg_check', null, onWorkStarted: onWorkStarted));
+
+  Future<void> _runBgCheck({int? nativeRunId}) async {
+    int? runId = nativeRunId;
+    bool ownsNativeRun = nativeRunId != null;
+    if (!ownsNativeRun) {
+      try {
+        runId = await _bgUpdateServiceChannel.invokeMethod<int>('beginRun');
+        if (runId == null) {
+          // A background check is already active under this service.
+          return;
+        }
+        ownsNativeRun = true;
+      } on MissingPluginException {
+        // Channel not attached (e.g. unit test).
+      } catch (_) {
+        // Proceed even if lock acquisition failed rather than dropping a check.
+      }
+    }
+    try {
+      await _runCheck(
+        onWorkStarted: ownsNativeRun
+            ? () async {
+                try {
+                  await _bgUpdateServiceChannel.invokeMethod<void>(
+                    'acquireWifiLock',
+                    runId,
+                  );
+                } catch (_) {}
+              }
+            : null,
+      );
+    } catch (error, stackTrace) {
+      debugPrint('Foreground bgUpdateCheck failed: $error\n$stackTrace');
+    } finally {
+      if (ownsNativeRun) {
+        try {
+          await _bgUpdateServiceChannel.invokeMethod<void>('endRun', runId);
+        } catch (_) {}
+      }
+    }
+  }
 
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
     debugPrint('onStart(starter: ${starter.name})');
-    unawaited(bgUpdateCheck('bg_check', null));
+    unawaited(_runBgCheck());
   }
 
   @override
   void onRepeatEvent(DateTime timestamp) {
-    bgUpdateCheck('bg_check', null);
+    // Periodic wake-ups are scheduled natively via AlarmManager and delivered
+    // through [onReceiveData] so the service does not hold a permanent wake
+    // lock between checks (#425).
   }
 
   @override
@@ -213,7 +270,13 @@ class MyTaskHandler extends TaskHandler {
   }
 
   @override
-  void onReceiveData(Object data) {}
+  void onReceiveData(Object data) {
+    if (data is Map && data['command'] == bgCheckCommand) {
+      final Object? rawRunId = data['runId'];
+      final int? runId = rawRunId is int ? rawRunId : null;
+      unawaited(_runBgCheck(nativeRunId: runId));
+    }
+  }
 }
 
 void main() async {
@@ -535,13 +598,14 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
           playSound: false,
         ),
         foregroundTaskOptions: ForegroundTaskOptions(
-          eventAction: ForegroundTaskEventAction.repeat(
-            _backgroundWakePeriod.inMilliseconds,
-          ),
+          // Wake-ups are driven natively by BgUpdateAlarmScheduler via
+          // AlarmManager, which acquires CPU/Wi-Fi locks only for the duration
+          // of each check instead of holding them continuously (#425).
+          eventAction: ForegroundTaskEventAction.nothing(),
           autoRunOnBoot: true,
           autoRunOnMyPackageReplaced: true,
-          allowWakeLock: true,
-          allowWifiLock: true,
+          allowWakeLock: false,
+          allowWifiLock: false,
         ),
       );
     }
