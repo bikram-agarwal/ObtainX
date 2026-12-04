@@ -2400,36 +2400,44 @@ void showChangeLogDialog(
           return Text(tr('notFound'), style: textTheme.bodyMedium);
         }
         return appSource.changeLogIfAnyIsMarkDown
-            // flutter_markdown_plus is still on flutter/material.
-            ? LegacyMaterialBridge(
-                child: MarkdownBody(
-                  styleSheet: MarkdownStyleSheet(
-                    blockquoteDecoration: BoxDecoration(
-                      color: Theme.of(sheetContext).cardColor,
+            // One SelectionArea over the whole sheet: MarkdownBody emits every
+            // heading, paragraph and list item as its own Text.rich, and a
+            // SelectionArea lets all of them share one registrar, so selection
+            // and Select all span the entire changelog. MarkdownBody's own
+            // `selectable` would wrap each block in a separate SelectableText,
+            // which cannot select across blocks.
+            ? SelectionArea(
+                // flutter_markdown_plus is still on flutter/material.
+                child: LegacyMaterialBridge(
+                  child: MarkdownBody(
+                    styleSheet: MarkdownStyleSheet(
+                      blockquoteDecoration: BoxDecoration(
+                        color: Theme.of(sheetContext).cardColor,
+                      ),
                     ),
-                  ),
-                  data: displayChangeLog,
-                  // Single newlines are line breaks in release notes (upstream
-                  // #2101, ad1c208e).
-                  softLineBreak: true,
-                  onTapLink: (text, href, title) {
-                    if (href != null) {
-                      launchUrlString(
-                        resolveChangeLogLink(
-                          href: href,
-                          appUrl: app.url,
-                          appSource: appSource,
-                        ),
-                        mode: LaunchMode.externalApplication,
-                      );
-                    }
-                  },
-                  extensionSet: md.ExtensionSet(
-                    md.ExtensionSet.gitHubFlavored.blockSyntaxes,
-                    [
-                      md.EmojiSyntax(),
-                      ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
-                    ],
+                    data: displayChangeLog,
+                    // Single newlines are line breaks in release notes
+                    // (upstream #2101, ad1c208e).
+                    softLineBreak: true,
+                    onTapLink: (text, href, title) {
+                      if (href != null) {
+                        launchUrlString(
+                          resolveChangeLogLink(
+                            href: href,
+                            appUrl: app.url,
+                            appSource: appSource,
+                          ),
+                          mode: LaunchMode.externalApplication,
+                        );
+                      }
+                    },
+                    extensionSet: md.ExtensionSet(
+                      md.ExtensionSet.gitHubFlavored.blockSyntaxes,
+                      [
+                        md.EmojiSyntax(),
+                        ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
+                      ],
+                    ),
                   ),
                 ),
               )
