@@ -165,13 +165,18 @@ jobs:
       # Restore everywhere, save only in the one entry that owns the cache write
       # (matrix.saves_cache): six or eight entries racing on one key means all
       # but one log a failed reservation.
+      # `id` on the restore steps so the save steps can skip on a cache hit:
+      # otherwise the entry that owns the write re-archives hundreds of MB and
+      # tries to save keys that already exist.
       - name: Restore the pinned NDK
+        id: ndk-cache
         uses: actions/cache/restore@v6
         with:
           path: /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
           key: android-ndk-${{ env.NDK_VERSION }}-${{ runner.os }}
 
       - name: Restore the pinned CMake
+        id: cmake-cache
         uses: actions/cache/restore@v6
         with:
           path: /usr/local/lib/android/sdk/cmake/${{ env.CMAKE_VERSION }}
@@ -204,14 +209,14 @@ jobs:
           flutter config --android-sdk "$ANDROID_HOME" --no-analytics
 
       - name: Save the pinned NDK
-        if: matrix.saves_cache
+        if: matrix.saves_cache && steps.ndk-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
           key: android-ndk-${{ env.NDK_VERSION }}-${{ runner.os }}
 
       - name: Save the pinned CMake
-        if: matrix.saves_cache
+        if: matrix.saves_cache && steps.cmake-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: /usr/local/lib/android/sdk/cmake/${{ env.CMAKE_VERSION }}
@@ -219,6 +224,7 @@ jobs:
 
 
       - name: Restore pub cache
+        id: pub-cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.PUB_CACHE }}
@@ -236,9 +242,11 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
 
-      # Normal flavor only: lint / test / validateSigning do not change the APK
-      # and Gradle would rather spend runner minutes on them. F-Droid rebuilds
-      # keep the default task graph, so no init script there.
+      # Normal flavor only: lint / test / the Kotlin plugin-config check do not
+      # change the APK and Gradle would rather spend runner minutes on them.
+      # validateSigning and the Release packaging checks stay enabled: they are
+      # fast and catch real signing / duplicate-class / AAR-metadata errors.
+      # F-Droid rebuilds keep the default task graph, so no init script there.
       - name: Configure Gradle for the normal flavor
         if: matrix.flavor == 'normal'
         env:
@@ -258,11 +266,10 @@ jobs:
           cat > "$GH/init.d/skip-checks.gradle" <<'GRADLE'
           gradle.taskGraph.whenReady { graph ->
             def skipNames = ['lint', 'test']
-            def skipPrefixes = ['lintVital', 'checkKotlinGradlePluginConfigurationErrors', 'validateSigning']
+            def skipPrefixes = ['lintVital', 'checkKotlinGradlePluginConfigurationErrors']
             def skipped = graph.allTasks.findAll { t ->
               def n = t.name
-              skipNames.contains(n) || skipPrefixes.any { n.startsWith(it) } ||
-                n ==~ /check.+Release(AarMetadata|DuplicateClasses)$/
+              skipNames.contains(n) || skipPrefixes.any { n.startsWith(it) }
             }
             skipped.each { it.enabled = false }
             if (!skipped.empty) {
@@ -360,6 +367,7 @@ jobs:
           }
 
       - name: Remove the signing material
+        if: always()
         run: rm -f build/app/outputs/flutter-apk/*.sha1 build/app/outputs/flutter-apk/*.idsig android/key.properties android/app/bikram_signer.p12
 
       - name: Generate GitHub Artifact Attestations
@@ -389,7 +397,7 @@ jobs:
           if-no-files-found: error
 
       - name: Save pub cache
-        if: matrix.saves_cache
+        if: matrix.saves_cache && steps.pub-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.PUB_CACHE }}
