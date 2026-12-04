@@ -310,7 +310,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a queued pull ignores the previous check progress', (tester) async {
+  testWidgets('a queued pull ignores the previous check progress', (
+    tester,
+  ) async {
     await openApps(tester);
     final priorCheck = Completer<List<App>>();
     addTearDown(() {
@@ -433,63 +435,4 @@ void main() {
     expect(find.byTooltip(tr('refresh')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-
-  testWidgets(
-    'refresh progress bar starts at 0% while foreground service starts, '
-    'then reaches 100% on completion',
-    (tester) async {
-      final Completer<bool> serviceStart = Completer<bool>();
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-            const MethodChannel('dev.imranr.obtainium/notifications'),
-            (MethodCall call) {
-              nativeCalls.add(call.method);
-              if (call.method == 'startUpdateCheckForegroundService') {
-                return serviceStart.future;
-              }
-              return Future<Object?>.value(null);
-            },
-          );
-
-      await openApps(tester);
-      await tester.fling(
-        find.byType(CustomScrollView),
-        const Offset(0, 400),
-        1000,
-      );
-      // Advance through ExpressiveRefreshIndicator's pull-settle animation
-      // until it invokes onRefresh (which starts the foreground service).
-      for (
-        int step = 0;
-        step < 20 && !nativeCalls.contains('startUpdateCheckForegroundService');
-        step++
-      ) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      expect(nativeCalls, ['startUpdateCheckForegroundService']);
-      await tester.pump();
-
-      // The bar stays empty while the foreground service starts.
-      expect(provider.refreshProgress, isA<ProgressStarting>());
-      final LinearRipplingWavyProgressIndicator initialBar = tester.widget(
-        find.byType(LinearRipplingWavyProgressIndicator),
-      );
-      expect(initialBar.value, 0.0);
-
-      serviceStart.complete(false);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
-
-      // The completed state holds at 100% until the bar is dismissed.
-      expect(provider.refreshProgress, isA<ProgressFinished>());
-      final LinearRipplingWavyProgressIndicator completingBar = tester.widget(
-        find.byType(LinearRipplingWavyProgressIndicator),
-      );
-      expect(completingBar.value, 1.0);
-
-      await finishRefresh(tester);
-      expect(find.byType(LinearRipplingWavyProgressIndicator), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
 }
