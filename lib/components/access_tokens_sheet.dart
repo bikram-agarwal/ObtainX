@@ -2,6 +2,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/app_sources/codeberg.dart';
+import 'package:obtainium/app_sources/gitcode.dart';
 import 'package:obtainium/app_sources/gitee.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/app_sources/gitlab.dart';
@@ -18,6 +19,7 @@ enum AccessTokenProvider {
   codeberg,
   codefloe,
   forgejoCustom,
+  gitcode,
   gitee,
 }
 
@@ -37,12 +39,11 @@ class SavedAccessTokenEntry {
   final String? host;
 }
 
-typedef AccessTokenValidator =
-    Future<String?> Function(
-      AccessTokenProvider provider,
-      String token, {
-      String? host,
-    });
+typedef AccessTokenValidator = Future<String?> Function(
+  AccessTokenProvider provider,
+  String token, {
+  String? host,
+});
 
 const String _githubTokenHelpUrl =
     'https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens';
@@ -71,6 +72,8 @@ String _providerDisplayName(AccessTokenProvider provider) {
       return 'Codefloe';
     case AccessTokenProvider.forgejoCustom:
       return tr('accessTokensForgejoCustomHost');
+    case AccessTokenProvider.gitcode:
+      return 'GitCode';
     case AccessTokenProvider.gitee:
       return 'Gitee';
   }
@@ -88,6 +91,8 @@ String accessTokenHelpUrl(AccessTokenProvider provider) {
     case AccessTokenProvider.codefloe:
     case AccessTokenProvider.forgejoCustom:
       return Codeberg.tokenHelpUrl;
+    case AccessTokenProvider.gitcode:
+      return GitCode.tokenHelpUrl;
     case AccessTokenProvider.gitee:
       return Gitee.tokenHelpUrl;
   }
@@ -115,6 +120,8 @@ String? accessTokenCreateUrl(
       return normalized == null
           ? null
           : 'https://$normalized/user/settings/applications';
+    case AccessTokenProvider.gitcode:
+      return GitCode.tokenCreateUrl;
     case AccessTokenProvider.gitee:
       return Gitee.tokenCreateUrl;
   }
@@ -193,7 +200,8 @@ List<SavedAccessTokenEntry> loadSavedAccessTokens(
   final List<String> customForgejoHosts =
       forgejoTokens.keys
           .where(
-            (String host) => host != Codeberg.defaultHost && host != _codefloeHost,
+            (String host) =>
+                host != Codeberg.defaultHost && host != _codefloeHost,
           )
           .toList()
         ..sort();
@@ -205,7 +213,24 @@ List<SavedAccessTokenEntry> loadSavedAccessTokens(
         label: host,
         host: host,
         token: token,
-        validated: Codeberg.hasValidatedHostToken(host, token, settingsProvider),
+        validated: Codeberg.hasValidatedHostToken(
+          host,
+          token,
+          settingsProvider,
+        ),
+      ),
+    );
+  }
+
+  final String gitcodeToken =
+      settingsProvider.getSettingString(GitCode.tokenKey)?.trim() ?? '';
+  if (gitcodeToken.isNotEmpty) {
+    entries.add(
+      SavedAccessTokenEntry(
+        provider: AccessTokenProvider.gitcode,
+        label: 'GitCode',
+        token: gitcodeToken,
+        validated: GitCode.hasValidatedToken(gitcodeToken, settingsProvider),
       ),
     );
   }
@@ -311,6 +336,9 @@ class _AccessTokensSheetState extends State<AccessTokensSheet> {
           Codeberg.setGlobalHostToken(entry.host!, '', settingsProvider);
           Codeberg.clearHostTokenValidation(entry.host!, settingsProvider);
         }
+      case AccessTokenProvider.gitcode:
+        settingsProvider.setSettingString(GitCode.tokenKey, '');
+        GitCode.clearTokenValidation(settingsProvider);
       case AccessTokenProvider.gitee:
         settingsProvider.setSettingString(Gitee.tokenKey, '');
         Gitee.clearTokenValidation(settingsProvider);
@@ -348,6 +376,8 @@ class _AccessTokensSheetState extends State<AccessTokensSheet> {
         return Codeberg.validateToken(token, host: _codefloeHost);
       case AccessTokenProvider.forgejoCustom:
         return Codeberg.validateToken(token, host: host ?? '');
+      case AccessTokenProvider.gitcode:
+        return GitCode.validateToken(token);
       case AccessTokenProvider.gitee:
         return Gitee.validateToken(token);
     }
@@ -364,6 +394,8 @@ class _AccessTokensSheetState extends State<AccessTokensSheet> {
       case AccessTokenProvider.codefloe:
       case AccessTokenProvider.forgejoCustom:
         return tr('forgejoTokenValidated');
+      case AccessTokenProvider.gitcode:
+        return tr('gitcodeTokenValidated');
       case AccessTokenProvider.gitee:
         return tr('giteeTokenValidated');
     }
@@ -455,6 +487,9 @@ class _AccessTokensSheetState extends State<AccessTokensSheet> {
           trimmedToken,
           settingsProvider,
         );
+      case AccessTokenProvider.gitcode:
+        settingsProvider.setSettingString(GitCode.tokenKey, trimmedToken);
+        GitCode.storeTokenValidation(trimmedToken, settingsProvider);
       case AccessTokenProvider.gitee:
         settingsProvider.setSettingString(Gitee.tokenKey, trimmedToken);
         Gitee.storeTokenValidation(trimmedToken, settingsProvider);
@@ -705,9 +740,11 @@ class _AccessTokensSheetState extends State<AccessTokensSheet> {
             clipBehavior: Clip.antiAlias,
             child: Column(
               children: <Widget>[
-                for (int index = 0; index < savedEntries.length; index++) ...<
-                  Widget
-                >[
+                for (
+                  int index = 0;
+                  index < savedEntries.length;
+                  index++
+                ) ...<Widget>[
                   if (index > 0)
                     Divider(
                       height: 1,

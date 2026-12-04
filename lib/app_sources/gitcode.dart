@@ -57,7 +57,11 @@ class GitCode extends AppSource {
   /// API v5 takes it as an `access_token` query parameter, not a header.
   static const String tokenKey = 'gitcode-creds';
 
-  static const String tokenHelpUrl =
+  /// GitCode's API documentation, which explains how access tokens are used.
+  static const String tokenHelpUrl = 'https://docs.gitcode.com/docs/apis/';
+
+  /// The page where a personal access token is created.
+  static const String tokenCreateUrl =
       'https://gitcode.com/setting/token-standard';
 
   /// Fingerprint of the token that was last checked against gitcode.com, so
@@ -125,8 +129,9 @@ class GitCode extends AppSource {
   }
 
   /// Checks [token] against gitcode.com. Returns null when it is valid,
-  /// otherwise a message for the user. Goes through HttpService, so
-  /// certificate pinning applies when it is on.
+  /// otherwise a message for the user. Runs through HttpService like every
+  /// other source, but gitcode.com is not one of the built-in pinned hosts,
+  /// so the certificate-pinning switch does not cover this request.
   static Future<String?> validateToken(String token) async {
     final String trimmed = token.trim();
     if (trimmed.isEmpty) return tr('gitcodeTokenInvalid');
@@ -153,10 +158,16 @@ class GitCode extends AppSource {
 
   late final GitHub _gh;
 
+  /// A plain GitHub parser used only to split a URL into owner and repository.
+  /// It is kept separate from [_gh] because [_GitCodeDelegate] forwards URL
+  /// parsing back to this source; sharing the delegate would recurse.
+  late final GitHub _urlParser;
+
   /// [apiHelper] stands in for the GitHub adapter that parses GitCode's
   /// GitHub-shaped releases, for tests.
   GitCode({GitHub? apiHelper}) {
     _gh = apiHelper ?? _GitCodeDelegate(this);
+    _urlParser = apiHelper ?? GitHub();
     name = 'GitCode';
     hosts = ['gitcode.com'];
     canSearch = true;
@@ -188,6 +199,11 @@ class GitCode extends AppSource {
     'pulls',
     'merge_requests',
     'wiki',
+    'overview',
+    'settings',
+    'activity',
+    'members',
+    'stargazers',
   };
 
   /// Drops trailing page routes, keeping at least an owner and a repository.
@@ -214,7 +230,7 @@ class GitCode extends AppSource {
   /// be added here.
   AppNames getAppNames(String standardUrl) {
     try {
-      final AppNames parsed = _gh.getAppNames(standardUrl);
+      final AppNames parsed = _urlParser.getAppNames(standardUrl);
       final List<String> segments = _stripRouteSegments(
         <String>[
           parsed.author,
@@ -314,7 +330,7 @@ class GitCode extends AppSource {
   @override
   String sourceSpecificStandardizeURL(String url, {bool forSelection = false}) {
     final RegExp standardUrlRegEx = RegExp(
-      '^https?://(www\\.)?${getSourceRegex(hosts)}/[^/]+(/[^/]+){1,2}',
+      '^https?://(www\\.)?${getSourceRegex(hosts)}/[^/?#]+(/[^/?#]+){1,2}',
       caseSensitive: false,
     );
     final RegExpMatch? match = standardUrlRegEx.firstMatch(url);
@@ -606,9 +622,6 @@ class GitCode extends AppSource {
       final bool includeZips = additionalSettings['includeZips'] == true;
       final bool includeTarballs =
           additionalSettings['includeTarballs'] == true;
-      // The normalised list from the last loader call, kept so the entries the
-      // delegate selected are the ones that were rewritten.
-      final List<dynamic> normalized = <dynamic>[];
       _configureDelegate(
         includeZips: includeZips,
         includeTarballs: includeTarballs,
@@ -648,20 +661,16 @@ class GitCode extends AppSource {
             requestUrl,
             additionalSettings,
           );
-          normalized
-            ..clear()
-            ..addAll(
-              raw
-                  .map(
-                    (entry) => _normalizeRelease(
-                      entry,
-                      includeZips: includeZips,
-                      includeTarballs: includeTarballs,
-                    ),
-                  )
-                  .whereType<Map<String, dynamic>>(),
-            );
-          return normalized;
+          return raw
+              .map(
+                (entry) => _normalizeRelease(
+                  entry,
+                  includeZips: includeZips,
+                  includeTarballs: includeTarballs,
+                ),
+              )
+              .whereType<Map<String, dynamic>>()
+              .toList();
         },
       );
     } catch (e) {
@@ -736,6 +745,11 @@ class _GitCodeDelegate extends GitHub {
   _GitCodeDelegate(this._owner) : super(hostChanged: true);
 
   final GitCode _owner;
+
+  /// GitHub's release pipeline fills `APKDetails.names` from the delegate, so
+  /// the route stripping GitCode needs must happen here too.
+  @override
+  AppNames getAppNames(String standardUrl) => _owner.getAppNames(standardUrl);
 
   /// Normalises one API v5 entry into GitHub's shape. Set by [GitCode] for the
   /// duration of an update check; null when nobody asked for normalisation.

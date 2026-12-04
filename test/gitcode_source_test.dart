@@ -202,6 +202,45 @@ void main() {
       },
     );
 
+    test('query strings and fragments never leak into the repo path', () {
+      final GitCode source = GitCode();
+      expect(
+        source.sourceSpecificStandardizeURL(
+          'https://gitcode.com/owner/repo?tab=readme#install',
+        ),
+        'https://gitcode.com/owner/repo',
+      );
+      expect(
+        source.sourceSpecificStandardizeURL(
+          'https://gitcode.com/owner/repo/releases?page=2',
+        ),
+        'https://gitcode.com/owner/repo',
+      );
+    });
+
+    test('common repository tabs are stripped like page routes', () {
+      final GitCode source = GitCode();
+      for (final String tab in <String>[
+        'overview',
+        'settings',
+        'activity',
+        'members',
+        'stargazers',
+      ]) {
+        expect(
+          source.sourceSpecificStandardizeURL(
+            'https://gitcode.com/owner/repo/$tab',
+          ),
+          'https://gitcode.com/owner/repo',
+        );
+        final AppNames names = source.getAppNames(
+          'https://gitcode.com/owner/repo/$tab',
+        );
+        expect(names.author, 'owner');
+        expect(names.name, 'repo');
+      }
+    });
+
     test('multi-segment namespaces keep their owner path', () {
       final GitCode source = GitCode();
       expect(
