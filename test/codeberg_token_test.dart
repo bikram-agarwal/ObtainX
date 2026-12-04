@@ -97,22 +97,25 @@ void main() {
   });
 
   group('Host-keyed Forgejo & Codeberg tokens', () {
-    test('migrates legacy forgejo-creds as codeberg.org transparently', () async {
-      SharedPreferences.setMockInitialValues({
-        Codeberg.tokenKey: 'legacy-cb-token',
-      });
-      final SettingsProvider sp = SettingsProvider()
-        ..prefs = await SharedPreferences.getInstance();
+    test(
+      'migrates legacy forgejo-creds as codeberg.org transparently',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          Codeberg.tokenKey: 'legacy-cb-token',
+        });
+        final SettingsProvider sp = SettingsProvider()
+          ..prefs = await SharedPreferences.getInstance();
 
-      expect(Codeberg.getGlobalHostTokens(sp), {
-        'codeberg.org': 'legacy-cb-token',
-      });
-      expect(
-        Codeberg.getGlobalTokenForHost('codeberg.org', sp),
-        'legacy-cb-token',
-      );
-      expect(Codeberg.getGlobalTokenForHost('codefloe.com', sp), isNull);
-    });
+        expect(Codeberg.getGlobalHostTokens(sp), {
+          'codeberg.org': 'legacy-cb-token',
+        });
+        expect(
+          Codeberg.getGlobalTokenForHost('codeberg.org', sp),
+          'legacy-cb-token',
+        );
+        expect(Codeberg.getGlobalTokenForHost('codefloe.com', sp), isNull);
+      },
+    );
 
     test('stores, updates, validates, and removes per-host tokens cleanly', () async {
       SharedPreferences.setMockInitialValues({});
@@ -143,7 +146,10 @@ void main() {
       Codeberg.setGlobalHostToken('codeberg.org', '', sp);
       Codeberg.clearHostTokenValidation('codeberg.org', sp);
 
-      expect(sp.getSettingString(Codeberg.hostTokensKey), anyOf(isNull, isEmpty));
+      expect(
+        sp.getSettingString(Codeberg.hostTokensKey),
+        anyOf(isNull, isEmpty),
+      );
       expect(sp.getSettingString(Codeberg.tokenKey), anyOf(isNull, isEmpty));
       expect(
         sp.getSettingString(Codeberg.validatedHostTokenFingerprintsKey),
@@ -218,17 +224,20 @@ void main() {
       );
     });
 
-    test('host token keys are treated as secrets and ObtainX-only on export', () {
-      expect(isSecretSettingKey(Codeberg.hostTokensKey), isTrue);
-      expect(
-        isSecretSettingKey(Codeberg.validatedHostTokenFingerprintsKey),
-        isTrue,
-      );
-      expect(isObtainXOnlySettingKey(Codeberg.hostTokensKey), isTrue);
-      expect(
-        isObtainXOnlySettingKey(Codeberg.validatedHostTokenFingerprintsKey),
-        isTrue,
-      );
-    });
+    test(
+      'host token keys are treated as secrets and ObtainX-only on export',
+      () {
+        expect(isSecretSettingKey(Codeberg.hostTokensKey), isTrue);
+        expect(
+          isSecretSettingKey(Codeberg.validatedHostTokenFingerprintsKey),
+          isTrue,
+        );
+        expect(isObtainXOnlySettingKey(Codeberg.hostTokensKey), isTrue);
+        expect(
+          isObtainXOnlySettingKey(Codeberg.validatedHostTokenFingerprintsKey),
+          isTrue,
+        );
+      },
+    );
   });
 }

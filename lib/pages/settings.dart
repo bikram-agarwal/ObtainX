@@ -2194,9 +2194,9 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
   Widget build(BuildContext context) {
     final SettingsProvider sp = context.watch<SettingsProvider>();
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final List<String> configuredTokenLabels = loadSavedAccessTokens(
-      sp,
-    ).map((SavedAccessTokenEntry entry) => entry.label).toList();
+    final List<String> configuredTokenLabels = loadSavedAccessTokens(sp)
+        .map((SavedAccessTokenEntry entry) => entry.label)
+        .toList();
 
     return M3eExpressiveSettingsCard(
       colorScheme: cs,

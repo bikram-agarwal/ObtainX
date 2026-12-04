@@ -35,6 +35,7 @@ import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
 import 'package:obtainium/providers/virustotal_provider.dart';
+import 'package:obtainium/services/app_update_coordinator.dart';
 import 'package:obtainium/services/artifact_file_work.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/utils/signing_cert_utils.dart';
@@ -175,6 +176,16 @@ Future<Set<String>> installedSigningCertHashes(String packageName) async {
     printErr: false,
   );
   return certHashesFromSigningInfo(info?.signingInfo);
+}
+
+bool _isSelfUpdateListingKey(String listingKey) {
+  final String packageId = listingKey.contains('|')
+      ? listingKey.split('|').first
+      : listingKey;
+  return packageId == obtainiumId ||
+      packageId == obtainiumTempId ||
+      packageId == '$obtainiumId.fdroid' ||
+      packageId == '$obtainiumId.debug';
 }
 
 /// Processes completed downloads one at a time, in the order they finish.
@@ -477,8 +488,17 @@ Future<void> extractArchiveOrThrow(
   }
 }
 
+final Expando<AppUpdateCoordinator> _updateCoordinators =
+    Expando<AppUpdateCoordinator>('AppsProvider.updateCoordinator');
+
 /// App download, install, and on-device package operations for [AppsProvider].
 extension AppsProviderInstall on AppsProvider {
+  /// Coordinates overlapping parallel updates (per-app in-flight tracking,
+  /// serialized interactive prompts, and a shared serial install queue) for
+  /// this provider instance.
+  AppUpdateCoordinator get updateCoordinator =>
+      _updateCoordinators[this] ??= AppUpdateCoordinator();
+
   /// Starts recording third-party installs the moment the system confirms them.
   ///
   /// [ExternalInstaller] cannot learn its own result — the target app never
@@ -695,7 +715,11 @@ extension AppsProviderInstall on AppsProvider {
     final pollCompleter = Completer<InstallResult>();
     unawaited(
       installer
-          .installApk(apkPaths, appId: packageId, installOptions: installOptions)
+          .installApk(
+            apkPaths,
+            appId: packageId,
+            installOptions: installOptions,
+          )
           .then(
             (result) {
               if (!intentCompleter.isCompleted) {
@@ -1034,29 +1058,31 @@ extension AppsProviderInstall on AppsProvider {
       final String downloadUrl = downloadUrls.first;
       final bool multipleApks = downloadUrls.length > 1;
       if (allowUserInteraction && downloadUrls.any(isCleartextDownloadUrl)) {
-        final NavigatorState? navigator = globalNavigatorKey.currentState;
-        if (navigator == null || !navigator.mounted) {
-          throw ObtainiumError(tr('cancelled'));
-        }
-        final bool? proceed = await showDialog<bool>(
-          context: navigator.context,
-          barrierDismissible: false,
-          builder: (BuildContext dialogContext) => AlertDialog(
-            title: Text(tr('insecureDownloadUrl')),
-            contentPadding: appDialogContentPadding,
-            content: Text(tr('cleartextDownloadWarningExplanation')),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: Text(tr('cancel')),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: Text(tr('continue')),
-              ),
-            ],
-          ),
-        );
+        final bool? proceed = await updateCoordinator.runInteractive(() async {
+          final NavigatorState? navigator = globalNavigatorKey.currentState;
+          if (navigator == null || !navigator.mounted) {
+            throw ObtainiumError(tr('cancelled'));
+          }
+          return showDialog<bool>(
+            context: navigator.context,
+            barrierDismissible: false,
+            builder: (BuildContext dialogContext) => AlertDialog(
+              title: Text(tr('insecureDownloadUrl')),
+              contentPadding: appDialogContentPadding,
+              content: Text(tr('cleartextDownloadWarningExplanation')),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: Text(tr('cancel')),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  child: Text(tr('continue')),
+                ),
+              ],
+            ),
+          );
+        });
         if (proceed != true) {
           throw ObtainiumError(tr('cancelled'));
         }
@@ -1452,17 +1478,42 @@ extension AppsProviderInstall on AppsProvider {
     }
   }
 
-  // Gates every update action in the app, so the awaiting-third-party indicator
-  // is deliberately excluded: that row is waiting on another app's installer, not
-  // occupying ObtainX, and counting it would disable "update all" and every row's
-  // update button for the life of the indicator.
-  bool areDownloadsRunning() => apps.values
-      .where(
+  /// Whether [listingKey] is currently in flight (resolving, downloading,
+  /// waiting to install, or installing). Excludes the awaiting-third-party
+  /// indicator for the same reason as [areDownloadsRunning].
+  bool isAppUpdateInProgress(String listingKey) {
+    if (updateCoordinator.isAppActive(listingKey)) {
+      return true;
+    }
+    final double? progress = apps[listingKey]?.downloadProgress;
+    return progress != null && progress != _awaitingThirdPartyInstallSentinel;
+  }
+
+  /// Whether a new update/install can be started for [listingKey].
+  ///
+  /// With parallel downloads enabled, other apps can join the running work as
+  /// long as [listingKey] itself is not already in flight. With parallel
+  /// downloads disabled, any active download/update blocks starting another.
+  bool canStartUpdateForApp(String listingKey, {bool? parallelDownloads}) {
+    final bool allowParallel =
+        parallelDownloads ?? settingsProvider.parallelDownloads;
+    if (allowParallel) {
+      return !isAppUpdateInProgress(listingKey);
+    }
+    return !areDownloadsRunning();
+  }
+
+  // Gates global update/maintenance actions, so the awaiting-third-party
+  // indicator is deliberately excluded: that row is waiting on another app's
+  // installer, not occupying ObtainX, and counting it would disable actions
+  // for the life of the indicator.
+  bool areDownloadsRunning() =>
+      updateCoordinator.hasActiveApps ||
+      apps.values.any(
         (element) =>
             element.downloadProgress != null &&
             element.downloadProgress != _awaitingThirdPartyInstallSentinel,
-      )
-      .isNotEmpty;
+      );
 
   /// Whether [app] can be installed without a user prompt, based only on
   /// device/app capability (single APK plus the active installer's own rules).
@@ -2062,28 +2113,6 @@ extension AppsProviderInstall on AppsProvider {
       );
     }
 
-    final NavigatorState? navigator = allowUserInteraction
-        ? globalNavigatorKey.currentState
-        : null;
-    if (!onlyUniversalAlternatives &&
-        (urlsToSelectFrom.length > 1 || evenIfSingleChoice) &&
-        navigator != null &&
-        navigator.mounted) {
-      appFileUrl = await showDialog(
-        context: navigator.context,
-        builder: (BuildContext ctx) {
-          final Widget picker = AppFilePicker(
-            app: app,
-            initVal: appFileUrl,
-            archs: archs,
-            pickAnyAsset: pickAnyAsset,
-          );
-          return dialogTheme == null
-              ? picker
-              : Theme(data: dialogTheme, child: picker);
-        },
-      );
-    }
     String? getHost(String url) {
       if (url == 'placeholder') {
         return null;
@@ -2103,27 +2132,66 @@ extension AppsProviderInstall on AppsProvider {
     } on ObtainiumError {
       // No source for the URL: compare against the app's own host only.
     }
-    // If the picked APK comes from an origin different from the source, get user confirmation (if context provided)
-    if (appFileUrl != null &&
-        ![
-          getHost(app.url),
-          'placeholder',
-          ...trustedApkHosts,
-        ].contains(getHost(appFileUrl.value)) &&
-        navigator != null &&
-        navigator.mounted) {
-      if (!(settingsProvider.hideAPKOriginWarning) &&
-          await showDialog(
-                context: navigator.context,
-                builder: (BuildContext ctx) {
-                  return APKOriginWarningDialog(
-                    sourceUrl: app.url,
-                    apkUrl: appFileUrl!.value,
-                  );
-                },
-              ) !=
-              true) {
-        appFileUrl = null;
+
+    if (allowUserInteraction) {
+      final bool needsPicker =
+          !onlyUniversalAlternatives &&
+          (urlsToSelectFrom.length > 1 || evenIfSingleChoice);
+      final bool mightWarnOrigin =
+          !settingsProvider.hideAPKOriginWarning &&
+          (needsPicker ||
+              (appFileUrl != null &&
+                  ![
+                    getHost(app.url),
+                    'placeholder',
+                    ...trustedApkHosts,
+                  ].contains(getHost(appFileUrl.value))));
+      if (needsPicker || mightWarnOrigin) {
+        appFileUrl = await updateCoordinator.runInteractive(() async {
+          MapEntry<String, String>? chosen = appFileUrl;
+          final NavigatorState? navigator = globalNavigatorKey.currentState;
+          if (needsPicker && navigator != null && navigator.mounted) {
+            chosen = await showDialog(
+              context: navigator.context,
+              builder: (BuildContext ctx) {
+                final Widget picker = AppFilePicker(
+                  app: app,
+                  initVal: chosen,
+                  archs: archs,
+                  pickAnyAsset: pickAnyAsset,
+                );
+                return dialogTheme == null
+                    ? picker
+                    : Theme(data: dialogTheme, child: picker);
+              },
+            );
+          }
+          // If the picked APK comes from an origin different from the source,
+          // get user confirmation (if context provided).
+          if (chosen != null &&
+              ![
+                getHost(app.url),
+                'placeholder',
+                ...trustedApkHosts,
+              ].contains(getHost(chosen.value)) &&
+              navigator != null &&
+              navigator.mounted) {
+            if (!settingsProvider.hideAPKOriginWarning &&
+                await showDialog(
+                      context: navigator.context,
+                      builder: (BuildContext ctx) {
+                        return APKOriginWarningDialog(
+                          sourceUrl: app.url,
+                          apkUrl: chosen!.value,
+                        );
+                      },
+                    ) !=
+                    true) {
+              chosen = null;
+            }
+          }
+          return chosen;
+        });
       }
     }
     return appFileUrl;
@@ -2214,6 +2282,15 @@ extension AppsProviderInstall on AppsProvider {
     bool useExisting = true,
     ThemeData? dialogTheme,
   }) async {
+    final List<String> claimedAppIds = updateCoordinator.claimApps(
+      appIds,
+      isDeferred: _isSelfUpdateListingKey,
+    );
+    if (claimedAppIds.isEmpty) {
+      return const <String>[];
+    }
+    notify();
+
     final bool allowUserInteraction = context != null;
     if (notificationsProvider == null && allowUserInteraction) {
       final BuildContext? appContext = globalNavigatorKey.currentContext;
@@ -2223,162 +2300,203 @@ extension AppsProviderInstall on AppsProvider {
     }
 
     final MultiAppMultiError errors = MultiAppMultiError();
-    var (appsToInstall, trackOnlyAppsToUpdate) = await _resolveAppsToInstall(
-      appIds,
-      allowUserInteraction,
-      errors,
-      dialogTheme: dialogTheme,
-    );
-
-    // Mark all specified track-only apps as latest. Recorded as an explicit user
-    // mark and saved without install-status correction: the user asked for this,
-    // and correction would otherwise wipe the version right back out within this
-    // same save for any track-only app whose package is absent from the device.
-    await saveApps(
-      trackOnlyAppsToUpdate.map((e) {
-        var a = acknowledgeSourceRelease(apps[e]!.app);
-        a = a.copyWith(
-          additionalSettings: Map<String, dynamic>.from(a.additionalSettings)
-            ..[trackOnlyUserMarkedInstalledKey] = true
-            ..['trackOnlyUndeterminedInstalledVersion'] = false
-            // Retire the legacy 2.9.7 reset sentinel, as the mass-mark action
-            // does: its migration restores the device version (null here) and
-            // would undo this mark on the next reconcile.
-            ..remove(installStatusResetKey),
-        );
-        return a;
-      }).toList(),
-      attemptToCorrectInstallStatus: false,
-    );
-
     final List<String> installedIds = [];
     final List<({String appName, String status, String? detail})>
     malwareScanSkips = [];
 
-    // Move Obtainium to the end of the line (let all other apps update first)
-    appsToInstall = moveStrToEnd(
-      appsToInstall,
-      obtainiumId,
-      strB: obtainiumTempId,
-    );
-    appsToInstall = moveStrToEnd(appsToInstall, '$obtainiumId.fdroid');
-    appsToInstall = moveStrToEnd(appsToInstall, '$obtainiumId.debug');
+    try {
+      var (appsToInstall, trackOnlyAppsToUpdate) = await _resolveAppsToInstall(
+        claimedAppIds,
+        allowUserInteraction,
+        errors,
+        dialogTheme: dialogTheme,
+      );
 
-    // Acquire install privileges once for the whole batch. This used to run per
-    // app inside the download step, which with parallel downloads meant one
-    // check per app racing all the others (and, for Shizuku, racing the first
-    // install) as soon as the APKs were ready - the batch stalled with nothing
-    // in the logs (ObtainX#283). One prompt up front is also less intrusive.
-    // With per-app install methods (D13) that is one prompt per distinct
-    // method in the batch; a method whose permission is refused fails only
-    // its own apps.
-    if (appsToInstall.isNotEmpty) {
-      final Map<String, List<String>> idsByInstallerMode = {};
-      for (final id in appsToInstall) {
-        idsByInstallerMode
-            .putIfAbsent(
-              installerModeFor(apps[id]?.app, settingsProvider.installerMode),
-              () => [],
-            )
-            .add(id);
+      // Release claimed IDs that were skipped, cancelled, or errored during
+      // resolution (track-only apps are released right after saving below).
+      final Set<String> stillNeededIds = <String>{
+        ...appsToInstall,
+        ...trackOnlyAppsToUpdate,
+      };
+      final List<String> resolvedOutIds = claimedAppIds
+          .where((id) => !stillNeededIds.contains(id))
+          .toList();
+      if (resolvedOutIds.isNotEmpty) {
+        updateCoordinator.releaseApps(resolvedOutIds);
+        notify();
       }
-      final Set<String> refusedIds = {};
-      for (final List<String> ids in idsByInstallerMode.values) {
-        try {
-          await getInstaller(apps[ids.first]?.app)
-              .ensurePermission(toastTheme: dialogTheme);
-        } catch (error) {
-          for (final id in ids) {
-            errors.add(id, error, appName: apps[id]?.name);
+
+      // Mark all specified track-only apps as latest. Recorded as an explicit user
+      // mark and saved without install-status correction: the user asked for this,
+      // and correction would otherwise wipe the version right back out within this
+      // same save for any track-only app whose package is absent from the device.
+      if (trackOnlyAppsToUpdate.isNotEmpty) {
+        await saveApps(
+          trackOnlyAppsToUpdate.map((e) {
+            var a = acknowledgeSourceRelease(apps[e]!.app);
+            a = a.copyWith(
+              additionalSettings:
+                  Map<String, dynamic>.from(a.additionalSettings)
+                    ..[trackOnlyUserMarkedInstalledKey] = true
+                    ..['trackOnlyUndeterminedInstalledVersion'] = false
+                    // Retire the legacy 2.9.7 reset sentinel, as the mass-mark action
+                    // does: its migration restores the device version (null here) and
+                    // would undo this mark on the next reconcile.
+                    ..remove(installStatusResetKey),
+            );
+            return a;
+          }).toList(),
+          attemptToCorrectInstallStatus: false,
+        );
+        updateCoordinator.releaseApps(trackOnlyAppsToUpdate);
+        notify();
+      }
+
+      // Move Obtainium to the end of the line (let all other apps update first)
+      appsToInstall = moveStrToEnd(
+        appsToInstall,
+        obtainiumId,
+        strB: obtainiumTempId,
+      );
+      appsToInstall = moveStrToEnd(appsToInstall, '$obtainiumId.fdroid');
+      appsToInstall = moveStrToEnd(appsToInstall, '$obtainiumId.debug');
+
+      // Acquire install privileges once per distinct installer mode in this
+      // request, serialized through the interactive prompt lock so overlapping
+      // parallel update calls never race permission prompts (ObtainX#283).
+      if (appsToInstall.isNotEmpty) {
+        final Map<String, List<String>> idsByInstallerMode = {};
+        for (final id in appsToInstall) {
+          idsByInstallerMode
+              .putIfAbsent(
+                installerModeFor(apps[id]?.app, settingsProvider.installerMode),
+                () => [],
+              )
+              .add(id);
+        }
+        final Set<String> refusedIds = {};
+        for (final List<String> ids in idsByInstallerMode.values) {
+          try {
+            await updateCoordinator.runInteractive(
+              () =>
+                  getInstaller(apps[ids.first]?.app)
+                      .ensurePermission(toastTheme: dialogTheme),
+            );
+          } catch (error) {
+            for (final id in ids) {
+              errors.add(id, error, appName: apps[id]?.name);
+            }
+            refusedIds.addAll(ids);
           }
-          refusedIds.addAll(ids);
+        }
+        if (refusedIds.isNotEmpty) {
+          updateCoordinator.releaseApps(refusedIds);
+          notify();
+          appsToInstall = appsToInstall
+              .where((id) => !refusedIds.contains(id))
+              .toList();
+          if (appsToInstall.isEmpty) throw errors;
         }
       }
-      if (refusedIds.isNotEmpty) {
-        appsToInstall = appsToInstall
-            .where((id) => !refusedIds.contains(id))
-            .toList();
-        if (appsToInstall.isEmpty) throw errors;
-      }
-    }
 
-    Future<void> installDownloadResult(_InstallResult result) async {
-      if ((result.downloadedFile == null && result.downloadedDir == null) ||
-          errors.appIdNames.containsKey(result.id)) {
-        return;
+      Future<void> installDownloadResult(_InstallResult result) async {
+        if ((result.downloadedFile == null && result.downloadedDir == null) ||
+            errors.appIdNames.containsKey(result.id)) {
+          return;
+        }
+        try {
+          final App? currentApp = apps[result.id]?.app;
+          if (currentApp != null) {
+            final installer = getInstaller(currentApp);
+            // The stock installer and a third-party installer both need an
+            // activity on screen: the system install prompt, or the other
+            // app's own UI. Android blocks activity starts from the
+            // background, so after a download that finished in the background,
+            // post the "complete installation" notification and wait for the
+            // user to come back first (#376). Running this inside the serial
+            // install queue avoids stacking duplicate notifications when
+            // multiple downloads finish while backgrounded.
+            if (!result.willBeSilent &&
+                allowUserInteraction &&
+                notificationsProvider != null &&
+                (installer.modeKey == 'system' ||
+                    installer.modeKey == 'external')) {
+              await waitForUserToReturnToForeground(notificationsProvider);
+            }
+          }
+          await _installDownloadedApp(
+            result.id,
+            result.willBeSilent,
+            result.downloadedFile,
+            result.downloadedDir,
+            installedIds,
+            errors,
+            allowUserInteraction,
+            notificationsProvider,
+            dialogTheme,
+          );
+        } on MalwareScanBlockedError catch (error) {
+          malwareScanSkips.add((
+            appName: apps[result.id]?.name ?? result.id,
+            status: error.status,
+            detail: error.detail,
+          ));
+        } catch (error) {
+          errors.add(result.id, error, appName: apps[result.id]?.name);
+        }
       }
-      try {
-        await _installDownloadedApp(
-          result.id,
-          result.willBeSilent,
-          result.downloadedFile,
-          result.downloadedDir,
-          installedIds,
-          errors,
-          allowUserInteraction,
-          notificationsProvider,
-          dialogTheme,
-        );
-      } on MalwareScanBlockedError catch (error) {
-        malwareScanSkips.add((
-          appName: apps[result.id]?.name ?? result.id,
-          status: error.status,
-          detail: error.detail,
-        ));
-      } catch (error) {
-        errors.add(result.id, error, appName: apps[result.id]?.name);
-      }
-    }
 
-    try {
+      Future<void> runSingleApp(String id) async {
+        String resolvedId = id;
+        try {
+          final _InstallResult result = await _downloadAppForInstall(
+            id,
+            allowUserInteraction,
+            notificationsProvider,
+            useExisting,
+            errors,
+            dialogTheme,
+          );
+          resolvedId = result.id;
+          if ((result.downloadedFile == null && result.downloadedDir == null) ||
+              errors.appIdNames.containsKey(result.id)) {
+            return;
+          }
+          await updateCoordinator.enqueueInstall(
+            () => installDownloadResult(result),
+            deferUntilNonDeferredDone: _isSelfUpdateListingKey(id),
+          );
+        } finally {
+          if (apps[id]?.downloadProgress !=
+              _awaitingThirdPartyInstallSentinel) {
+            apps[id]?.downloadProgress = null;
+          }
+          if (resolvedId != id &&
+              apps[resolvedId]?.downloadProgress !=
+                  _awaitingThirdPartyInstallSentinel) {
+            apps[resolvedId]?.downloadProgress = null;
+          }
+          updateCoordinator.releaseApp(id);
+          notify();
+        }
+      }
+
       if (!forceParallelDownloads && !settingsProvider.parallelDownloads) {
         for (final id in appsToInstall) {
-          await installDownloadResult(
-            await _downloadAppForInstall(
-              id,
-              allowUserInteraction,
-              notificationsProvider,
-              useExisting,
-              errors,
-              dialogTheme,
-            ),
-          );
+          await runSingleApp(id);
         }
       } else {
-        final downloads = <({String id, Future<_InstallResult> result})>[
-          for (final id in appsToInstall)
-            (
-              id: id,
-              result: _downloadAppForInstall(
-                id,
-                allowUserInteraction,
-                notificationsProvider,
-                useExisting,
-                errors,
-                dialogTheme,
-              ),
-            ),
-        ];
-        final selfUpdateIds = <String>{
-          obtainiumId,
-          obtainiumTempId,
-          '$obtainiumId.fdroid',
-          '$obtainiumId.debug',
-        };
-        await processDownloadResultsAsReady(
-          downloads: downloads,
-          deferUntilEnd: selfUpdateIds.contains,
-          process: installDownloadResult,
-        );
+        await Future.wait(appsToInstall.map(runSingleApp));
       }
     } finally {
-      // Clear any remaining progress in case the flow was interrupted
-      // (e.g. unhandled error in a download, app backgrounded/killed, etc.)
-      for (var id in appsToInstall) {
+      // Safety net: ensure no claimed app or progress indicator leaks if an
+      // unexpected exception aborted the flow early.
+      for (final String id in claimedAppIds) {
         if (apps[id]?.downloadProgress != _awaitingThirdPartyInstallSentinel) {
           apps[id]?.downloadProgress = null;
         }
       }
+      updateCoordinator.releaseApps(claimedAppIds);
       notify();
     }
 
@@ -2463,7 +2581,7 @@ extension AppsProviderInstall on AppsProvider {
     final MultiAppMultiError errors = MultiAppMultiError();
     final List<String> downloadedIds = [];
 
-    if (forceParallelDownloads || !settingsProvider.parallelDownloads) {
+    if (!forceParallelDownloads && !settingsProvider.parallelDownloads) {
       for (var urlWithApp in filesToDownload) {
         await _downloadAssetFile(
           urlWithApp.key,
@@ -2705,20 +2823,6 @@ extension AppsProviderInstall on AppsProvider {
       apps[id]?.downloadProgress = _downloadCompleteProgress.toDouble();
       notify();
       willBeSilent = await canInstallSilently(apps[id]!.app);
-      final installer = getInstaller(apps[id]!.app);
-      // The stock installer and a third-party installer both need an activity
-      // on screen: the system install prompt, or the other app's own UI.
-      // Android blocks activity starts from the background, so after a
-      // download that finished in the background, post the "complete
-      // installation" notification and wait for the user to come back first
-      // (#376: the third-party installer never appeared). Shizuku, Dhizuku and
-      // Root install without a screen of their own.
-      if (!willBeSilent &&
-          allowUserInteraction &&
-          notificationsProvider != null &&
-          (installer.modeKey == 'system' || installer.modeKey == 'external')) {
-        await waitForUserToReturnToForeground(notificationsProvider);
-      }
     } catch (e) {
       // A user-cancelled download is not an error; skip it silently.
       if (e is! CancellationException) {

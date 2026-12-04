@@ -31,46 +31,52 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
-  test('alarm tick acquires wifi lock only when work starts and always ends run', () async {
-    bool ran = false;
-    final MyTaskHandler handler = MyTaskHandler(
-      runCheck: ({onWorkStarted}) async {
-        ran = true;
-        await onWorkStarted?.call();
-      },
-    );
+  test(
+    'alarm tick acquires wifi lock only when work starts and always ends run',
+    () async {
+      bool ran = false;
+      final MyTaskHandler handler = MyTaskHandler(
+        runCheck: ({onWorkStarted}) async {
+          ran = true;
+          await onWorkStarted?.call();
+        },
+      );
 
-    handler.onReceiveData(<String, dynamic>{
-      'command': MyTaskHandler.bgCheckCommand,
-      'runId': 7,
-    });
-    await pumpEventQueue();
+      handler.onReceiveData(<String, dynamic>{
+        'command': MyTaskHandler.bgCheckCommand,
+        'runId': 7,
+      });
+      await pumpEventQueue();
 
-    expect(ran, isTrue);
-    expect(calls.map((c) => c.method).toList(), <String>[
-      'acquireWifiLock',
-      'endRun',
-    ]);
-    expect(calls[0].arguments, 7);
-    expect(calls[1].arguments, 7);
-  });
+      expect(ran, isTrue);
+      expect(calls.map((c) => c.method).toList(), <String>[
+        'acquireWifiLock',
+        'endRun',
+      ]);
+      expect(calls[0].arguments, 7);
+      expect(calls[1].arguments, 7);
+    },
+  );
 
-  test('skipped alarm tick releases wake lock without acquiring wifi lock', () async {
-    final MyTaskHandler handler = MyTaskHandler(
-      runCheck: ({onWorkStarted}) async {
-        // Skipped ("nothing due"): onWorkStarted is never called.
-      },
-    );
+  test(
+    'skipped alarm tick releases wake lock without acquiring wifi lock',
+    () async {
+      final MyTaskHandler handler = MyTaskHandler(
+        runCheck: ({onWorkStarted}) async {
+          // Skipped ("nothing due"): onWorkStarted is never called.
+        },
+      );
 
-    handler.onReceiveData(<String, dynamic>{
-      'command': MyTaskHandler.bgCheckCommand,
-      'runId': 12,
-    });
-    await pumpEventQueue();
+      handler.onReceiveData(<String, dynamic>{
+        'command': MyTaskHandler.bgCheckCommand,
+        'runId': 12,
+      });
+      await pumpEventQueue();
 
-    expect(calls.map((c) => c.method).toList(), <String>['endRun']);
-    expect(calls[0].arguments, 12);
-  });
+      expect(calls.map((c) => c.method).toList(), <String>['endRun']);
+      expect(calls[0].arguments, 12);
+    },
+  );
 
   test('alarm tick still calls endRun when check throws', () async {
     final MyTaskHandler handler = MyTaskHandler(
@@ -132,20 +138,23 @@ void main() {
     expect(calls.map((c) => c.method).toList(), <String>['beginRun']);
   });
 
-  test('onRepeatEvent and unrelated data payloads do not trigger runs', () async {
-    bool ran = false;
-    final MyTaskHandler handler = MyTaskHandler(
-      runCheck: ({onWorkStarted}) async {
-        ran = true;
-      },
-    );
+  test(
+    'onRepeatEvent and unrelated data payloads do not trigger runs',
+    () async {
+      bool ran = false;
+      final MyTaskHandler handler = MyTaskHandler(
+        runCheck: ({onWorkStarted}) async {
+          ran = true;
+        },
+      );
 
-    handler.onRepeatEvent(DateTime.now());
-    handler.onReceiveData('unrelated');
-    handler.onReceiveData(<String, dynamic>{'command': 'other'});
-    await pumpEventQueue();
+      handler.onRepeatEvent(DateTime.now());
+      handler.onReceiveData('unrelated');
+      handler.onReceiveData(<String, dynamic>{'command': 'other'});
+      await pumpEventQueue();
 
-    expect(ran, isFalse);
-    expect(calls, isEmpty);
-  });
+      expect(ran, isFalse);
+      expect(calls, isEmpty);
+    },
+  );
 }

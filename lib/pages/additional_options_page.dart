@@ -265,8 +265,9 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
         app.overrideSource != null || source is Forgejo;
     if (includeSourceConfig && source.sourceConfigSettingFormItems.isNotEmpty) {
       final int updateHealthCardStart = combined.indexWhere(
-        (List<GeneratedFormItem> row) =>
-            row.any((GeneratedFormItem item) => item.key == updateHealthSectionKey),
+        (List<GeneratedFormItem> row) => row.any(
+          (GeneratedFormItem item) => item.key == updateHealthSectionKey,
+        ),
       );
       final int sourceConfigAt = updateHealthCardStart >= 0
           ? updateHealthCardStart

@@ -614,14 +614,16 @@ int _apkUrlEntriesRebuildToken(List<MapEntry<String, String>> entries) {
 /// state changes, not on every [AppsProvider.notifyListeners].
 int appPageAppsRebuildToken(AppsProvider provider, String appId) {
   final bool downloadsRunning = provider.areDownloadsRunning();
+  final bool appUpdateInProgress = provider.isAppUpdateInProgress(appId);
   final AppInMemory? inMemory = provider.apps[appId];
   if (inMemory == null) {
-    return Object.hash(appId, downloadsRunning, 0);
+    return Object.hash(appId, downloadsRunning, appUpdateInProgress, 0);
   }
   final App model = inMemory.app;
   final dynamic packageInfo = inMemory.installedInfo;
   return Object.hashAll([
     downloadsRunning,
+    appUpdateInProgress,
     appId,
     // Only whether a download is active (start/stop) — NOT the live fraction.
     // The fraction ticks ~4 Hz during a download; including it here forced the
@@ -684,6 +686,7 @@ int appPageSettingsRebuildToken(SettingsProvider settings) {
     settings.installerMode,
     settings.enableDowngradeModules,
     settings.treatNewAssetSameVersionAsUpdate,
+    settings.parallelDownloads,
     Object.hashAll(
       settings.categories.entries.map((e) => '${e.key}=${e.value}'),
     ),
@@ -3802,9 +3805,15 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       // is no APK to install yet.
       final bool placeholderOnly =
           !trackOnly && app != null && hasOnlyPlaceholderApks(app.app);
+      final bool updateBlockedByRunningDownloads = app != null
+          ? !appsProvider.canStartUpdateForApp(
+              app.listingKey,
+              parallelDownloads: settingsProvider.parallelDownloads,
+            )
+          : areDownloadsRunning;
       final bool installActionBlocked =
           actionBlocked ||
-          (!trackOnly && areDownloadsRunning) ||
+          (!trackOnly && updateBlockedByRunningDownloads) ||
           buildVerificationBlocked ||
           placeholderOnly;
       final installedVersion = app?.app.installedVersion;

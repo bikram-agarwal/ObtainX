@@ -675,6 +675,7 @@ int _appsPageAppsRebuildToken(AppsProvider provider) {
   return Object.hash(
     provider.loadingApps,
     provider.areDownloadsRunning(),
+    provider.updateCoordinator.activeRevision,
     provider.appsListRevision,
     provider.apps.length,
     provider.pendingUpdateCount,
@@ -714,6 +715,7 @@ int _appsPageSettingsRebuildToken(SettingsProvider s, String? viewSettingsId) {
     s.appFolders.length,
     s.globalApkFilterRegEx,
     s.treatNewAssetSameVersionAsUpdate,
+    s.parallelDownloads,
     // The rows' update-health marker and the main page's Update health button
     // (D8) read these.
     updateHealthSettingsToken(s),
@@ -783,7 +785,9 @@ class _RefreshProgressBarState extends State<_RefreshProgressBar> {
 
   @override
   Widget build(BuildContext context) {
-    final loadingApps = context.select<AppsProvider, bool>((p) => p.loadingApps);
+    final loadingApps = context.select<AppsProvider, bool>(
+      (p) => p.loadingApps,
+    );
     // Keep a queued refresh at zero until its own batch starts.
     final bool waiting =
         widget.priorBatch == context.read<AppsProvider>().updateCheckBatch;
@@ -918,6 +922,13 @@ class _AppListItem extends StatelessWidget {
     final double? downloadProgress = context.select<AppsProvider, double?>(
       (p) => p.apps[appId]?.downloadProgress,
     );
+    final bool parallelDownloads = context.select<SettingsProvider, bool>(
+      (s) => s.parallelDownloads,
+    );
+    final bool canStartUpdate = context.select<AppsProvider, bool>(
+      (p) =>
+          p.canStartUpdateForApp(appId, parallelDownloads: parallelDownloads),
+    );
 
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
@@ -1003,7 +1014,7 @@ class _AppListItem extends StatelessWidget {
               : trackOnly
               ? tr('openDownloadPage')
               : tr('update'),
-          onPressed: areDownloadsRunning || buildVerificationBlocked
+          onPressed: !canStartUpdate || buildVerificationBlocked
               ? null
               : onUpdateOrOpenReleasePressed,
           icon: const Icon(Icons.install_mobile),
@@ -1022,7 +1033,7 @@ class _AppListItem extends StatelessWidget {
           tooltip: buildVerificationBlocked
               ? buildVerificationBlockedMessage
               : tr('uncertainUpdateTooltip'),
-          onPressed: areDownloadsRunning || buildVerificationBlocked
+          onPressed: !canStartUpdate || buildVerificationBlocked
               ? null
               : onUpdateOrOpenReleasePressed,
           icon: const Icon(Icons.help_outline),
@@ -1672,11 +1683,15 @@ class _SwipeableListItemState extends State<_SwipeableListItem>
     if (oldWidget.keepAlive != widget.keepAlive) updateKeepAlive();
   }
 
-  bool _canExecute(SwipeAction action, bool isAwaitingThirdPartyInstall) {
+  bool _canExecute(
+    SwipeAction action,
+    bool isAwaitingThirdPartyInstall,
+    bool canStartUpdate,
+  ) {
     switch (action) {
       case SwipeAction.update:
         return (widget.hasUpdate || !widget.isInstalled) &&
-            !widget.areDownloadsRunning &&
+            canStartUpdate &&
             !isAwaitingThirdPartyInstall;
       case SwipeAction.open:
         return widget.isInstalled;
@@ -1873,13 +1888,24 @@ class _SwipeableListItemState extends State<_SwipeableListItem>
     final bool isAwaitingThirdPartyInstall = context.select<AppsProvider, bool>(
       (provider) => provider.isAwaitingThirdPartyInstall(widget.appId),
     );
+    final bool parallelDownloads = context.select<SettingsProvider, bool>(
+      (s) => s.parallelDownloads,
+    );
+    final bool canStartUpdate = context.select<AppsProvider, bool>(
+      (provider) => provider.canStartUpdateForApp(
+        widget.appId,
+        parallelDownloads: parallelDownloads,
+      ),
+    );
     final canSwipeRight = _canExecute(
       widget.rightAction,
       isAwaitingThirdPartyInstall,
+      canStartUpdate,
     );
     final canSwipeLeft = _canExecute(
       widget.leftAction,
       isAwaitingThirdPartyInstall,
+      canStartUpdate,
     );
 
     Color bgColor;
@@ -5257,9 +5283,7 @@ class AppsPageState extends State<AppsPage> {
             // visible half-blurred line through the indicator.
             child: Padding(
               padding: const EdgeInsets.only(top: 12),
-              child: _RefreshProgressBar(
-                priorBatch: _refreshPriorBatch,
-              ),
+              child: _RefreshProgressBar(priorBatch: _refreshPriorBatch),
             ),
           ),
       ];
@@ -5717,10 +5741,28 @@ class AppsPageState extends State<AppsPage> {
     }
 
     Null Function()? getMassObtainFunction() {
-      return appsProvider.areDownloadsRunning() ||
-              (existingUpdateIdsAllOrSelected.isEmpty &&
-                  newInstallIdsAllOrSelected.isEmpty &&
-                  trackOnlyUpdateIdsAllOrSelected.isEmpty)
+      final bool allowParallel = settingsProvider.parallelDownloads;
+      if (!allowParallel && appsProvider.areDownloadsRunning()) {
+        return null;
+      }
+      final List<String> availableExistingUpdateIds = allowParallel
+          ? existingUpdateIdsAllOrSelected
+                .where((id) => !appsProvider.isAppUpdateInProgress(id))
+                .toList()
+          : existingUpdateIdsAllOrSelected;
+      final List<String> availableNewInstallIds = allowParallel
+          ? newInstallIdsAllOrSelected
+                .where((id) => !appsProvider.isAppUpdateInProgress(id))
+                .toList()
+          : newInstallIdsAllOrSelected;
+      final List<String> availableTrackOnlyUpdateIds = allowParallel
+          ? trackOnlyUpdateIdsAllOrSelected
+                .where((id) => !appsProvider.isAppUpdateInProgress(id))
+                .toList()
+          : trackOnlyUpdateIdsAllOrSelected;
+      return (availableExistingUpdateIds.isEmpty &&
+              availableNewInstallIds.isEmpty &&
+              availableTrackOnlyUpdateIds.isEmpty)
           ? null
           : () {
               hapticHeavyImpact();
@@ -5752,9 +5794,9 @@ class AppsPageState extends State<AppsPage> {
               // would pre-select. When that's nothing, the sheet opens anyway.
               if (settingsProvider.skipBulkUpdateConfirmation) {
                 final Set<String> defaultSelection = bulkUpdateDefaultSelection(
-                  existingUpdateIds: existingUpdateIdsAllOrSelected,
-                  newInstallIds: newInstallIdsAllOrSelected,
-                  trackOnlyUpdateIds: trackOnlyUpdateIdsAllOrSelected,
+                  existingUpdateIds: availableExistingUpdateIds,
+                  newInstallIds: availableNewInstallIds,
+                  trackOnlyUpdateIds: availableTrackOnlyUpdateIds,
                   initialSelectedIds: initialSelectedIds,
                 );
                 if (defaultSelection.isNotEmpty) {
@@ -5765,9 +5807,9 @@ class AppsPageState extends State<AppsPage> {
               showBulkUpdatePickerSheet(
                 context: context,
                 apps: appsProvider.apps,
-                existingUpdateIds: existingUpdateIdsAllOrSelected,
-                newInstallIds: newInstallIdsAllOrSelected,
-                trackOnlyUpdateIds: trackOnlyUpdateIdsAllOrSelected,
+                existingUpdateIds: availableExistingUpdateIds,
+                newInstallIds: availableNewInstallIds,
+                trackOnlyUpdateIds: availableTrackOnlyUpdateIds,
                 initialSelectedIds: initialSelectedIds,
               ).then((Set<String>? selectedIds) {
                 if (selectedIds == null || selectedIds.isEmpty) return;
