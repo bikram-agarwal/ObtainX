@@ -2403,6 +2403,11 @@ void showChangeLogDialog(
             // flutter_markdown_plus is still on flutter/material.
             ? LegacyMaterialBridge(
                 child: MarkdownBody(
+                  // Release notes are the one place users routinely need to
+                  // quote: issue reports, pasted into chats, translated. Off by
+                  // default, flutter_markdown_plus renders plain text with no
+                  // selection handles at all, so a long-press did nothing.
+                  selectable: true,
                   styleSheet: MarkdownStyleSheet(
                     blockquoteDecoration: BoxDecoration(
                       color: Theme.of(sheetContext).cardColor,
