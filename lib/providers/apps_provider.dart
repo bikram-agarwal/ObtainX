@@ -21,6 +21,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/custom_errors.dart';
+import 'package:obtainium/models/progress_bar_state.dart';
 import 'package:obtainium/http/obtainx_user_agent.dart';
 import 'package:obtainium/http/response_bytes.dart';
 import 'package:obtainium/services/app_check_store.dart';
@@ -1504,9 +1505,16 @@ class AppsProvider with ChangeNotifier {
   /// Non-null while a [checkUpdates] batch is in flight. Batches never overlap:
   /// a later call waits for this one to finish, then checks its own IDs.
   Completer<List<App>>? updateCheckCompleter;
-  final ValueNotifier<double?> refreshProgressNotifier = ValueNotifier(null);
-  double? get refreshProgress => refreshProgressNotifier.value;
-  set refreshProgress(double? value) => refreshProgressNotifier.value = value;
+
+  /// Counts started [checkUpdates] batches, so a refresh queued behind one
+  /// can tell when its own batch has started.
+  int updateCheckBatch = 0;
+  final ValueNotifier<ProgressBarState> refreshProgressNotifier = ValueNotifier(
+    const ProgressIdle(),
+  );
+  ProgressBarState get refreshProgress => refreshProgressNotifier.value;
+  set refreshProgress(ProgressBarState value) =>
+      refreshProgressNotifier.value = value;
 
   /// The running [checkUpdates] batch's cancellation, or null when none runs
   /// (upstream #698). Cancelling lets the apps already being checked finish

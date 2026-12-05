@@ -44,6 +44,7 @@ import 'package:obtainium/components/ui_widgets.dart'
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/date_time_format.dart';
 import 'package:obtainium/main.dart';
+import 'package:obtainium/models/progress_bar_state.dart';
 import 'package:obtainium/pages/additional_options_page.dart';
 import 'package:obtainium/pages/page_route_slide_up.dart';
 import 'package:obtainium/pages/app.dart';
@@ -740,73 +741,38 @@ int _appsPageSettingsRebuildToken(SettingsProvider s, String? viewSettingsId) {
 
 /// Progress bar shown during pull-to-refresh and initial app-load.
 ///
-/// Subscribes to [AppsProvider] via a narrow [context.select] that returns
-/// only `(loadingApps, refreshProgressNotifier)`. The notifier updates this
-/// widget without notifying the provider, so the surrounding [AppsPage]
-/// (filter / sort / sliver list) does not rescan the whole app collection.
+/// Selects only `loadingApps` from [AppsProvider] and listens to
+/// `refreshProgressNotifier` directly. Progress updates this widget without
+/// notifying the provider, so the surrounding [AppsPage] (filter / sort /
+/// sliver list) does not rescan the whole app collection.
 ///
 /// App metadata changes advance [AppsProvider.appsListRevision] once after the
 /// batched save, while intermediate progress stays isolated here.
 class _RefreshProgressBar extends StatefulWidget {
-  const _RefreshProgressBar({
-    required this.refreshingSince,
-    required this.refreshCheckFinished,
-  });
+  const _RefreshProgressBar({required this.priorBatch});
 
-  final DateTime? refreshingSince;
-  final bool refreshCheckFinished;
+  /// The batch that was running when this refresh was queued behind it.
+  final int? priorBatch;
 
   @override
   State<_RefreshProgressBar> createState() => _RefreshProgressBarState();
 }
 
 class _RefreshProgressBarState extends State<_RefreshProgressBar> {
-  ValueNotifier<double?>? _progressNotifier;
-  bool _waitingForPriorCheck = false;
-  bool _hasSeenProgress = false;
-
-  void _resetCycle(double? initialProgress) {
-    if (initialProgress == null) {
-      _waitingForPriorCheck = false;
-      _hasSeenProgress = false;
-    } else if (initialProgress == 0.0) {
-      _waitingForPriorCheck = false;
-      _hasSeenProgress = true;
-    } else {
-      _waitingForPriorCheck = true;
-      _hasSeenProgress = false;
-    }
-  }
-
-  void _syncNotifier(ValueNotifier<double?> notifier) {
-    if (identical(_progressNotifier, notifier)) return;
-    _progressNotifier?.removeListener(_onProgressChanged);
-    _progressNotifier = notifier;
-    _resetCycle(notifier.value);
-    notifier.addListener(_onProgressChanged);
-  }
+  ValueNotifier<ProgressBarState>? _progressNotifier;
 
   void _onProgressChanged() {
-    final double? current = _progressNotifier?.value;
-    if (_waitingForPriorCheck) {
-      if (current == null || current == 0.0) {
-        _waitingForPriorCheck = false;
-        _hasSeenProgress = current != null;
-      }
-    } else if (!_hasSeenProgress && current != null) {
-      _hasSeenProgress = true;
-    }
-    if (mounted) {
-      setState(() {});
-    }
+    if (mounted) setState(() {});
   }
 
   @override
-  void didUpdateWidget(covariant _RefreshProgressBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.refreshingSince != oldWidget.refreshingSince) {
-      _resetCycle(_progressNotifier?.value);
-    }
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final notifier = context.read<AppsProvider>().refreshProgressNotifier;
+    if (identical(_progressNotifier, notifier)) return;
+    _progressNotifier?.removeListener(_onProgressChanged);
+    _progressNotifier = notifier;
+    notifier.addListener(_onProgressChanged);
   }
 
   @override
@@ -817,29 +783,17 @@ class _RefreshProgressBarState extends State<_RefreshProgressBar> {
 
   @override
   Widget build(BuildContext context) {
-    final (bool loadingApps, ValueNotifier<double?> progressNotifier) = context
-        .select<AppsProvider, (bool, ValueNotifier<double?>)>(
-          (p) => (p.loadingApps, p.refreshProgressNotifier),
-        );
-    _syncNotifier(progressNotifier);
-    final double? refreshProgress = progressNotifier.value;
-    final double? indicatorValue;
-    if (loadingApps) {
-      indicatorValue = null;
-    } else if (_waitingForPriorCheck) {
-      indicatorValue = 0.0;
-    } else if (refreshProgress != null) {
-      indicatorValue = refreshProgress;
-    } else {
-      indicatorValue = (widget.refreshCheckFinished || _hasSeenProgress)
-          ? 1.0
-          : 0.0;
-    }
-    // M3 Expressive linear progress indicator. Wavy active track with a
-    // stop-dot at the end (per the M3E spec). The widget draws two
-    // separate lanes (active above, track below) with a fixed gap so the
-    // active and inactive segments never overlap.
-    return LinearRipplingWavyProgressIndicator(value: indicatorValue);
+    final loadingApps = context.select<AppsProvider, bool>((p) => p.loadingApps);
+    // Keep a queued refresh at zero until its own batch starts.
+    final bool waiting =
+        widget.priorBatch == context.read<AppsProvider>().updateCheckBatch;
+    return LinearRipplingWavyProgressIndicator(
+      value: loadingApps
+          ? null
+          : waiting
+          ? 0
+          : _progressNotifier!.value.fraction,
+    );
   }
 }
 
@@ -3150,8 +3104,8 @@ class AppsPageState extends State<AppsPage> {
     installedFilterIntent: CategoryFilterIntent.include,
   );
   Set<String> selectedAppIds = {};
-  DateTime? refreshingSince;
-  bool _refreshCheckFinished = false;
+  bool _refreshing = false;
+  int? _refreshPriorBatch;
 
   VoidCallback? openSelectionActionsSheetHandler;
   VoidCallback? runMassObtainHandler;
@@ -3186,12 +3140,12 @@ class AppsPageState extends State<AppsPage> {
   }
 
   void triggerUpdateCheck() {
-    if (!mounted || refreshingSince != null) return;
+    if (!mounted || _refreshing) return;
     if (_refreshIndicatorKey.currentState != null) {
       _refreshIndicatorKey.currentState!.show();
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && refreshingSince == null) {
+        if (mounted && !_refreshing) {
           _refreshIndicatorKey.currentState?.show();
         }
       });
@@ -3213,8 +3167,8 @@ class AppsPageState extends State<AppsPage> {
     final ExpressiveRefreshIndicatorState? indicator =
         _refreshIndicatorKey.currentState;
     if (indicator == null ||
-        refreshingSince != null ||
-        context.read<AppsProvider>().refreshProgress != null) {
+        _refreshing ||
+        context.read<AppsProvider>().refreshProgress.isActive) {
       return;
     }
     _refreshStartedByTitleTap = true;
@@ -4127,7 +4081,7 @@ class AppsPageState extends State<AppsPage> {
             _coveredByOpaqueRoute ||
             generation != _storeScanGeneration ||
             !appsProvider.isForeground ||
-            appsProvider.refreshProgress != null;
+            appsProvider.refreshProgress.isActive;
       }
 
       if (shouldAbort()) return;
@@ -4191,8 +4145,10 @@ class AppsPageState extends State<AppsPage> {
       if (!_refreshStartedByTitleTap) hapticLightImpact();
       _refreshStartedByTitleTap = false;
       setState(() {
-        refreshingSince = DateTime.now();
-        _refreshCheckFinished = false;
+        _refreshing = true;
+        _refreshPriorBatch = appsProvider.refreshProgress.isActive
+            ? appsProvider.updateCheckBatch
+            : null;
         // Note: [_appListIconWarmFutures] is intentionally NOT cleared here.
         // Clearing it caused every visible row to re-enter [updateAppIcon] on
         // every pull-to-refresh, which on 50+ apps means 50 disk reads of the
@@ -4236,11 +4192,6 @@ class AppsPageState extends State<AppsPage> {
             return <App>[];
           })
           .whenComplete(() {
-            if (mounted) {
-              setState(() {
-                _refreshCheckFinished = true;
-              });
-            }
             // Allow the progress bar to reach 100% before dismissing.
             return Future.delayed(
               LinearRipplingWavyProgressIndicator.defaultDragDuration,
@@ -4249,8 +4200,7 @@ class AppsPageState extends State<AppsPage> {
           .whenComplete(() {
             if (!mounted) return;
             setState(() {
-              refreshingSince = null;
-              _refreshCheckFinished = false;
+              _refreshing = false;
             });
             // Defer the background store-availability scan so the user gets
             // a few seconds of unimpeded UI right after the refresh
@@ -5300,7 +5250,7 @@ class AppsPageState extends State<AppsPage> {
                 ),
         // Initial empty-library loading uses the centered M3E indicator above.
         // Keep this compact bar for explicit user-initiated refreshes only.
-        if (refreshingSince != null)
+        if (_refreshing)
           SliverToBoxAdapter(
             // Top padding pushes the bar clear of the [CustomAppBar] blur
             // overlay's bottom edge - sitting flush against it produced a
@@ -5308,8 +5258,7 @@ class AppsPageState extends State<AppsPage> {
             child: Padding(
               padding: const EdgeInsets.only(top: 12),
               child: _RefreshProgressBar(
-                refreshingSince: refreshingSince,
-                refreshCheckFinished: _refreshCheckFinished,
+                priorBatch: _refreshPriorBatch,
               ),
             ),
           ),

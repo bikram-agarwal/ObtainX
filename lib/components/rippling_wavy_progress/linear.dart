@@ -57,6 +57,9 @@ class _LinearRipplingWavyProgressState
   late final AnimationController _valueController;
   late final Listenable _mergedListeners;
 
+  // Matches progress_indicator_m3e's linear wave amplitude.
+  static const double _waveAmplitude = 3.0;
+
   Duration _getDuration(double cyclesPerSecond) {
     return Duration(
       milliseconds: (1000 / cyclesPerSecond.clamp(0.001, double.infinity))
@@ -150,16 +153,18 @@ class _LinearRipplingWavyProgressState
         // M3ETheme.defaults(colorScheme) would (primary on
         // surfaceContainerHighest).
         final ColorScheme cs = Theme.of(context).colorScheme;
-        return LinearProgressIndicatorM3E(
-          value: displayedValue,
-          shape: _shouldShowWavyShape
-              ? ProgressM3EShape.wavy
-              : ProgressM3EShape.flat,
-          size: widget.size,
-          activeColor: widget.activeColor ?? cs.primary,
-          trackColor: widget.trackColor ?? cs.surfaceContainerHighest,
-          phase: _phaseController.value,
-          inset: widget.inset,
+        final bool wavy = _shouldShowWavyShape;
+        return Padding(
+          padding: EdgeInsets.symmetric(vertical: wavy ? 0 : _waveAmplitude),
+          child: LinearProgressIndicatorM3E(
+            value: displayedValue,
+            shape: wavy ? ProgressM3EShape.wavy : ProgressM3EShape.flat,
+            size: widget.size,
+            activeColor: widget.activeColor ?? cs.primary,
+            trackColor: widget.trackColor ?? cs.surfaceContainerHighest,
+            phase: _phaseController.value,
+            inset: widget.inset,
+          ),
         );
       },
     );
