@@ -29,6 +29,15 @@ final class ProgressRunning extends ProgressBarState {
   const ProgressRunning({required this.completed, required this.total})
     : assert(completed >= 0),
       assert(total >= completed);
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProgressRunning &&
+      other.completed == completed &&
+      other.total == total;
+
+  @override
+  int get hashCode => Object.hash(completed, total);
 }
 
 /// The operation ended. Errors and cancellation are handled separately.
