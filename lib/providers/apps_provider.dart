@@ -1505,6 +1505,10 @@ class AppsProvider with ChangeNotifier {
   /// Non-null while a [checkUpdates] batch is in flight. Batches never overlap:
   /// a later call waits for this one to finish, then checks its own IDs.
   Completer<List<App>>? updateCheckCompleter;
+
+  /// Counts started [checkUpdates] batches, so a refresh queued behind one
+  /// can tell when its own batch has started.
+  int updateCheckBatch = 0;
   final ValueNotifier<ProgressBarState> refreshProgressNotifier = ValueNotifier(
     const ProgressIdle(),
   );

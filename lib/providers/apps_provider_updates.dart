@@ -1265,6 +1265,7 @@ extension AppsProviderUpdates on AppsProvider {
     var completed = 0;
     var total = 0;
     DateTime lastProgressNotification = DateTime.fromMillisecondsSinceEpoch(0);
+    updateCheckBatch++;
     refreshProgress = const ProgressStarting();
     void reportProgress({bool force = false}) {
       final DateTime now = DateTime.now();

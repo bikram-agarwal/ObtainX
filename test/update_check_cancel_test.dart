@@ -151,6 +151,8 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   @override
   Completer<List<App>>? updateCheckCompleter;
   @override
+  int updateCheckBatch = 0;
+  @override
   CancellationToken? updateCheckCancellation;
   final List<ProgressBarState> progressStates = [];
   ProgressBarState _refreshProgress = const ProgressIdle();

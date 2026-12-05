@@ -749,9 +749,10 @@ int _appsPageSettingsRebuildToken(SettingsProvider s, String? viewSettingsId) {
 /// App metadata changes advance [AppsProvider.appsListRevision] once after the
 /// batched save, while intermediate progress stays isolated here.
 class _RefreshProgressBar extends StatefulWidget {
-  const _RefreshProgressBar({required this.waitingForPriorCheck});
+  const _RefreshProgressBar({required this.priorBatch});
 
-  final bool waitingForPriorCheck;
+  /// The batch that was running when this refresh was queued behind it.
+  final int? priorBatch;
 
   @override
   State<_RefreshProgressBar> createState() => _RefreshProgressBarState();
@@ -759,17 +760,8 @@ class _RefreshProgressBar extends StatefulWidget {
 
 class _RefreshProgressBarState extends State<_RefreshProgressBar> {
   ValueNotifier<ProgressBarState>? _progressNotifier;
-  late bool _waitingForPriorCheck = widget.waitingForPriorCheck;
-  bool _priorFinished = false;
 
   void _onProgressChanged() {
-    final progress = _progressNotifier!.value;
-    if (_waitingForPriorCheck) {
-      if (progress is ProgressFinished) _priorFinished = true;
-      if (_priorFinished && progress is ProgressStarting) {
-        _waitingForPriorCheck = false;
-      }
-    }
     if (mounted) setState(() {});
   }
 
@@ -792,11 +784,13 @@ class _RefreshProgressBarState extends State<_RefreshProgressBar> {
   @override
   Widget build(BuildContext context) {
     final loadingApps = context.select<AppsProvider, bool>((p) => p.loadingApps);
-    // Keep a queued refresh at zero until its own check starts.
+    // Keep a queued refresh at zero until its own batch starts.
+    final bool waiting =
+        widget.priorBatch == context.read<AppsProvider>().updateCheckBatch;
     return LinearRipplingWavyProgressIndicator(
       value: loadingApps
           ? null
-          : _waitingForPriorCheck
+          : waiting
           ? 0
           : _progressNotifier!.value.fraction,
     );
@@ -3103,7 +3097,7 @@ class AppsPageState extends State<AppsPage> {
   );
   Set<String> selectedAppIds = {};
   bool _refreshing = false;
-  bool _refreshWaitingForPriorCheck = false;
+  int? _refreshPriorBatch;
 
   VoidCallback? openSelectionActionsSheetHandler;
   VoidCallback? runMassObtainHandler;
@@ -4144,7 +4138,9 @@ class AppsPageState extends State<AppsPage> {
       _refreshStartedByTitleTap = false;
       setState(() {
         _refreshing = true;
-        _refreshWaitingForPriorCheck = appsProvider.refreshProgress.isActive;
+        _refreshPriorBatch = appsProvider.refreshProgress.isActive
+            ? appsProvider.updateCheckBatch
+            : null;
         // Note: [_appListIconWarmFutures] is intentionally NOT cleared here.
         // Clearing it caused every visible row to re-enter [updateAppIcon] on
         // every pull-to-refresh, which on 50+ apps means 50 disk reads of the
@@ -5254,7 +5250,7 @@ class AppsPageState extends State<AppsPage> {
             child: Padding(
               padding: const EdgeInsets.only(top: 12),
               child: _RefreshProgressBar(
-                waitingForPriorCheck: _refreshWaitingForPriorCheck,
+                priorBatch: _refreshPriorBatch,
               ),
             ),
           ),

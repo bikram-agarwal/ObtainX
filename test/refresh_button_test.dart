@@ -71,6 +71,8 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   }
 
   @override
+  int updateCheckBatch = 0;
+  @override
   CancellationToken? updateCheckCancellation;
   @override
   final ValueNotifier<ProgressBarState> refreshProgressNotifier = ValueNotifier(
@@ -346,6 +348,54 @@ void main() {
     priorCheck.complete([]);
     await finishRefresh(tester);
     expect(provider.refreshProgress, isA<ProgressFinished>());
+    expect(bar, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a queued pull follows its check when the prior ends first', (
+    tester,
+  ) async {
+    await openApps(tester);
+    final priorCheck = Completer<List<App>>();
+    addTearDown(() {
+      if (!priorCheck.isCompleted) priorCheck.complete([]);
+    });
+    provider.updateCheckCompleter = priorCheck;
+    provider.refreshProgress = const ProgressRunning(completed: 1, total: 2);
+    // The prior check ends while the pull starts, before the bar is built.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('dev.imranr.obtainium/notifications'),
+          (call) async {
+            nativeCalls.add(call.method);
+            if (call.method != 'startUpdateCheckForegroundService') return null;
+            provider.updateCheckCompleter = null;
+            provider.refreshProgress = const ProgressFinished();
+            priorCheck.complete([]);
+            return false;
+          },
+        );
+    await tester.fling(
+      find.byType(CustomScrollView),
+      const Offset(0, 400),
+      1000,
+    );
+    for (
+      var step = 0;
+      step < 20 && !nativeCalls.contains('startUpdateCheckForegroundService');
+      step++
+    ) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pump();
+    final bar = find.byType(LinearRipplingWavyProgressIndicator);
+    expect(
+      tester.widget<LinearRipplingWavyProgressIndicator>(bar).value,
+      provider.refreshProgress.fraction,
+    );
+    expect(provider.refreshProgress.fraction, greaterThan(0));
+
+    await finishRefresh(tester);
     expect(bar, findsNothing);
     expect(tester.takeException(), isNull);
   });
