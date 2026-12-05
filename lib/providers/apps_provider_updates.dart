@@ -1224,20 +1224,28 @@ extension AppsProviderUpdates on AppsProvider {
   Future<List<App>> checkUpdatesInForeground({
     List<String>? specificIds,
     bool forceAll = false,
-  }) {
+  }) async {
     if (!refreshProgress.isActive) {
       refreshProgress = const ProgressStarting();
     }
-    return runUpdateCheckKeptAlive(
-      (void Function(int completed, int total)? onProgress) => checkUpdates(
-        specificIds: specificIds,
-        forceAll: forceAll,
-        onProgress: onProgress,
-      ),
-      // Batches never overlap, so while this one reports progress the token
-      // is its own (see [_checkUpdatesInSession]).
-      isCancelled: () => updateCheckCancellation?.isCancelled ?? false,
-    );
+    try {
+      return await runUpdateCheckKeptAlive(
+        (void Function(int completed, int total)? onProgress) => checkUpdates(
+          specificIds: specificIds,
+          forceAll: forceAll,
+          onProgress: onProgress,
+        ),
+        // Batches never overlap, so while this one reports progress the token
+        // is its own (see [_checkUpdatesInSession]).
+        isCancelled: () => updateCheckCancellation?.isCancelled ?? false,
+      );
+    } catch (_) {
+      // A failure before the batch started leaves no batch to finish it.
+      if (updateCheckCompleter == null && refreshProgress is ProgressStarting) {
+        refreshProgress = const ProgressFinished();
+      }
+      rethrow;
+    }
   }
 
   Future<List<App>> _checkUpdatesInSession({

@@ -400,6 +400,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a refresh failing before its check starts leaves no startup', (
+    tester,
+  ) async {
+    await openApps(tester);
+    // A reply that is not a bool fails the service start uncaught.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('dev.imranr.obtainium/notifications'),
+          (call) async => 'unexpected',
+        );
+    await tester.tap(find.text(tr('appsString')));
+    await finishRefresh(tester);
+    expect(provider.apps.checkedIds, isEmpty);
+    expect(provider.refreshProgress, isA<ProgressFinished>());
+    expect(find.byType(LinearRipplingWavyProgressIndicator), findsNothing);
+  });
+
   testWidgets('the on-demand page title checks its own apps', (tester) async {
     await openApps(tester, onDemandOnlyList: true);
     await tester.tap(find.text(tr('onDemandOnlyAppsTitle')));
