@@ -433,4 +433,205 @@ ${_versionBlock('4.1.1', 9000352, ['arm64-v8a'], addedOn: 'Oct 12, 2026')}
       expect((await check()).requestedUrls, isNot(contains(_pageUrl)));
     });
   });
+
+  group('F-Droid What\'s New changelogs (#434)', () {
+    const metadataUrl =
+        'https://gitlab.com/fdroid/fdroiddata/-/raw/master/metadata/$_appId.yml';
+    const rawBlobUrl = 'https://github.com/example/app/raw/main/CHANGELOG.md';
+    const blobUrl = 'https://github.com/example/app/blob/main/CHANGELOG.md';
+    const releasesUrl =
+        'https://github.com/thunderbird/thunderbird-android/releases';
+
+    final pageWithWhatsNew =
+        '''
+<html><body>
+  <div class="package-whats-new" id="whats_new">
+    <div class="new-in-version">New in version 4.1.1</div>
+    <div dir="auto">
+      Release 4.1.1<br><br>New:<br>- Feature A<br>Fixed:<br>- Bug B<br>
+    </div>
+  </div>
+  <ul>
+    ${_versionBlock('4.1.1', 9000354, ['arm64-v8a'], addedOn: 'Oct 12, 2026')}
+    <div class="package-whats-new">
+      <div class="new-in-version">New in version 4.1</div>
+      <div dir="auto">
+        Release 4.1<br><br>Fixed:<br>- Older bug<br>
+      </div>
+    </div>
+    ${_versionBlock('4.1', 9000344, ['arm64-v8a'], addedOn: 'Sep 1, 2026')}
+  </ul>
+</body></html>
+''';
+
+    setUp(FDroid.resetMissingDatePageReads);
+
+    App previousCheck({DateTime? releaseDate, String? changeLog}) => App(
+      id: _appId,
+      url: _standardUrl,
+      author: 'Example Author',
+      name: 'LibreTorrent',
+      latestVersion: '4.1.1',
+      apkUrls: [MapEntry('${_appId}_9000354.apk', _apkUrl(9000354))],
+      preferredApkIndex: 0,
+      additionalSettings: const {},
+      rawLatestVersionFromSource: '4.1.1',
+      releaseDate: releaseDate,
+      changeLog: changeLog,
+    );
+
+    test('parses #whats_new and per-version package-whats-new blocks', () {
+      expect(fdroidWhatsNewByVersionName(parse(pageWithWhatsNew)), {
+        '4.1.1': 'Release 4.1.1\n\nNew:\n- Feature A\nFixed:\n- Bug B',
+        '4.1': 'Release 4.1\n\nFixed:\n- Older bug',
+      });
+    });
+
+    test(
+      'uses F-Droid What\'s New instead of a non-/blob/ Changelog URL',
+      () async {
+        final source = _TestFDroid(
+          {
+            _apiUrl: _singleResponse,
+            _pageUrl: pageWithWhatsNew,
+            metadataUrl:
+                'AuthorName: Thunderbird Team\nChangelog: $releasesUrl\n',
+          },
+          ['arm64-v8a'],
+        );
+        final details = await source.getLatestAPKDetails(
+          _standardUrl,
+          _defaultSettings,
+        );
+        expect(
+          details.changeLog,
+          'Release 4.1.1\n\nNew:\n- Feature A\nFixed:\n- Bug B',
+        );
+        expect(details.names.author, 'Thunderbird Team');
+      },
+    );
+
+    test('prefers F-Droid What\'s New over fdroiddata /blob/ file', () async {
+      final source = _TestFDroid(
+        {
+          _apiUrl: _singleResponse,
+          _pageUrl: pageWithWhatsNew,
+          metadataUrl: 'AuthorName: Example\nChangelog: $blobUrl\n',
+          rawBlobUrl: 'Full CHANGELOG.md content',
+        },
+        ['arm64-v8a'],
+      );
+      final details = await source.getLatestAPKDetails(
+        _standardUrl,
+        _defaultSettings,
+      );
+      expect(
+        details.changeLog,
+        'Release 4.1.1\n\nNew:\n- Feature A\nFixed:\n- Bug B',
+      );
+      expect(source.requestedUrls, isNot(contains(rawBlobUrl)));
+    });
+
+    test('picks the matching version\'s What\'s New when filtered', () async {
+      const multiVersionApi =
+          '''
+{
+  "packageName": "$_appId",
+  "suggestedVersionCode": 9000354,
+  "packages": [
+    {"versionName": "4.1.1", "versionCode": 9000354},
+    {"versionName": "4.1", "versionCode": 9000344}
+  ]
+}
+''';
+      final source = _TestFDroid(
+        {
+          _apiUrl: multiVersionApi,
+          _pageUrl: pageWithWhatsNew,
+          metadataUrl: 'Changelog: $releasesUrl\n',
+        },
+        ['arm64-v8a'],
+      );
+      final details = await source.getLatestAPKDetails(_standardUrl, {
+        ..._defaultSettings,
+        'filterVersionsByRegEx': r'^4\.1$',
+      });
+      expect(details.version, '4.1');
+      expect(details.changeLog, 'Release 4.1\n\nFixed:\n- Older bug');
+    });
+
+    test(
+      'falls back to fdroiddata Changelog when the page has no What\'s New',
+      () async {
+        final pageWithoutWhatsNew = _versionBlock('4.1.1', 9000354, [
+          'arm64-v8a',
+        ], addedOn: 'Oct 12, 2026');
+        final source = _TestFDroid(
+          {
+            _apiUrl: _singleResponse,
+            _pageUrl: pageWithoutWhatsNew,
+            metadataUrl: 'Changelog: $blobUrl\n',
+            rawBlobUrl: 'Fallback raw changelog',
+          },
+          ['arm64-v8a'],
+        );
+        final details = await source.getLatestAPKDetails(
+          _standardUrl,
+          _defaultSettings,
+        );
+        expect(details.changeLog, 'Fallback raw changelog');
+        expect(source.requestedUrls, contains(rawBlobUrl));
+      },
+    );
+
+    test('keeps cached What\'s New on unchanged version without downgrading to URL', () async {
+      final source =
+          _TestFDroid(
+              {
+                _apiUrl: _singleResponse,
+                _pageUrl: pageWithWhatsNew,
+                metadataUrl: 'Changelog: $releasesUrl\n',
+              },
+              ['arm64-v8a'],
+            )
+            ..previouslyCheckedApp = previousCheck(
+              releaseDate: DateTime(2026, 10, 12),
+              changeLog: 'Release 4.1.1\n\nNew:\n- Feature A',
+            );
+      final details = await source.getLatestAPKDetails(
+        _standardUrl,
+        _defaultSettings,
+      );
+      expect(source.requestedUrls, isNot(contains(_pageUrl)));
+      expect(details.changeLog, 'Release 4.1.1\n\nNew:\n- Feature A');
+    });
+
+    test(
+      'backfills a previously cached bare URL changelog once from the page',
+      () async {
+        final source =
+            _TestFDroid(
+                {
+                  _apiUrl: _singleResponse,
+                  _pageUrl: pageWithWhatsNew,
+                  metadataUrl: 'Changelog: $releasesUrl\n',
+                },
+                ['arm64-v8a'],
+              )
+              ..previouslyCheckedApp = previousCheck(
+                releaseDate: DateTime(2026, 10, 12),
+                changeLog: releasesUrl,
+              );
+        final details = await source.getLatestAPKDetails(
+          _standardUrl,
+          _defaultSettings,
+        );
+        expect(source.requestedUrls, contains(_pageUrl));
+        expect(
+          details.changeLog,
+          'Release 4.1.1\n\nNew:\n- Feature A\nFixed:\n- Bug B',
+        );
+      },
+    );
+  });
 }

@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:html/dom.dart' show Document, Element;
+import 'package:html/dom.dart' show Document, Element, Node, Text;
 import 'package:html/parser.dart';
 import 'package:http/http.dart';
 import 'package:obtainium/app_sources/github.dart';
@@ -94,6 +94,109 @@ Map<int, DateTime> fdroidAddedOnByVersionCode(Document doc) {
   return result;
 }
 
+/// Extracts plain text from an F-Droid HTML node, turning `<br>` into
+/// newlines and trimming per-line indentation while preserving blank lines.
+String _fdroidNodeToPlainText(Node node) {
+  final buffer = StringBuffer();
+  void visit(Node current) {
+    if (current is Text) {
+      buffer.write(current.data);
+    } else if (current is Element) {
+      final tag = current.localName?.toLowerCase();
+      if (tag == 'br') {
+        buffer.write('\n');
+        return;
+      }
+      final isBlock = tag == 'p' || tag == 'li' || tag == 'div';
+      if (isBlock && buffer.isNotEmpty && !buffer.toString().endsWith('\n')) {
+        buffer.write('\n');
+      }
+      for (final child in current.nodes) {
+        visit(child);
+      }
+      if (isBlock && buffer.isNotEmpty && !buffer.toString().endsWith('\n')) {
+        buffer.write('\n');
+      }
+    }
+  }
+
+  visit(node);
+  return buffer
+      .toString()
+      .replaceAll('\r\n', '\n')
+      .split('\n')
+      .map((line) => line.trim())
+      .join('\n')
+      .trim();
+}
+
+/// Extracts per-version "What's New" release notes from an F-Droid package
+/// page, keyed by versionName.
+///
+/// F-Droid renders the latest/suggested version's notes in
+/// `<div class="package-whats-new" id="whats_new">` and older versions' notes
+/// in `<div class="package-whats-new">` blocks immediately preceding each
+/// `<li class="package-version">`.
+Map<String, String> fdroidWhatsNewByVersionName(Document doc) {
+  final Map<String, String> result = {};
+  final RegExp newInVersionRegEx = RegExp(
+    r'New in version\s+(.+)',
+    caseSensitive: false,
+  );
+  for (final element in doc.querySelectorAll('div.package-whats-new')) {
+    final Element? bodyElement =
+        element.querySelector('div[dir="auto"]') ??
+        element.children
+            .where((child) => !child.classes.contains('new-in-version'))
+            .firstOrNull;
+    if (bodyElement == null) continue;
+    final String notes = _fdroidNodeToPlainText(bodyElement);
+    if (notes.isEmpty) continue;
+
+    String? versionName;
+    final Element? nextSibling = element.nextElementSibling;
+    if (nextSibling != null &&
+        nextSibling.localName == 'li' &&
+        nextSibling.classes.contains('package-version')) {
+      final String? anchorName = nextSibling
+          .querySelector('.package-version-header a[name]')
+          ?.attributes['name']
+          ?.trim();
+      if (anchorName != null && anchorName.isNotEmpty) {
+        versionName = anchorName;
+      }
+    }
+    if (versionName == null) {
+      final String? heading = element
+          .querySelector('.new-in-version')
+          ?.text
+          .trim();
+      final String? matched = newInVersionRegEx
+          .firstMatch(heading ?? '')
+          ?.group(1)
+          ?.trim();
+      if (matched != null && matched.isNotEmpty) {
+        versionName = matched;
+      }
+    }
+    if (versionName != null) {
+      result.putIfAbsent(versionName, () => notes);
+    }
+  }
+  return result;
+}
+
+/// Returns true when [text] is a single bare HTTP(S) URL (e.g. a fallback
+/// `Changelog:` link from fdroiddata rather than actual release notes).
+bool _isBareHttpUrl(String? text) {
+  final trimmed = text?.trim() ?? '';
+  if (trimmed.isEmpty || trimmed.contains(RegExp(r'\s'))) return false;
+  final uri = Uri.tryParse(trimmed);
+  return uri != null &&
+      (uri.scheme == 'http' || uri.scheme == 'https') &&
+      uri.host.isNotEmpty;
+}
+
 /// Extracts a human-friendly app display name from an F-Droid package page's
 /// HTML, preferring the `og:title` meta tag then the document `<title>`, and
 /// dropping any trailing " | F-Droid" suffix.
@@ -130,8 +233,16 @@ class FDroid extends AppSource {
   /// check of that version.
   static final Set<String> _missingDatePageReads = <String>{};
 
+  /// `url|version` of every unchanged version whose package page this process
+  /// has read to backfill a URL-only changelog with F-Droid's "What's New".
+  static final Set<String> _urlChangeLogPageReads = <String>{};
+
   @visibleForTesting
-  static void resetMissingDatePageReads() => _missingDatePageReads.clear();
+  static void resetMissingDatePageReads() {
+    _missingDatePageReads.clear();
+    _urlChangeLogPageReads.clear();
+  }
+
   static const String _verificationReportBaseUrl =
       'https://verification.f-droid.org/unsigned';
   @override
@@ -297,8 +408,19 @@ class FDroid extends AppSource {
         details.isReproducible = null;
       }
 
+      // Carry over a previously resolved non-URL changelog when the version is
+      // unchanged and the package page wasn't re-fetched, so a skipped page
+      // read does not downgrade F-Droid's "What's New" back to a URL fallback.
+      if (details.changeLog?.isNotEmpty != true &&
+          versionUnchanged &&
+          prevApp.changeLog?.isNotEmpty == true &&
+          !_isBareHttpUrl(prevApp.changeLog)) {
+        details.changeLog = prevApp.changeLog;
+      }
+
       if (usesOfficialFDroidHost && canReuseCachedVerification) {
-        if (prevApp.changeLog?.isNotEmpty == true) {
+        if (details.changeLog?.isNotEmpty != true &&
+            prevApp.changeLog?.isNotEmpty == true) {
           details.changeLog = prevApp.changeLog;
         }
         if (prevApp.author.trim().isNotEmpty) {
@@ -321,33 +443,35 @@ class FDroid extends AppSource {
                 author: authorLines.first.split(': ').sublist(1).join(': '),
               );
             }
-            final changelogUrls = lines
-                .where((l) => l.startsWith('Changelog: '))
-                .map((e) => e.split(' ').sublist(1).join(' '));
-            if (changelogUrls.isNotEmpty) {
-              details.changeLog = changelogUrls.first;
-              bool isGitHub = false;
-              bool isGitLab = false;
-              try {
-                GitHub(hostChanged: true)
-                    .sourceSpecificStandardizeURL(details.changeLog!);
-                isGitHub = true;
-              } on InvalidURLError {
-                // URL does not match GitHub format, silently skipped
-              }
-              try {
-                GitLab(hostChanged: true)
-                    .sourceSpecificStandardizeURL(details.changeLog!);
-                isGitLab = true;
-              } on InvalidURLError {
-                // URL does not match GitLab format, silently skipped
-              }
-              if ((isGitHub || isGitLab) &&
-                  (details.changeLog?.indexOf('/blob/') ?? -1) >= 0) {
-                details.changeLog = (await sourceRequest(
-                  details.changeLog!.replaceFirst('/blob/', '/raw/'),
-                  additionalSettings,
-                )).body;
+            if (details.changeLog?.isNotEmpty != true) {
+              final changelogUrls = lines
+                  .where((l) => l.startsWith('Changelog: '))
+                  .map((e) => e.split(' ').sublist(1).join(' '));
+              if (changelogUrls.isNotEmpty) {
+                details.changeLog = changelogUrls.first;
+                bool isGitHub = false;
+                bool isGitLab = false;
+                try {
+                  GitHub(hostChanged: true)
+                      .sourceSpecificStandardizeURL(details.changeLog!);
+                  isGitHub = true;
+                } on InvalidURLError {
+                  // URL does not match GitHub format, silently skipped
+                }
+                try {
+                  GitLab(hostChanged: true)
+                      .sourceSpecificStandardizeURL(details.changeLog!);
+                  isGitLab = true;
+                } on InvalidURLError {
+                  // URL does not match GitLab format, silently skipped
+                }
+                if ((isGitHub || isGitLab) &&
+                    (details.changeLog?.indexOf('/blob/') ?? -1) >= 0) {
+                  details.changeLog = (await sourceRequest(
+                    details.changeLog!.replaceFirst('/blob/', '/raw/'),
+                    additionalSettings,
+                  )).body;
+                }
               }
             }
           }
@@ -358,16 +482,16 @@ class FDroid extends AppSource {
             ),
           );
         }
-        if ((details.changeLog?.length ?? 0) > _maxChangeLogCodeUnits) {
-          final cl = details.changeLog!;
-          var end = _maxChangeLogCodeUnits;
-          if (end > 0 &&
-              cl.codeUnitAt(end - 1) >= 0xD800 &&
-              cl.codeUnitAt(end - 1) <= 0xDBFF) {
-            end--;
-          }
-          details.changeLog = '${cl.substring(0, end)}...';
+      }
+      if ((details.changeLog?.length ?? 0) > _maxChangeLogCodeUnits) {
+        final cl = details.changeLog!;
+        var end = _maxChangeLogCodeUnits;
+        if (end > 0 &&
+            cl.codeUnitAt(end - 1) >= 0xD800 &&
+            cl.codeUnitAt(end - 1) <= 0xDBFF) {
+          end--;
         }
+        details.changeLog = '${cl.substring(0, end)}...';
       }
       // Fork addition (icon / APK size / display name): on a fresh version
       // these are resolved inside getAPKUrlsFromFDroidPackagesAPIResponse above;
@@ -695,11 +819,14 @@ class FDroid extends AppSource {
           pageHost == 'www.f-droid.org';
       Map<int, List<String>>? nativecodeByVersionCode;
       Map<int, DateTime>? addedOnByVersionCode;
+      Map<String, String>? whatsNewByVersionName;
       if (canUseOfficialPackagePage &&
           (!versionUnchanged ||
               releaseChoices.length > 1 ||
               (carriedReleaseDate == null &&
-                  _missingDatePageReads.add('$standardUrl|$version')))) {
+                  _missingDatePageReads.add('$standardUrl|$version')) ||
+              (_isBareHttpUrl(prevApp.changeLog) &&
+                  _urlChangeLogPageReads.add('$standardUrl|$version')))) {
         try {
           final pkgName = packageLabel;
           if (pageHost == 'f-droid.org' || pageHost == 'www.f-droid.org') {
@@ -745,6 +872,7 @@ class FDroid extends AppSource {
               }
               nativecodeByVersionCode = fdroidNativecodeByVersionCode(doc);
               addedOnByVersionCode = fdroidAddedOnByVersionCode(doc);
+              whatsNewByVersionName = fdroidWhatsNewByVersionName(doc);
             }
           }
         } catch (error) {
@@ -936,6 +1064,7 @@ class FDroid extends AppSource {
               ),
         },
         releaseDate: releaseDate,
+        changeLog: whatsNewByVersionName?[version],
         iconUrl: iconUrl,
         rawReleaseTitleCandidates: rawVersionNameCandidates,
         apkSizeBytes: apkSizeBytes,
