@@ -8,6 +8,7 @@ import 'package:obtainium/components/generated_form_model.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/folders/app_folder.dart';
 import 'package:obtainium/http/source_request_session.dart';
+import 'package:obtainium/models/progress_bar_state.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
@@ -53,11 +54,20 @@ bool versionCodeModeCannotCompare(App app) {
 
 bool isSkipActiveForCurrentLatest(App app) {
   final skipped = app.additionalSettings['skippedLatestVersion'];
-  return skipped is String &&
+  final bool versionMatches =
+      skipped is String &&
       skipped.isNotEmpty &&
       (skipped == app.latestVersion ||
           compareVersionStrings(skipped, app.latestVersion).relation ==
               VersionRelation.same);
+  if (!versionMatches) return false;
+  if (effectiveTreatNewAssetSameVersionAsUpdate(app.additionalSettings)) {
+    final Object? skippedAsset = app.additionalSettings[skippedLatestAssetKey];
+    if (skippedAsset is String && skippedAsset.isNotEmpty) {
+      return skippedAsset == selectedPreferredAssetIdentity(app);
+    }
+  }
+  return true;
 }
 
 bool appIsUpToDateForFiltering(App app) {
@@ -80,7 +90,8 @@ App normalizeSkippedLatestVersion(App app) {
   }
   return app.copyWith(
     additionalSettings: Map<String, dynamic>.from(app.additionalSettings)
-      ..remove('skippedLatestVersion'),
+      ..remove('skippedLatestVersion')
+      ..remove(skippedLatestAssetKey),
   );
 }
 
@@ -160,9 +171,14 @@ App recordLatestVersionChange(App currentApp, App newApp, {DateTime? now}) {
   // An app added without a check (D10) carries a placeholder version, which
   // was never seen at the source: its first real check is a first
   // observation, so it doesn't date the release it finds.
-  final bool versionChanged =
-      newApp.latestVersion != currentApp.latestVersion &&
+  final bool assetChangedWithOption =
+      effectiveTreatNewAssetSameVersionAsUpdate(newApp.additionalSettings) &&
+      !samePreferredAssetAs(currentApp, newApp) &&
       !hasOnlyPlaceholderApks(currentApp);
+  final bool versionChanged =
+      (newApp.latestVersion != currentApp.latestVersion &&
+          !hasOnlyPlaceholderApks(currentApp)) ||
+      assetChangedWithOption;
   final bool firstObservation = currentApp.latestVersionChangedAt == null;
   final DateTime? changedAt = versionChanged || firstObservation
       ? (now ?? DateTime.now())
@@ -238,7 +254,9 @@ List<String> appIdsForManualRefresh({
         if (showFolderedAppsOnMainPage) {
           return true;
         }
-        return folderIdsForApp(app).where(existingFolderIds.contains).isEmpty;
+        // Same rule the Home list uses, so an app opted back onto Home is
+        // refreshed even though it also lives in a folder.
+        return appShowsOnMainPage(app, existingFolderIds);
       })
       .map((App app) => app.listingKey)
       .toList();
@@ -265,15 +283,21 @@ App? mergeFetchedUpdateWithLiveState({
     fetchedApp,
   );
   final bool malwareScanStillMatchesRelease =
-      liveApp.latestVersion == fetchedApp.latestVersion;
+      liveApp.latestVersion == fetchedApp.latestVersion &&
+      samePreferredAssetAs(liveApp, fetchedApp);
   final settings = Map<String, dynamic>.from(liveApp.additionalSettings)
     ..remove(sourceVersionCodesKey)
+    ..remove(sourceAssetMetadataKey)
     // This answer found a release.
     ..remove(noMatchingReleaseKey);
   clearNeedsAttentionCode(settings, needsAttentionVersionFilter);
   if (fetchedApp.additionalSettings[sourceVersionCodesKey] != null) {
     settings[sourceVersionCodesKey] =
         fetchedApp.additionalSettings[sourceVersionCodesKey];
+  }
+  if (fetchedApp.additionalSettings[sourceAssetMetadataKey] != null) {
+    settings[sourceAssetMetadataKey] =
+        fetchedApp.additionalSettings[sourceAssetMetadataKey];
   }
   settings.remove(sourceBuildComparisonKey);
   if (fetchedApp.additionalSettings[sourceBuildComparisonKey] != null) {
@@ -832,14 +856,28 @@ extension AppsProviderUpdates on AppsProvider {
   /// fetched, or when the app has no matching release now: there is no current
   /// release to fall back to.
   Future<bool> _minAgeHoldsReleaseBack(App currentApp, App fetchedApp) async {
-    if (fetchedApp.latestVersion == currentApp.latestVersion) return false;
+    final bool sameVersionAssetRebuild =
+        fetchedApp.latestVersion == currentApp.latestVersion &&
+        effectiveTreatNewAssetSameVersionAsUpdate(
+          currentApp.additionalSettings,
+        ) &&
+        !samePreferredAssetAs(currentApp, fetchedApp) &&
+        versionDecisionForApp(fetchedApp).reason == 'rebuiltAsset';
+    if (fetchedApp.latestVersion == currentApp.latestVersion &&
+        !sameVersionAssetRebuild) {
+      return false;
+    }
     if (appHasNoMatchingRelease(currentApp)) return false;
     final int minAgeDays = await effectiveMinUpdateAgeDays(
       currentApp.additionalSettings,
       settingsProvider: settingsProvider,
     );
     if (minAgeDays <= 0) return false;
-    if (isReleaseTooYoung(fetchedApp.releaseDate, minAgeDays)) return true;
+    final DateTime? candidateReleaseDate = sameVersionAssetRebuild
+        ? (DateTime.tryParse(selectedSourceAssetUploadedAt(fetchedApp) ?? '') ??
+              fetchedApp.releaseDate)
+        : fetchedApp.releaseDate;
+    if (isReleaseTooYoung(candidateReleaseDate, minAgeDays)) return true;
     return versionDecisionForApp(fetchedApp).relation ==
             VersionRelation.newer &&
         versionDecisionForApp(currentApp).relation != VersionRelation.newer;
@@ -1186,17 +1224,28 @@ extension AppsProviderUpdates on AppsProvider {
   Future<List<App>> checkUpdatesInForeground({
     List<String>? specificIds,
     bool forceAll = false,
-  }) {
-    return runUpdateCheckKeptAlive(
-      (void Function(int completed, int total)? onProgress) => checkUpdates(
-        specificIds: specificIds,
-        forceAll: forceAll,
-        onProgress: onProgress,
-      ),
-      // Batches never overlap, so while this one reports progress the token
-      // is its own (see [_checkUpdatesInSession]).
-      isCancelled: () => updateCheckCancellation?.isCancelled ?? false,
-    );
+  }) async {
+    if (!refreshProgress.isActive) {
+      refreshProgress = const ProgressStarting();
+    }
+    try {
+      return await runUpdateCheckKeptAlive(
+        (void Function(int completed, int total)? onProgress) => checkUpdates(
+          specificIds: specificIds,
+          forceAll: forceAll,
+          onProgress: onProgress,
+        ),
+        // Batches never overlap, so while this one reports progress the token
+        // is its own (see [_checkUpdatesInSession]).
+        isCancelled: () => updateCheckCancellation?.isCancelled ?? false,
+      );
+    } catch (_) {
+      // A failure before the batch started leaves no batch to finish it.
+      if (updateCheckCompleter == null && refreshProgress is ProgressStarting) {
+        refreshProgress = const ProgressFinished();
+      }
+      rethrow;
+    }
   }
 
   Future<List<App>> _checkUpdatesInSession({
@@ -1224,14 +1273,15 @@ extension AppsProviderUpdates on AppsProvider {
     var completed = 0;
     var total = 0;
     DateTime lastProgressNotification = DateTime.fromMillisecondsSinceEpoch(0);
-    refreshProgress = 0.0;
+    updateCheckBatch++;
+    refreshProgress = const ProgressStarting();
     void reportProgress({bool force = false}) {
       final DateTime now = DateTime.now();
       if (force ||
           now.difference(lastProgressNotification) >=
               const Duration(milliseconds: 250)) {
         lastProgressNotification = now;
-        refreshProgress = total > 0 ? completed / total : 0.0;
+        refreshProgress = ProgressRunning(completed: completed, total: total);
         onProgress?.call(completed, total);
       }
     }
@@ -1268,6 +1318,7 @@ extension AppsProviderUpdates on AppsProvider {
         );
       }
       total = appIds.length;
+      refreshProgress = ProgressRunning(completed: 0, total: total);
       final List<_FetchedAppUpdate> pendingResults = [];
       // Checked, but the source had nothing usable (see
       // sourceAnsweredWithoutUpdate), keyed to that answer. Saved with the
@@ -1450,7 +1501,7 @@ extension AppsProviderUpdates on AppsProvider {
       // going away) has nothing to cancel; a queued check sets its own token.
       updateCheckCancellation = null;
       finishPendingAutoExport();
-      refreshProgress = null;
+      refreshProgress = const ProgressFinished();
     }
   }
 

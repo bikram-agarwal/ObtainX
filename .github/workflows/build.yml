@@ -449,11 +449,8 @@ jobs:
           name: v${{ needs.meta.outputs.version }}-Preview-${{ github.run_number }}
           body: |
             > [!WARNING]
-            > This is a preview build intended for testing. It may contain bugs, unfinished changes, or regressions. Do not install it if you want a stable experience.
-
-            Back up your ObtainX data before installing and report any problems through the issue tracker.
-
-            Built from `${{ github.ref_name }}` at commit `${{ github.sha }}`.
+            > This is a preview build intended for testing. It may contain bugs, unfinished changes, or regressions. Do not install it if you want a stable experience. Back up your ObtainX data before installing and report any problems through the issue tracker.
+            > <sub>Built from `${{ github.ref_name }}` at commit `${{ github.sha }}`</sub>
           prerelease: true
           make_latest: false
           draft: true

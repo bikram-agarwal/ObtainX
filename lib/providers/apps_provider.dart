@@ -21,6 +21,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/custom_errors.dart';
+import 'package:obtainium/models/progress_bar_state.dart';
 import 'package:obtainium/http/obtainx_user_agent.dart';
 import 'package:obtainium/http/response_bytes.dart';
 import 'package:obtainium/services/app_check_store.dart';
@@ -1504,9 +1505,16 @@ class AppsProvider with ChangeNotifier {
   /// Non-null while a [checkUpdates] batch is in flight. Batches never overlap:
   /// a later call waits for this one to finish, then checks its own IDs.
   Completer<List<App>>? updateCheckCompleter;
-  final ValueNotifier<double?> refreshProgressNotifier = ValueNotifier(null);
-  double? get refreshProgress => refreshProgressNotifier.value;
-  set refreshProgress(double? value) => refreshProgressNotifier.value = value;
+
+  /// Counts started [checkUpdates] batches, so a refresh queued behind one
+  /// can tell when its own batch has started.
+  int updateCheckBatch = 0;
+  final ValueNotifier<ProgressBarState> refreshProgressNotifier = ValueNotifier(
+    const ProgressIdle(),
+  );
+  ProgressBarState get refreshProgress => refreshProgressNotifier.value;
+  set refreshProgress(ProgressBarState value) =>
+      refreshProgressNotifier.value = value;
 
   /// The running [checkUpdates] batch's cancellation, or null when none runs
   /// (upstream #698). Cancelling lets the apps already being checked finish
@@ -1559,6 +1567,7 @@ class AppsProvider with ChangeNotifier {
   Stream<FGBGType>? foregroundStream;
   StreamSubscription<FGBGType>? foregroundSubscription;
   late final SettingsProvider settingsProvider;
+  bool _lastTreatNewAssetSameVersionAsUpdate = false;
   Directory? _apkDir;
   Directory? _iconsCacheDir;
   Directory? _userAppIconsDir;
@@ -1582,6 +1591,12 @@ class AppsProvider with ChangeNotifier {
   // disk purge fires after a short delay unless the user undoes it. Public so
   // the lifecycle extension can reach them across library files.
   final Map<String, Timer> deferredObtainiumTimers = {};
+
+  // Packages the user explicitly asked to uninstall from the device while
+  // keeping their ObtainX listing(s). Used when ACTION_PACKAGE_REMOVED lands so
+  // the listing is marked uninstalled rather than deleted by
+  // removeOnExternalUninstall.
+  final Set<String> pendingInAppUninstallOnlyPackages = <String>{};
   final Map<String, AppInMemory> deferredObtainiumSnapshots = {};
 
   // Apps handed to a third-party installer that returned without confirming the
@@ -1822,6 +1837,9 @@ class AppsProvider with ChangeNotifier {
   }) {
     _isBg = isBg;
     this.settingsProvider = settingsProvider ?? SettingsProvider();
+    _lastTreatNewAssetSameVersionAsUpdate =
+        this.settingsProvider.treatNewAssetSameVersionAsUpdate;
+    this.settingsProvider.addListener(_onSettingsProviderChanged);
     logs = logsProvider ?? LogsProvider();
     // Subscribe to changes in the app foreground status
     foregroundStream = FGBGEvents.instance.stream.asBroadcastStream();
@@ -1870,6 +1888,8 @@ class AppsProvider with ChangeNotifier {
     }
     () async {
       await this.settingsProvider.initializeSettings();
+      _lastTreatNewAssetSameVersionAsUpdate =
+          this.settingsProvider.treatNewAssetSameVersionAsUpdate;
       Directory? cacheRoot;
       try {
         cacheRoot = selectPrimaryExternalCache(
@@ -1935,8 +1955,19 @@ class AppsProvider with ChangeNotifier {
     if (!_initialLoadDone.isCompleted) _initialLoadDone.complete();
   }
 
+  void _onSettingsProviderChanged() {
+    if (_disposed) return;
+    final bool currentFlag = settingsProvider.treatNewAssetSameVersionAsUpdate;
+    if (currentFlag != _lastTreatNewAssetSameVersionAsUpdate) {
+      _lastTreatNewAssetSameVersionAsUpdate = currentFlag;
+      markAppsChanged();
+      notify();
+    }
+  }
+
   @override
   void dispose() {
+    settingsProvider.removeListener(_onSettingsProviderChanged);
     // Unhook the static notification callbacks only while they still point at
     // this instance, and stop its in-flight downloads (upstream 8c33f251).
     if (NotificationsProvider.onDownloadCancelRequested == cancelDownload) {
@@ -2161,6 +2192,7 @@ Future<void> bgUpdateCheck(
   NotificationsProvider? notifs,
   SettingsProvider? settings,
   bool forceAll = false,
+  Future<void> Function()? onWorkStarted,
 }) async {
   final bgLogs = logs ?? LogsProvider();
   WidgetsFlutterBinding.ensureInitialized();
@@ -2295,8 +2327,15 @@ Future<void> bgUpdateCheck(
   ];
 
   final silentlyInstallable = <String>[];
+  bool workStartedNotified = false;
+  Future<void> notifyWorkStarted() async {
+    if (workStartedNotified) return;
+    workStartedNotified = true;
+    await onWorkStarted?.call();
+  }
 
   if (toCheck.isNotEmpty) {
+    await notifyWorkStarted();
     final result = await _bgRunUpdateCheck(
       taskId,
       toCheck,
@@ -2428,6 +2467,9 @@ Future<void> bgUpdateCheck(
   // Whether a background install is still waiting after this run: one that
   // failed or was postponed for the screen, or one held back because this run
   // may only check (a "check only" guard, or a manual run).
+  if (canInstall && silentlyInstallable.isNotEmpty) {
+    await notifyWorkStarted();
+  }
   final bool installWaiting = canInstall
       ? await _runBGInstallMode(
           silentlyInstallable,

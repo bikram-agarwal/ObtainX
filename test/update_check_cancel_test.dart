@@ -15,6 +15,7 @@ import 'package:device_info_plus_platform_interface/device_info_plus_platform_in
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:obtainium/models/app.dart';
+import 'package:obtainium/models/progress_bar_state.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/logs_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
@@ -150,9 +151,18 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   @override
   Completer<List<App>>? updateCheckCompleter;
   @override
-  CancellationToken? updateCheckCancellation;
+  int updateCheckBatch = 0;
   @override
-  double? refreshProgress;
+  CancellationToken? updateCheckCancellation;
+  final List<ProgressBarState> progressStates = [];
+  ProgressBarState _refreshProgress = const ProgressIdle();
+  @override
+  ProgressBarState get refreshProgress => _refreshProgress;
+  @override
+  set refreshProgress(ProgressBarState value) {
+    _refreshProgress = value;
+    progressStates.add(value);
+  }
 
   /// As [AppsProvider.cancelUpdateCheck].
   @override
@@ -312,6 +322,12 @@ void main() {
       );
       // Both workers are waiting on a0 and a1.
       await server.held.future;
+      expect(
+        provider.refreshProgress,
+        isA<ProgressRunning>()
+            .having((p) => p.completed, 'completed', 0)
+            .having((p) => p.total, 'total', 4),
+      );
       expect(provider.updateCheckCancellation, isNotNull);
       provider.cancelUpdateCheck();
       server.release();
@@ -332,7 +348,14 @@ void main() {
     expect(provider.apps['org.example.a3']!.app.latestVersion, '1.0');
     expect(provider.updateCheckCancellation, isNull);
     expect(provider.updateCheckCompleter, isNull);
-    expect(provider.refreshProgress, isNull);
+    expect(provider.refreshProgress, isA<ProgressFinished>());
+    expect(provider.progressStates.first, isA<ProgressStarting>());
+    expect(
+      provider.progressStates.whereType<ProgressRunning>().last,
+      isA<ProgressRunning>()
+          .having((p) => p.completed, 'completed', 2)
+          .having((p) => p.total, 'total', 4),
+    );
 
     // A late Stop (the notification still on screen) has nothing to cancel.
     provider.cancelUpdateCheck();
@@ -369,6 +392,15 @@ void main() {
       expect(lastCheck('a2'), checkedBefore.add(const Duration(minutes: 2)));
       expect(provider.apps['org.example.b0']!.app.latestVersion, '2.0');
       expect(provider.updateCheckCancellation, isNull);
+      expect(provider.refreshProgress, isA<ProgressFinished>());
+      expect(
+        provider.progressStates.whereType<ProgressStarting>(),
+        hasLength(2),
+      );
+      expect(
+        provider.progressStates.whereType<ProgressFinished>(),
+        hasLength(2),
+      );
     },
   );
 }

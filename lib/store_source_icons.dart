@@ -115,8 +115,10 @@ class StoreSourceIconPaths {
   static const String apkpure = 'assets/graphics/ic_apkpure.png';
   static const String github = 'assets/graphics/ic_github.svg';
   static const String gitlab = 'assets/graphics/ic_gitlab.svg';
+  static const String gitcode = 'assets/graphics/ic_gitcode.svg';
   static const String codeberg = 'assets/graphics/ic_codeberg.svg';
   static const String forgejo = 'assets/graphics/ic_forgejo.svg';
+  static const String gitee = 'assets/graphics/ic_gitee.svg';
   static const String sourcehut = 'assets/graphics/ic_sourcehut.svg';
   static const String sourceforge = 'assets/graphics/ic_sourceforge.svg';
   static const String itchio = 'assets/graphics/ic_itchio.svg';
@@ -162,11 +164,17 @@ String? storeSourceAssetPathForHost(String host) {
   if (normalized.contains('gitlab.com')) {
     return StoreSourceIconPaths.gitlab;
   }
+  if (normalized.contains('gitcode.com')) {
+    return StoreSourceIconPaths.gitcode;
+  }
   if (normalized.contains('codeberg.org')) {
     return StoreSourceIconPaths.codeberg;
   }
   if (normalized.contains('codefloe.com')) {
     return StoreSourceIconPaths.forgejo;
+  }
+  if (normalized.contains('gitee.com')) {
+    return StoreSourceIconPaths.gitee;
   }
   if (normalized.contains('izzysoft.de')) {
     return StoreSourceIconPaths.izzydroid;
@@ -255,6 +263,10 @@ String? storeSourceAssetPathForClassName(String className) {
       return StoreSourceIconPaths.codeberg;
     case 'Forgejo':
       return StoreSourceIconPaths.forgejo;
+    case 'Gitee':
+      return StoreSourceIconPaths.gitee;
+    case 'GitCode':
+      return StoreSourceIconPaths.gitcode;
     case 'FDroid':
       return StoreSourceIconPaths.fdroid;
     case 'APKMirror':

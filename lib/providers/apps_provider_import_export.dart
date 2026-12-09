@@ -9,6 +9,8 @@ import 'package:obtainium/app_sources/huaweiappgallery.dart';
 import 'package:obtainium/core/logging/app_logger.dart';
 import 'package:obtainium/custom_errors.dart';
 
+import 'package:obtainium/app_sources/gitee.dart';
+import 'package:obtainium/app_sources/gitcode.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/app_sources/gitlab.dart';
 import 'package:obtainium/folders/app_folder.dart';
@@ -34,6 +36,9 @@ bool isSecretSettingKey(String key) {
       key == GitHub.validatedPATFingerprintKey ||
       key == GitLab.validatedPATFingerprintKey ||
       key == Codeberg.validatedTokenFingerprintKey ||
+      key == Codeberg.validatedHostTokenFingerprintsKey ||
+      key == Gitee.validatedTokenFingerprintKey ||
+      key == GitCode.validatedTokenFingerprintKey ||
       key == virusTotalApiKeyKey ||
       key == virusTotalValidatedApiKeyFingerprintKey;
 }
@@ -901,6 +906,10 @@ const Set<String> obtainXOnlySettingKeys = {
   'enableVirusTotalScanning',
   'githubValidatedPATFingerprint',
   'codeberg-validated-token-fingerprint',
+  Codeberg.hostTokensKey,
+  Codeberg.validatedHostTokenFingerprintsKey,
+  Gitee.validatedTokenFingerprintKey,
+  GitCode.validatedTokenFingerprintKey,
   'openAppInfoInAppManager',
   'folderCriteriaMigrationVersion',
   'collapsedGroups',
@@ -914,6 +923,7 @@ const Set<String> obtainXOnlySettingKeys = {
   'showDebugOpts',
   'useFGService',
   'hideBatteryOptimizationWarning',
+  SettingsProvider.savedGitHubStarUsernamesKey,
 };
 
 bool isObtainXOnlySettingKey(String key) {

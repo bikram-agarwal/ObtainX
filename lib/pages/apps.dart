@@ -44,6 +44,7 @@ import 'package:obtainium/components/ui_widgets.dart'
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/date_time_format.dart';
 import 'package:obtainium/main.dart';
+import 'package:obtainium/models/progress_bar_state.dart';
 import 'package:obtainium/pages/additional_options_page.dart';
 import 'package:obtainium/pages/page_route_slide_up.dart';
 import 'package:obtainium/pages/app.dart';
@@ -674,6 +675,7 @@ int _appsPageAppsRebuildToken(AppsProvider provider) {
   return Object.hash(
     provider.loadingApps,
     provider.areDownloadsRunning(),
+    provider.updateCoordinator.activeRevision,
     provider.appsListRevision,
     provider.apps.length,
     provider.pendingUpdateCount,
@@ -712,6 +714,8 @@ int _appsPageSettingsRebuildToken(SettingsProvider s, String? viewSettingsId) {
     s.alwaysUsePhoneLayout,
     s.appFolders.length,
     s.globalApkFilterRegEx,
+    s.treatNewAssetSameVersionAsUpdate,
+    s.parallelDownloads,
     // The rows' update-health marker and the main page's Update health button
     // (D8) read these.
     updateHealthSettingsToken(s),
@@ -739,36 +743,60 @@ int _appsPageSettingsRebuildToken(SettingsProvider s, String? viewSettingsId) {
 
 /// Progress bar shown during pull-to-refresh and initial app-load.
 ///
-/// Subscribes to [AppsProvider] via a narrow [context.select] that returns
-/// only `(loadingApps, refreshProgressNotifier)`. The notifier updates this
-/// widget without notifying the provider, so the surrounding [AppsPage]
-/// (filter / sort / sliver list) does not rescan the whole app collection.
+/// Selects only `loadingApps` from [AppsProvider] and listens to
+/// `refreshProgressNotifier` directly. Progress updates this widget without
+/// notifying the provider, so the surrounding [AppsPage] (filter / sort /
+/// sliver list) does not rescan the whole app collection.
 ///
 /// App metadata changes advance [AppsProvider.appsListRevision] once after the
 /// batched save, while intermediate progress stays isolated here.
-class _RefreshProgressBar extends StatelessWidget {
-  const _RefreshProgressBar({required this.refreshingSince});
+class _RefreshProgressBar extends StatefulWidget {
+  const _RefreshProgressBar({required this.priorBatch});
 
-  final DateTime? refreshingSince;
+  /// The batch that was running when this refresh was queued behind it.
+  final int? priorBatch;
+
+  @override
+  State<_RefreshProgressBar> createState() => _RefreshProgressBarState();
+}
+
+class _RefreshProgressBarState extends State<_RefreshProgressBar> {
+  ValueNotifier<ProgressBarState>? _progressNotifier;
+
+  void _onProgressChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final notifier = context.read<AppsProvider>().refreshProgressNotifier;
+    if (identical(_progressNotifier, notifier)) return;
+    _progressNotifier?.removeListener(_onProgressChanged);
+    _progressNotifier = notifier;
+    notifier.addListener(_onProgressChanged);
+  }
+
+  @override
+  void dispose() {
+    _progressNotifier?.removeListener(_onProgressChanged);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final (bool loadingApps, ValueNotifier<double?> progressNotifier) = context
-        .select<AppsProvider, (bool, ValueNotifier<double?>)>(
-          (p) => (p.loadingApps, p.refreshProgressNotifier),
-        );
-    // M3 Expressive linear progress indicator. Wavy active track with a
-    // stop-dot at the end (per the M3E spec). The widget draws two
-    // separate lanes (active above, track below) with a fixed gap so the
-    // active and inactive segments never overlap.
-    return ValueListenableBuilder<double?>(
-      valueListenable: progressNotifier,
-      builder: (context, refreshProgress, _) =>
-          LinearRipplingWavyProgressIndicator(
-            value: loadingApps
-                ? null
-                : (refreshProgress ?? (refreshingSince != null ? 1.0 : 0.0)),
-          ),
+    final loadingApps = context.select<AppsProvider, bool>(
+      (p) => p.loadingApps,
+    );
+    // Keep a queued refresh at zero until its own batch starts.
+    final bool waiting =
+        widget.priorBatch == context.read<AppsProvider>().updateCheckBatch;
+    return LinearRipplingWavyProgressIndicator(
+      value: loadingApps
+          ? null
+          : waiting
+          ? 0
+          : _progressNotifier!.value.fraction,
     );
   }
 }
@@ -894,6 +922,13 @@ class _AppListItem extends StatelessWidget {
     final double? downloadProgress = context.select<AppsProvider, double?>(
       (p) => p.apps[appId]?.downloadProgress,
     );
+    final bool parallelDownloads = context.select<SettingsProvider, bool>(
+      (s) => s.parallelDownloads,
+    );
+    final bool canStartUpdate = context.select<AppsProvider, bool>(
+      (p) =>
+          p.canStartUpdateForApp(appId, parallelDownloads: parallelDownloads),
+    );
 
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
@@ -979,7 +1014,7 @@ class _AppListItem extends StatelessWidget {
               : trackOnly
               ? tr('openDownloadPage')
               : tr('update'),
-          onPressed: areDownloadsRunning || buildVerificationBlocked
+          onPressed: !canStartUpdate || buildVerificationBlocked
               ? null
               : onUpdateOrOpenReleasePressed,
           icon: const Icon(Icons.install_mobile),
@@ -998,7 +1033,7 @@ class _AppListItem extends StatelessWidget {
           tooltip: buildVerificationBlocked
               ? buildVerificationBlockedMessage
               : tr('uncertainUpdateTooltip'),
-          onPressed: areDownloadsRunning || buildVerificationBlocked
+          onPressed: !canStartUpdate || buildVerificationBlocked
               ? null
               : onUpdateOrOpenReleasePressed,
           icon: const Icon(Icons.help_outline),
@@ -1648,11 +1683,15 @@ class _SwipeableListItemState extends State<_SwipeableListItem>
     if (oldWidget.keepAlive != widget.keepAlive) updateKeepAlive();
   }
 
-  bool _canExecute(SwipeAction action, bool isAwaitingThirdPartyInstall) {
+  bool _canExecute(
+    SwipeAction action,
+    bool isAwaitingThirdPartyInstall,
+    bool canStartUpdate,
+  ) {
     switch (action) {
       case SwipeAction.update:
         return (widget.hasUpdate || !widget.isInstalled) &&
-            !widget.areDownloadsRunning &&
+            canStartUpdate &&
             !isAwaitingThirdPartyInstall;
       case SwipeAction.open:
         return widget.isInstalled;
@@ -1849,13 +1888,24 @@ class _SwipeableListItemState extends State<_SwipeableListItem>
     final bool isAwaitingThirdPartyInstall = context.select<AppsProvider, bool>(
       (provider) => provider.isAwaitingThirdPartyInstall(widget.appId),
     );
+    final bool parallelDownloads = context.select<SettingsProvider, bool>(
+      (s) => s.parallelDownloads,
+    );
+    final bool canStartUpdate = context.select<AppsProvider, bool>(
+      (provider) => provider.canStartUpdateForApp(
+        widget.appId,
+        parallelDownloads: parallelDownloads,
+      ),
+    );
     final canSwipeRight = _canExecute(
       widget.rightAction,
       isAwaitingThirdPartyInstall,
+      canStartUpdate,
     );
     final canSwipeLeft = _canExecute(
       widget.leftAction,
       isAwaitingThirdPartyInstall,
+      canStartUpdate,
     );
 
     Color bgColor;
@@ -2330,36 +2380,44 @@ void showChangeLogDialog(
           return Text(tr('notFound'), style: textTheme.bodyMedium);
         }
         return appSource.changeLogIfAnyIsMarkDown
-            // flutter_markdown_plus is still on flutter/material.
-            ? LegacyMaterialBridge(
-                child: MarkdownBody(
-                  styleSheet: MarkdownStyleSheet(
-                    blockquoteDecoration: BoxDecoration(
-                      color: Theme.of(sheetContext).cardColor,
+            // One SelectionArea over the whole sheet: MarkdownBody emits every
+            // heading, paragraph and list item as its own Text.rich, and a
+            // SelectionArea lets all of them share one registrar, so selection
+            // and Select all span the entire changelog. MarkdownBody's own
+            // `selectable` would wrap each block in a separate SelectableText,
+            // which cannot select across blocks.
+            ? SelectionArea(
+                // flutter_markdown_plus is still on flutter/material.
+                child: LegacyMaterialBridge(
+                  child: MarkdownBody(
+                    styleSheet: MarkdownStyleSheet(
+                      blockquoteDecoration: BoxDecoration(
+                        color: Theme.of(sheetContext).cardColor,
+                      ),
                     ),
-                  ),
-                  data: displayChangeLog,
-                  // Single newlines are line breaks in release notes (upstream
-                  // #2101, ad1c208e).
-                  softLineBreak: true,
-                  onTapLink: (text, href, title) {
-                    if (href != null) {
-                      launchUrlString(
-                        resolveChangeLogLink(
-                          href: href,
-                          appUrl: app.url,
-                          appSource: appSource,
-                        ),
-                        mode: LaunchMode.externalApplication,
-                      );
-                    }
-                  },
-                  extensionSet: md.ExtensionSet(
-                    md.ExtensionSet.gitHubFlavored.blockSyntaxes,
-                    [
-                      md.EmojiSyntax(),
-                      ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
-                    ],
+                    data: displayChangeLog,
+                    // Single newlines are line breaks in release notes
+                    // (upstream #2101, ad1c208e).
+                    softLineBreak: true,
+                    onTapLink: (text, href, title) {
+                      if (href != null) {
+                        launchUrlString(
+                          resolveChangeLogLink(
+                            href: href,
+                            appUrl: app.url,
+                            appSource: appSource,
+                          ),
+                          mode: LaunchMode.externalApplication,
+                        );
+                      }
+                    },
+                    extensionSet: md.ExtensionSet(
+                      md.ExtensionSet.gitHubFlavored.blockSyntaxes,
+                      [
+                        md.EmojiSyntax(),
+                        ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
+                      ],
+                    ),
                   ),
                 ),
               )
@@ -3072,7 +3130,8 @@ class AppsPageState extends State<AppsPage> {
     installedFilterIntent: CategoryFilterIntent.include,
   );
   Set<String> selectedAppIds = {};
-  DateTime? refreshingSince;
+  bool _refreshing = false;
+  int? _refreshPriorBatch;
 
   VoidCallback? openSelectionActionsSheetHandler;
   VoidCallback? runMassObtainHandler;
@@ -3107,12 +3166,12 @@ class AppsPageState extends State<AppsPage> {
   }
 
   void triggerUpdateCheck() {
-    if (!mounted || refreshingSince != null) return;
+    if (!mounted || _refreshing) return;
     if (_refreshIndicatorKey.currentState != null) {
       _refreshIndicatorKey.currentState!.show();
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && refreshingSince == null) {
+        if (mounted && !_refreshing) {
           _refreshIndicatorKey.currentState?.show();
         }
       });
@@ -3134,8 +3193,8 @@ class AppsPageState extends State<AppsPage> {
     final ExpressiveRefreshIndicatorState? indicator =
         _refreshIndicatorKey.currentState;
     if (indicator == null ||
-        refreshingSince != null ||
-        context.read<AppsProvider>().refreshProgress != null) {
+        _refreshing ||
+        context.read<AppsProvider>().refreshProgress.isActive) {
       return;
     }
     _refreshStartedByTitleTap = true;
@@ -4048,7 +4107,7 @@ class AppsPageState extends State<AppsPage> {
             _coveredByOpaqueRoute ||
             generation != _storeScanGeneration ||
             !appsProvider.isForeground ||
-            appsProvider.refreshProgress != null;
+            appsProvider.refreshProgress.isActive;
       }
 
       if (shouldAbort()) return;
@@ -4112,7 +4171,10 @@ class AppsPageState extends State<AppsPage> {
       if (!_refreshStartedByTitleTap) hapticLightImpact();
       _refreshStartedByTitleTap = false;
       setState(() {
-        refreshingSince = DateTime.now();
+        _refreshing = true;
+        _refreshPriorBatch = appsProvider.refreshProgress.isActive
+            ? appsProvider.updateCheckBatch
+            : null;
         // Note: [_appListIconWarmFutures] is intentionally NOT cleared here.
         // Clearing it caused every visible row to re-enter [updateAppIcon] on
         // every pull-to-refresh, which on 50+ apps means 50 disk reads of the
@@ -4164,7 +4226,7 @@ class AppsPageState extends State<AppsPage> {
           .whenComplete(() {
             if (!mounted) return;
             setState(() {
-              refreshingSince = null;
+              _refreshing = false;
             });
             // Defer the background store-availability scan so the user gets
             // a few seconds of unimpeded UI right after the refresh
@@ -4294,14 +4356,12 @@ class AppsPageState extends State<AppsPage> {
             .toList();
       } else if (!widget.onDemandOnlyList &&
           !settingsProvider.showFolderedAppsOnMainPage) {
-        // On the main page only: hide apps that belong to any folder.
+        // On the main page only: hide apps that belong to any folder, except
+        // the ones the user opted into Home per app ("Home is also a folder").
         // The on-demand page shows all on-demand apps regardless of folder membership.
         workingList = workingList
             .where(
-              (appInMem) =>
-                  folderIdsForApp(appInMem.app)
-                      .where((id) => existingFolderIds.contains(id))
-                      .isEmpty,
+              (appInMem) => appShowsOnMainPage(appInMem.app, existingFolderIds),
             )
             .toList();
       }
@@ -5216,14 +5276,14 @@ class AppsPageState extends State<AppsPage> {
                 ),
         // Initial empty-library loading uses the centered M3E indicator above.
         // Keep this compact bar for explicit user-initiated refreshes only.
-        if (refreshingSince != null)
+        if (_refreshing)
           SliverToBoxAdapter(
             // Top padding pushes the bar clear of the [CustomAppBar] blur
             // overlay's bottom edge - sitting flush against it produced a
             // visible half-blurred line through the indicator.
             child: Padding(
               padding: const EdgeInsets.only(top: 12),
-              child: _RefreshProgressBar(refreshingSince: refreshingSince),
+              child: _RefreshProgressBar(priorBatch: _refreshPriorBatch),
             ),
           ),
       ];
@@ -5681,10 +5741,28 @@ class AppsPageState extends State<AppsPage> {
     }
 
     Null Function()? getMassObtainFunction() {
-      return appsProvider.areDownloadsRunning() ||
-              (existingUpdateIdsAllOrSelected.isEmpty &&
-                  newInstallIdsAllOrSelected.isEmpty &&
-                  trackOnlyUpdateIdsAllOrSelected.isEmpty)
+      final bool allowParallel = settingsProvider.parallelDownloads;
+      if (!allowParallel && appsProvider.areDownloadsRunning()) {
+        return null;
+      }
+      final List<String> availableExistingUpdateIds = allowParallel
+          ? existingUpdateIdsAllOrSelected
+                .where((id) => !appsProvider.isAppUpdateInProgress(id))
+                .toList()
+          : existingUpdateIdsAllOrSelected;
+      final List<String> availableNewInstallIds = allowParallel
+          ? newInstallIdsAllOrSelected
+                .where((id) => !appsProvider.isAppUpdateInProgress(id))
+                .toList()
+          : newInstallIdsAllOrSelected;
+      final List<String> availableTrackOnlyUpdateIds = allowParallel
+          ? trackOnlyUpdateIdsAllOrSelected
+                .where((id) => !appsProvider.isAppUpdateInProgress(id))
+                .toList()
+          : trackOnlyUpdateIdsAllOrSelected;
+      return (availableExistingUpdateIds.isEmpty &&
+              availableNewInstallIds.isEmpty &&
+              availableTrackOnlyUpdateIds.isEmpty)
           ? null
           : () {
               hapticHeavyImpact();
@@ -5716,9 +5794,9 @@ class AppsPageState extends State<AppsPage> {
               // would pre-select. When that's nothing, the sheet opens anyway.
               if (settingsProvider.skipBulkUpdateConfirmation) {
                 final Set<String> defaultSelection = bulkUpdateDefaultSelection(
-                  existingUpdateIds: existingUpdateIdsAllOrSelected,
-                  newInstallIds: newInstallIdsAllOrSelected,
-                  trackOnlyUpdateIds: trackOnlyUpdateIdsAllOrSelected,
+                  existingUpdateIds: availableExistingUpdateIds,
+                  newInstallIds: availableNewInstallIds,
+                  trackOnlyUpdateIds: availableTrackOnlyUpdateIds,
                   initialSelectedIds: initialSelectedIds,
                 );
                 if (defaultSelection.isNotEmpty) {
@@ -5729,9 +5807,9 @@ class AppsPageState extends State<AppsPage> {
               showBulkUpdatePickerSheet(
                 context: context,
                 apps: appsProvider.apps,
-                existingUpdateIds: existingUpdateIdsAllOrSelected,
-                newInstallIds: newInstallIdsAllOrSelected,
-                trackOnlyUpdateIds: trackOnlyUpdateIdsAllOrSelected,
+                existingUpdateIds: availableExistingUpdateIds,
+                newInstallIds: availableNewInstallIds,
+                trackOnlyUpdateIds: availableTrackOnlyUpdateIds,
                 initialSelectedIds: initialSelectedIds,
               ).then((Set<String>? selectedIds) {
                 if (selectedIds == null || selectedIds.isEmpty) return;
@@ -5801,7 +5879,7 @@ class AppsPageState extends State<AppsPage> {
       final appsToMark = (targetApps ?? getSelectedApps()).toList();
       return showDialog(
         context: context,
-        builder: (BuildContext ctx) {
+        builder: (BuildContext dialogContext) {
           return AlertDialog(
             title: Text(
               tr(
@@ -5820,7 +5898,9 @@ class AppsPageState extends State<AppsPage> {
             actions: [
               TextButton(
                 onPressed: () {
-                  Navigator.of(context).pop();
+                  // The dialog's own context: the page may sit in a nested
+                  // navigator, while showDialog pushes on the root one.
+                  Navigator.of(dialogContext).pop();
                 },
                 child: Text(tr('no')),
               ),
@@ -5876,13 +5956,41 @@ class AppsPageState extends State<AppsPage> {
                     updateInstalledInfo: false,
                   );
 
-                  Navigator.of(context).pop();
+                  Navigator.of(dialogContext).pop();
                 },
                 child: Text(tr('yes')),
               ),
             ],
           );
         },
+      );
+    }
+
+    /// Bulk body of the "Show on Home / Hide from Home" action.
+    /// Flips only when every target is already opted in; otherwise opts all in.
+    /// Only apps that live in a folder are touched: an unfoldered app is always
+    /// on Home, so writing the flag on it would leave a stale opt-in behind.
+    void toggleShowOnHomeSelectedApps([Iterable<App>? targetApps]) {
+      final Set<String> liveFolderIds = context
+          .read<SettingsProvider>()
+          .appFolders
+          .map((folder) => folder.id)
+          .toSet();
+      final List<App> appsToToggle = appsEligibleForHomeToggle(
+        (targetApps ?? getSelectedApps())
+            .map((app) => appsProvider.apps[app.listingKey]?.app)
+            .nonNulls,
+        liveFolderIds,
+      );
+      if (appsToToggle.isEmpty) return;
+      final show = !appsToToggle.every(appOptedIntoHome);
+      appsProvider.saveApps(
+        appsToToggle.map((e) {
+          final App copy = e.deepCopy();
+          setAppShowsOnHome(copy, show);
+          return copy;
+        }).toList(),
+        updateInstalledInfo: false,
       );
     }
 
@@ -5971,6 +6079,31 @@ class AppsPageState extends State<AppsPage> {
               final bool selectedAppsArePinned = currentSelectedApps.any(
                 (selectedApp) => selectedApp.pinned,
               );
+              // The toggle only means something for apps that actually live in
+              // a folder: unfoldered apps are always on Home, and on-demand
+              // apps have their own page. It is also pointless while the global
+              // switch already lists every foldered app on the main page.
+              final SettingsProvider settings = context
+                  .read<SettingsProvider>();
+              final Set<String> liveFolderIds = settings.appFolders
+                  .map((folder) => folder.id)
+                  .toSet();
+              // Only apps that live in a folder can be opted in or out: an
+              // unfoldered app is always on Home, so writing the flag on it
+              // would only leave a stale value behind.
+              final List<App> folderedSelectedApps = appsEligibleForHomeToggle(
+                currentSelectedApps,
+                liveFolderIds,
+              );
+              final bool selectedAppsAllOnHome =
+                  folderedSelectedApps.isNotEmpty &&
+                  folderedSelectedApps.every(appOptedIntoHome);
+              final bool selectionHasFolderedApp =
+                  folderedSelectedApps.isNotEmpty;
+              final bool homeToggleHasVisibleEffect =
+                  !settings.showFolderedAppsOnMainPage &&
+                  !widget.onDemandOnlyList &&
+                  selectionHasFolderedApp;
 
               return AppSheetContent(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -6048,6 +6181,19 @@ class AppsPageState extends State<AppsPage> {
                         _showFolderAssignDialog(context, currentSelectedApps),
                     autoPop: true,
                   ),
+                  // Show on Home / Hide from Home (Home behaves like a folder)
+                  if (homeToggleHasVisibleEffect)
+                    ActionListTile(
+                      icon: selectedAppsAllOnHome
+                          ? Icons.home
+                          : Icons.home_outlined,
+                      label: selectedAppsAllOnHome
+                          ? tr('hideFromHome')
+                          : tr('showOnHome'),
+                      onTap: () =>
+                          toggleShowOnHomeSelectedApps(folderedSelectedApps),
+                      autoPop: true,
+                    ),
                   // Pin / Unpin
                   ActionListTile(
                     icon: selectedAppsArePinned
@@ -7203,6 +7349,34 @@ class AppsPageState extends State<AppsPage> {
                                         .bodyLarge,
                                     alignment: Alignment.centerLeft,
                                   );
+                              // Same gate as the phone sheet: the toggle only
+                              // appears when it can visibly change something —
+                              // not on the On-Demand Only page, not while the
+                              // global switch lists every foldered app, and
+                              // only when a selected app lives in a folder.
+                              final Set<String> liveFolderIds = settingsProvider
+                                  .appFolders
+                                  .map((folder) => folder.id)
+                                  .toSet();
+                              final Set<App> currentSelectedApps =
+                                  getSelectedApps();
+                              // The toggle only concerns apps filed in a
+                              // folder; unfoldered apps are always on Home.
+                              final Set<App> folderedSelectedApps =
+                                  appsEligibleForHomeToggle(
+                                    currentSelectedApps,
+                                    liveFolderIds,
+                                  ).toSet();
+                              final bool selectionHasFolderedApp =
+                                  folderedSelectedApps.isNotEmpty;
+                              final bool homeToggleHasVisibleEffect =
+                                  !settingsProvider
+                                      .showFolderedAppsOnMainPage &&
+                                  !widget.onDemandOnlyList &&
+                                  selectionHasFolderedApp;
+                              final bool selectedAppsAllOnHome =
+                                  folderedSelectedApps.isNotEmpty &&
+                                  folderedSelectedApps.every(appOptedIntoHome);
                               return Scaffold(
                                 backgroundColor:
                                     settingsProvider.useGradientBackground
@@ -7426,6 +7600,28 @@ class AppsPageState extends State<AppsPage> {
                                                               selectedApps,
                                                             ),
                                                       ),
+                                                      if (homeToggleHasVisibleEffect)
+                                                        ActionListTile(
+                                                          iconColor:
+                                                              scheme.primary,
+                                                          textColor:
+                                                              scheme.primary,
+                                                          icon:
+                                                              selectedAppsAllOnHome
+                                                              ? Icons.home
+                                                              : Icons
+                                                                    .home_outlined,
+                                                          label:
+                                                              selectedAppsAllOnHome
+                                                              ? tr(
+                                                                  'hideFromHome',
+                                                                )
+                                                              : tr(
+                                                                  'showOnHome',
+                                                                ),
+                                                          onTap:
+                                                              toggleShowOnHomeSelectedApps,
+                                                        ),
                                                       ActionListTile(
                                                         iconColor:
                                                             scheme.primary,
@@ -7911,6 +8107,12 @@ class AppsPageState extends State<AppsPage> {
           excludedFolderIdsForApp(app).contains(folderId);
       if (hadId) {
         clearFolderFromApp(app, folderId);
+        // Deleting the folder also clears the "show on Home" opt-in: with no
+        // membership left the flag is inert, and keeping it would resurface
+        // the app on Home after a later folder add.
+        if (folderIdsForApp(app).isEmpty) {
+          setAppShowsOnHome(app, false);
+        }
         changed.add(app);
       }
     }
@@ -8009,10 +8211,26 @@ class AppsPageState extends State<AppsPage> {
     );
     if (allOnDemand) selected.add(onDemandKey);
 
+    // "Show on Home" only means something while foldered apps are hidden from
+    // the main page; with the global switch on every app is listed anyway.
+    final bool offerShowOnHome = !settingsProvider.showFolderedAppsOnMainPage;
+    final bool allOnHome = apps.every(appOptedIntoHome);
+    var showOnHome = allOnHome;
+    // A mixed multi-selection starts unchecked, so applying the box blindly
+    // would clear the opt-in of apps that were already opted in. Only a
+    // deliberate toggle may write the flag.
+    var showOnHomeTouched = false;
+
     showDialog<void>(
       context: context,
       builder: (dCtx) => StatefulBuilder(
         builder: (dCtx, setDState) {
+          // The checkbox is only meaningful once at least one regular folder is
+          // ticked; with no folder (or On-Demand Only) the app stays on Home
+          // anyway, so the box is disabled rather than silently inert.
+          final bool showOnHomeHasFolder = selected.any(
+            (id) => id != onDemandKey && folders.any((f) => f.id == id),
+          );
           Future<void> createNewFolder() async {
             final nameCtrl = TextEditingController();
             final name = await showDialog<String>(
@@ -8098,6 +8316,18 @@ class AppsPageState extends State<AppsPage> {
                         }),
                       ),
                     ),
+                    if (offerShowOnHome)
+                      CheckboxListTile(
+                        title: Text(tr('showOnHome')),
+                        secondary: const Icon(Icons.home_outlined),
+                        value: showOnHomeHasFolder && showOnHome,
+                        onChanged: showOnHomeHasFolder
+                            ? (v) => setDState(() {
+                                showOnHome = v == true;
+                                showOnHomeTouched = true;
+                              })
+                            : null,
+                      ),
                     CheckboxListTile(
                       title: Text(tr('onDemandOnly')),
                       secondary: const Icon(Icons.folder_special_outlined),
@@ -8131,6 +8361,12 @@ class AppsPageState extends State<AppsPage> {
               FilledButton(
                 onPressed: () async {
                   final appsProvider = context.read<AppsProvider>();
+                  // Read here rather than before the dialog: "New folder"
+                  // updates `folders` while it stays open, and an opt-in for a
+                  // folder created there must count that folder as live.
+                  final Set<String> liveFolderIds = folders
+                      .map((f) => f.id)
+                      .toSet();
                   final bool setOnDemand = selected.contains(onDemandKey);
                   for (final app in apps) {
                     // Apply only checkbox states the user actually toggled, so
@@ -8178,6 +8414,24 @@ class AppsPageState extends State<AppsPage> {
                       // Was checked for all, now unchecked — clear it.
                       app.additionalSettings['onDemandOnly'] = false;
                     }
+                    // The opt-in means "keep it on Home while it lives in a
+                    // folder", so it is applied after all membership changes
+                    // and only while the app still has a live folder to be
+                    // shown from. An untouched checkbox leaves existing
+                    // opt-ins alone; with no folder left the flag is inert
+                    // bookkeeping, so drop it instead of leaving a value that
+                    // would silently resurface on a later folder add.
+                    final bool hasLiveFolder = folderIdsForApp(app)
+                        .any(liveFolderIds.contains);
+                    setAppShowsOnHome(
+                      app,
+                      resolveShowOnHomeAfterSave(
+                        touched: showOnHomeTouched,
+                        desired: showOnHome,
+                        hasLiveFolder: hasLiveFolder,
+                        current: appOptedIntoHome(app),
+                      ),
+                    );
                   }
                   await appsProvider.saveApps(
                     apps.toList(),
