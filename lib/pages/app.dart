@@ -5080,71 +5080,80 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               fontSize: 12,
             ) ??
             const TextStyle(fontFamily: 'monospace', fontSize: 12);
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            SizedBox(
-              width: 100,
-              child: Text(
-                certificateHashLabel,
-                style: pageTheme.textTheme.bodySmall?.copyWith(
-                  color: pageTheme.colorScheme.onSurfaceVariant,
-                  fontSize: 12,
+        final Widget labelWidget = SizedBox(
+          width: 100,
+          child: Text(
+            certificateHashLabel,
+            style: pageTheme.textTheme.bodySmall?.copyWith(
+              color: pageTheme.colorScheme.onSurfaceVariant,
+              fontSize: 12,
+            ),
+          ),
+        );
+
+        Widget buildTruncatedHashText(String hash) {
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              return Text(
+                truncateHashToWidth(hash, hashStyle, constraints.maxWidth),
+                maxLines: 1,
+                textDirection: TextDirection.ltr,
+                style: hashStyle,
+              );
+            },
+          );
+        }
+
+        Widget buildHashTapTarget({
+          required VoidCallback onTap,
+          required Widget child,
+        }) {
+          return Tooltip(
+            message: tr('copyToClipboard'),
+            excludeFromSemantics: true,
+            child: Semantics(
+              container: true,
+              button: true,
+              onTapHint: tr('copyToClipboard'),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: onTap,
+                  onLongPress: onTap,
+                  borderRadius: BorderRadius.circular(4),
+                  child: child,
                 ),
               ),
             ),
+          );
+        }
+
+        if (certificateHashes.length == 1) {
+          final String hash = certificateHashes.first;
+          return buildHashTapTarget(
+            onTap: () => unawaited(copyCertificateHash(hash)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                labelWidget,
+                Expanded(child: buildTruncatedHashText(hash)),
+              ],
+            ),
+          );
+        }
+
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            labelWidget,
             Expanded(
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 4,
                 children: certificateHashes.map((hash) {
-                  void copyHash() => unawaited(copyCertificateHash(hash));
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onLongPress: copyHash,
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              return Text(
-                                truncateHashToWidth(
-                                  hash,
-                                  hashStyle,
-                                  constraints.maxWidth,
-                                ),
-                                maxLines: 1,
-                                textDirection: TextDirection.ltr,
-                                style: hashStyle,
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Semantics(
-                        container: true,
-                        button: true,
-                        enabled: true,
-                        label: tr('copyToClipboard'),
-                        // Hides the button's own tap and the tooltip from
-                        // TalkBack, so the label is read once; this node
-                        // then needs its own tap.
-                        excludeSemantics: true,
-                        onTap: copyHash,
-                        child: Tooltip(
-                          message: tr('copyToClipboard'),
-                          child: SizedBox.square(
-                            dimension: 18,
-                            child: InkResponse(
-                              onTap: copyHash,
-                              radius: 10,
-                              child: const Icon(Icons.copy_rounded, size: 14),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                  return buildHashTapTarget(
+                    onTap: () => unawaited(copyCertificateHash(hash)),
+                    child: buildTruncatedHashText(hash),
                   );
                 }).toList(),
               ),
