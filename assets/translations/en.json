@@ -500,7 +500,7 @@
     "insecureDownloadUrl": "Insecure download URL",
     "cleartextDownloadWarningExplanation": "The APK download link uses unencrypted HTTP. Downloading applications over an insecure connection is unsafe, as the file could be modified.\n\nDo you want to proceed with downloading?",
     "batteryOptimizationWarningTitle": "Battery optimization is on",
-    "batteryOptimizationWarningBody": "Scheduled / background update checks may get delayed and downloads might stop after ObtainX leaves the screen. \n\nDisable battery optimization for ObtainX.",
+    "batteryOptimizationWarningBody": "Scheduled / background update checks may get delayed and downloads might stop after ObtainX leaves the screen. \n\nSet ObtainX's battery usage to \"Unrestricted\" (turning on \"Allow background usage\" alone is not enough).",
     "GHReqPrefixUseToken": "Use PAT in GitHub proxy requests",
     "apply": "Apply",
     "trackedSource": "Tracked Source",

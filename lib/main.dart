@@ -579,7 +579,14 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
       },
     );
     if (openSettings == true) {
-      await FlutterForegroundTask.openIgnoreBatteryOptimizationSettings();
+      // Show the system "always run in background?" prompt, which grants the
+      // exemption isIgnoringBatteryOptimizations actually checks. Fall back to
+      // the settings page if the prompt can't be shown or isn't accepted.
+      final bool granted =
+          await FlutterForegroundTask.requestIgnoreBatteryOptimization();
+      if (!granted) {
+        await FlutterForegroundTask.openIgnoreBatteryOptimizationSettings();
+      }
     }
   }
 

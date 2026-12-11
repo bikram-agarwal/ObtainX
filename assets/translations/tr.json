@@ -507,7 +507,7 @@
     "onDemandOnlyAppsTitle": "Yalnızca Talep Üzerine",
     "onDemandOnlyEmptyTitle": "Talep üzerine uygulama yok",
     "onDemandOnlyEmpty": "Herhangi bir uygulamanın Ek seçenekler bölümünden 'Yalnızca Talep Üzerine'yi etkinleştirebilirsiniz.",
-    "openApp": "Uygulamayı aç",
+    "openApp": "{} uygulamasını aç",
     "appIconActionsTitle": "Uygulama simgesi",
     "changeAppIcon": "Simgeyi değiştir…",
     "searchWebForAppIcon": "Web'de ara",
