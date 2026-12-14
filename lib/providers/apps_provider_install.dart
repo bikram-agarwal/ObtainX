@@ -1867,37 +1867,89 @@ extension AppsProviderInstall on AppsProvider {
     // Persist intent before handoff. A broadcast or later device observation can
     // confirm it even if this background isolate never resumes after install.
     final installedRelease = file.release?.withPackage(newInfo);
-    await _recordPendingInstall(file.appId, installedRelease);
     final allAPKs = [file.file.path];
     allAPKs.addAll(additionalAPKs.map((a) => a.file.path));
     final String packageId = apps[file.appId]?.app.id ?? file.appId;
-    final InstallResult result;
+    Directory lockDirectory;
     try {
-      // Every install but the background stock workaround and the external
-      // installer races its result against polling for the package, so a lost
-      // result can't stall the install chain (upstream #3255, #3369, D15).
-      result =
-          shouldPollForInstallConfirmation(
-            installer.modeKey,
-            needsBGWorkaround: needsBGWorkaround,
-          )
-          ? await _installWithPollConfirmation(
-              installer,
-              allAPKs,
-              file.appId,
-              installOptions,
-            )
-          : await installer.installApk(
-              allAPKs,
-              appId: packageId,
-              installOptions: installOptions,
-            );
+      lockDirectory = apkDir;
     } catch (_) {
-      await _clearPendingInstall(file.appId, installedRelease);
-      rethrow;
+      lockDirectory = file.file.parent;
     }
-    final bool installed = result.isSuccess;
-    if (result.isError || result.isCancelled) {
+    final InstallResult result = await runWithPackageInstallLock(
+      lockDirectory: lockDirectory,
+      packageId: packageId,
+      action: () async {
+        // Re-check installed state inside the lock: if a concurrent isolate
+        // (e.g. WorkManager background update + foreground update) just
+        // finished installing this exact version while we waited, skip the
+        // duplicate PackageInstaller session instead of colliding with
+        // STATUS_FAILURE_CONFLICT (ObtainX#443).
+        final PackageInfo? installedBeforeSession = await getInstalledInfo(
+          packageId,
+        );
+        if (didTargetPackageInstallLand(
+          before: appInfo,
+          target: newInfo,
+          after: installedBeforeSession,
+        )) {
+          unawaited(
+            logs.add(
+              'Skipping duplicate install of "$packageId" version '
+              '"${newInfo.versionName}" (${newInfo.versionCode}): already '
+              'installed while waiting for concurrent install.',
+            ),
+          );
+          return InstallResult.success();
+        }
+        await _recordPendingInstall(file.appId, installedRelease);
+        try {
+          // Every install but the background stock workaround and the external
+          // installer races its result against polling for the package, so a lost
+          // result can't stall the install chain (upstream #3255, #3369, D15).
+          return shouldPollForInstallConfirmation(
+                installer.modeKey,
+                needsBGWorkaround: needsBGWorkaround,
+              )
+              ? await _installWithPollConfirmation(
+                  installer,
+                  allAPKs,
+                  file.appId,
+                  installOptions,
+                )
+              : await installer.installApk(
+                  allAPKs,
+                  appId: packageId,
+                  installOptions: installOptions,
+                );
+        } catch (_) {
+          await _clearPendingInstall(file.appId, installedRelease);
+          rethrow;
+        }
+      },
+    );
+    bool installed = result.isSuccess;
+    if (!installed && result.isError) {
+      final PackageInfo? installedAfterError = await getInstalledInfo(
+        packageId,
+      );
+      if (didTargetPackageInstallLand(
+        before: appInfo,
+        target: newInfo,
+        after: installedAfterError,
+      )) {
+        unawaited(
+          logs.add(
+            'Install of "$packageId" reported error ${result.errorCode} '
+            'but target version "${newInfo.versionName}" '
+            '(${newInfo.versionCode}) is now installed; treating as succeeded.',
+            level: LogLevel.warning,
+          ),
+        );
+        installed = true;
+      }
+    }
+    if (!installed && (result.isError || result.isCancelled)) {
       await _clearPendingInstall(file.appId, installedRelease);
     }
     if (result.isHandedOff) {
@@ -1938,7 +1990,7 @@ extension AppsProviderInstall on AppsProvider {
         }
       }
     }
-    if (result.isError) {
+    if (!installed && result.isError) {
       await _throwRecordedInstallError(file.appId, result.errorCode!);
     }
     if (installed) {

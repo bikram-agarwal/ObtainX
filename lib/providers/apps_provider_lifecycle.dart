@@ -270,6 +270,12 @@ extension AppsProviderLifecycle on AppsProvider {
     if (trackOnly && !isTempId(app)) {
       settings['trackOnlyTemporaryPackageId'] = false;
     }
+    final Object? previousObservedVersionName =
+        app.additionalSettings[observedVersionNameKey];
+    final Object? previousObservedVersionCode =
+        app.additionalSettings[observedVersionCodeKey];
+    final Object? previousLastInstalledTime =
+        app.additionalSettings['lastInstalledTime'];
     var installed = app.installedVersion;
     if (installedInfo == null) {
       settings.remove(observedVersionNameKey);
@@ -277,6 +283,7 @@ extension AppsProviderLifecycle on AppsProvider {
       settings.remove(observedPackageIdKey);
       settings.remove('lastInstalledTime');
       settings.remove(confirmedInstallReleaseKey);
+      clearNeedsAttentionCode(settings, needsAttentionInstallConflict);
       final unverifiable =
           trackOnly &&
           (isTempId(app) ||
@@ -351,10 +358,28 @@ extension AppsProviderLifecycle on AppsProvider {
           pending.matchesPackage(installedInfo)) {
         settings[confirmedInstallReleaseKey] = pending.toJson();
         settings.remove(pendingInstallReleaseKey);
+        clearNeedsAttention(settings);
         if (!app.usesStandardVersionDetection &&
             !app.usesVersionCodeAsOsVersion) {
           installed = pending.version;
         }
+      }
+      final bool devicePackageChanged =
+          (previousObservedVersionCode != null &&
+              installedInfo.versionCode != previousObservedVersionCode) ||
+          (previousObservedVersionName != null &&
+              installedInfo.versionName != previousObservedVersionName) ||
+          (previousLastInstalledTime != null &&
+              installedInfo.lastUpdateTime != null &&
+              installedInfo.lastUpdateTime != previousLastInstalledTime);
+      final bool installedMatchesLatest =
+          installed != null &&
+          (installed == app.latestVersion ||
+              compareVersionStrings(installed, app.latestVersion).relation ==
+                  VersionRelation.same);
+      if (devicePackageChanged || installedMatchesLatest) {
+        clearNeedsAttentionCode(settings, needsAttentionInstallConflict);
+        clearNeedsAttentionCode(settings, needsAttentionInstallIncompatible);
       }
     }
     var corrected =
