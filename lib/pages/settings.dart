@@ -83,6 +83,7 @@ String get _aboutObtainXPrivacyUrl => tr('aboutObtainXPrivacyUrl');
 String get _aboutObtainXTermsUrl => tr('aboutObtainXTermsUrl');
 String get _aboutRememberUrl => tr('aboutRememberUrl');
 String get _aboutFilePipeUrl => tr('aboutFilePipeUrl');
+String get _aboutTagShelfUrl => tr('aboutTagShelfUrl');
 const String _aboutAuthorUrl = 'https://bikram-agarwal.github.io/';
 const String _aboutWikiUrl = 'https://wiki.obtainium.imranr.dev/';
 
@@ -3803,6 +3804,15 @@ class AboutSectionContent extends StatelessWidget {
                       tagline: tr('aboutFilePipeTagline'),
                       url: _aboutFilePipeUrl,
                       appId: tr('aboutFilePipePackageId'),
+                    ),
+                    const SizedBox(height: 10),
+                    _AboutAppPromo(
+                      colorScheme: colorScheme,
+                      assetPath: 'assets/graphics/logo_tagshelf.png',
+                      accentColor: const Color(0xFF00898F),
+                      name: tr('aboutTagShelfName'),
+                      tagline: tr('aboutTagShelfTagline'),
+                      url: _aboutTagShelfUrl,
                     ),
                     const SizedBox(height: 8),
                     _AboutLegalLinks(colorScheme: colorScheme),
