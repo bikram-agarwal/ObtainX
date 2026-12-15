@@ -2347,7 +2347,7 @@ extension AppsProviderLifecycle on AppsProvider {
     }
     markAppsChanged();
     notify();
-    unawaited(export(isAuto: true));
+    scheduleAutoExport();
   }
 
   /// Restores apps previously staged by [scheduleDeferredObtainiumRemovals].
@@ -2366,7 +2366,7 @@ extension AppsProviderLifecycle on AppsProvider {
     }
     markAppsChanged();
     notify();
-    unawaited(export(isAuto: true));
+    scheduleAutoExport();
   }
 
   Future<void> _finalizeDeferredObtainiumRemoval(String appId) async {
@@ -2390,7 +2390,7 @@ extension AppsProviderLifecycle on AppsProvider {
       deleteFile(pendingJson);
     }
     await deleteObtainiumAppDiskData([appId], deleteMainJson: false);
-    unawaited(export(isAuto: true));
+    scheduleAutoExport();
     notify();
   }
 

@@ -6,7 +6,6 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:android_package_manager/android_package_manager.dart';
@@ -33,7 +32,6 @@ import 'package:shared_storage/shared_storage.dart' as saf;
 import 'package:flutter_fgbg/flutter_fgbg.dart';
 import 'package:obtainium/providers/source_provider.dart';
 import 'package:http/http.dart';
-import 'package:workmanager/workmanager.dart';
 
 import 'package:obtainium/providers/apps_provider_import_export.dart';
 import 'package:obtainium/providers/apps_provider_install.dart';
@@ -2075,20 +2073,95 @@ class AppsProvider with ChangeNotifier {
   }
 }
 
-/// The WorkManager constraints every background task runs under, from the
-/// user's background guards (#3370, D5). Only "do nothing" becomes an Android
-/// constraint, as the old Wi-Fi-only/charging-only switches did, so the task
-/// doesn't even start; "check only" has to run to check, and is enforced in
-/// the task by [evaluateBgGuards]. Keep in step with main.dart's periodic
-/// task constraints.
-Constraints _bgTaskConstraints(SettingsProvider settings) => Constraints(
-  networkType: settings.bgGuardOnWiFi == BgGuardMode.nothing
-      ? NetworkType.unmetered
-      : NetworkType.connected,
-  requiresCharging: settings.bgGuardWhileCharging == BgGuardMode.nothing,
-  requiresBatteryNotLow: false,
-  requiresDeviceIdle: false,
-  requiresStorageNotLow: false,
+/// Acquires a non-blocking cross-isolate lock file named [lockFileName] in
+/// [lockDirectory] (defaulting to [Directory.systemTemp]). Returns `true` if
+/// [action] ran, or `false` if another live isolate already holds the lock.
+///
+/// A lock file older than [staleAfter] is treated as orphaned (e.g., from an
+/// OOM-killed worker) and replaced.
+@visibleForTesting
+Future<bool> tryRunWithExclusiveLockFile({
+  required String lockFileName,
+  required Future<void> Function() action,
+  Directory? lockDirectory,
+  Duration staleAfter = const Duration(minutes: 15),
+}) async {
+  final Directory dir = lockDirectory ?? Directory.systemTemp;
+  final File lockFile = File('${dir.path}/$lockFileName');
+  bool acquired = false;
+
+  for (int attempt = 0; attempt < 2 && !acquired; attempt++) {
+    try {
+      if (!dir.existsSync()) {
+        dir.createSync(recursive: true);
+      }
+      lockFile.createSync(exclusive: true);
+      acquired = true;
+    } on PathExistsException {
+      bool removedStale = false;
+      try {
+        final DateTime modified = lockFile.lastModifiedSync();
+        if (DateTime.now().difference(modified) > staleAfter) {
+          lockFile.deleteSync();
+          removedStale = true;
+        }
+      } on FileSystemException {
+        // Lock was already released by the other isolate; retry once.
+        removedStale = true;
+      }
+      if (!removedStale) {
+        return false;
+      }
+    } on FileSystemException {
+      // Directory unwritable or transient FS error; run anyway rather than
+      // disabling the guarded operation.
+      break;
+    }
+  }
+
+  try {
+    await action();
+    return true;
+  } finally {
+    if (acquired) {
+      try {
+        if (lockFile.existsSync()) {
+          lockFile.deleteSync();
+        }
+      } on FileSystemException {
+        // Ignore cleanup races.
+      }
+    }
+  }
+}
+
+/// Acquires a non-blocking cross-isolate lock file so concurrent WorkManager
+/// and foreground-service wakes never run [bgUpdateCheck] at the same time
+/// (#445).
+@visibleForTesting
+Future<bool> tryRunWithBgUpdateLock({
+  required Future<void> Function() action,
+  Directory? lockDirectory,
+  Duration staleAfter = const Duration(minutes: 15),
+}) => tryRunWithExclusiveLockFile(
+  lockFileName: '.obtainx_bg_update.lock',
+  action: action,
+  lockDirectory: lockDirectory,
+  staleAfter: staleAfter,
+);
+
+/// Acquires a non-blocking cross-isolate lock file so the UI engine and a
+/// background engine never race on deleting and writing `-auto.json` exports
+/// simultaneously (#446).
+Future<bool> tryRunWithAutoExportLock({
+  required Future<void> Function() action,
+  Directory? lockDirectory,
+  Duration staleAfter = const Duration(minutes: 5),
+}) => tryRunWithExclusiveLockFile(
+  lockFileName: '.obtainx_auto_export.lock',
+  action: action,
+  lockDirectory: lockDirectory,
+  staleAfter: staleAfter,
 );
 
 /// Whether a run that may only check held back an install a later run could
@@ -2219,6 +2292,43 @@ Future<void> bgUpdateCheck(
     return;
   }
 
+  Future<void> runLockedBody() async {
+    await _bgUpdateCheckBody(
+      taskId,
+      params!,
+      bgLogs: bgLogs,
+      notifs: notifs,
+      settingsProvider: settingsProvider,
+      forceAll: forceAll,
+      onWorkStarted: onWorkStarted,
+    );
+  }
+
+  if (forceAll) {
+    await runLockedBody();
+    return;
+  }
+
+  final bool ran = await tryRunWithBgUpdateLock(action: runLockedBody);
+  if (!ran) {
+    unawaited(
+      bgLogs.add(
+        'BG task $taskId: Skipped (another background check is already running).',
+      ),
+    );
+  }
+}
+
+Future<void> _bgUpdateCheckBody(
+  String taskId,
+  Map<String, dynamic> params, {
+  required LogsProvider bgLogs,
+  NotificationsProvider? notifs,
+  required SettingsProvider settingsProvider,
+  required bool forceAll,
+  Future<void> Function()? onWorkStarted,
+}) async {
+
   await EasyLocalization.ensureInitialized();
   await TranslationLoader.load();
   unawaited(bgLogs.add('BG task started $taskId: $params'));
@@ -2244,8 +2354,9 @@ Future<void> bgUpdateCheck(
     BatteryState.connectedNotCharging,
   }.contains(await Battery().batteryState);
   // Evaluated here in both WorkManager and foreground-service mode. Only
-  // WorkManager gets "do nothing" as a constraint (see [_bgTaskConstraints]);
-  // the foreground service wakes regardless, and used to check anyway.
+  // WorkManager gets "do nothing" as a constraint (see main.dart's periodic
+  // task registration); the foreground service wakes regardless, and used to
+  // check anyway.
   final BgGuardDecision guards = evaluateBgGuards(
     wifiMode: settingsProvider.bgGuardOnWiFi,
     chargingMode: settingsProvider.bgGuardWhileCharging,
@@ -2336,7 +2447,7 @@ Future<void> bgUpdateCheck(
 
   if (toCheck.isNotEmpty) {
     await notifyWorkStarted();
-    final result = await _bgRunUpdateCheck(
+    final result = await bgRunUpdateCheck(
       taskId,
       toCheck,
       appsProvider,
@@ -2503,119 +2614,209 @@ Future<void> bgUpdateCheck(
   AppsProvider._eventsController.add(null);
 }
 
+/// Runs background update checks for [toCheck], retrying short transient
+/// failures in-process up to [_bgUpdateMaxAttempts] and recording per-app
+/// backoff for [RateLimitError]s so the 15-minute periodic wake-up handles
+/// them without fanning out extra WorkManager tasks (#445).
+@visibleForTesting
 Future<
   ({List<App> updates, MultiAppMultiError? errors, MultiAppMultiError toThrow})
 >
-_bgRunUpdateCheck(
+bgRunUpdateCheck(
   String taskId,
   List<MapEntry<String, int>> toCheck,
   AppsProvider appsProvider,
   NotificationsProvider notificationsProvider,
-  LogsProvider logs,
-) async {
+  LogsProvider logs, {
+  Future<void> Function(Duration)? retryDelay,
+  DateTime Function()? nowProvider,
+  Future<List<App>> Function({
+    required List<String> specificIds,
+    required Set<String> retriedIds,
+  })?
+  checkUpdatesFn,
+  Future<void> Function(List<App> appsToSave)? saveAppsFn,
+}) async {
+  final Future<void> Function(Duration) wait =
+      retryDelay ?? Future<void>.delayed;
+  final DateTime Function() clock = nowProvider ?? DateTime.now;
+  final Future<List<App>> Function({
+    required List<String> specificIds,
+    required Set<String> retriedIds,
+  })
+  runCheckUpdates =
+      checkUpdatesFn ??
+      ({required List<String> specificIds, required Set<String> retriedIds}) =>
+          appsProvider.checkUpdates(
+            specificIds: specificIds,
+            sp: appsProvider.settingsProvider,
+            retriedIds: retriedIds,
+          );
+  final Future<void> Function(List<App> appsToSave) persistApps =
+      saveAppsFn ??
+      (List<App> appsToSave) => appsProvider.saveApps(
+        appsToSave,
+        attemptToCorrectInstallStatus: false,
+        updateInstalledInfo: false,
+      );
   unawaited(logs.add('BG update task: Started (${toCheck.length}).'));
 
-  List<App> updates = [];
-  final List<MapEntry<String, int>> toRetry = [];
-  var retryAfterXSeconds = 0;
-  MultiAppMultiError? errors;
+  final Map<String, App> updatesByKey = <String, App>{};
+  MultiAppMultiError? lastErrors;
   final MultiAppMultiError toThrow = MultiAppMultiError();
   final CheckingUpdatesNotification notif = CheckingUpdatesNotification(
     plural('apps', toCheck.length),
   );
 
+  List<MapEntry<String, int>> pendingToCheck = List<MapEntry<String, int>>.from(
+    toCheck,
+  );
+  final Map<String, BgRateLimitBackoff> rateLimitBackoff =
+      Map<String, BgRateLimitBackoff>.from(
+        appsProvider.settingsProvider.bgRateLimitBackoff,
+      );
+  bool rateLimitBackoffChanged = false;
+  final int intervalMinutes = appsProvider.settingsProvider.updateInterval;
+
   try {
     unawaited(notificationsProvider.notify(notif, cancelExisting: true));
-    updates = await appsProvider.checkUpdates(
-      specificIds: toCheck.map((e) => e.key).toList(),
-      sp: appsProvider.settingsProvider,
-      // A retry re-asks, within seconds, a source whose failure this run
-      // already counted: four retries mustn't read as five failed checks.
-      retriedIds: {
-        for (final MapEntry<String, int> entry in toCheck)
-          if (entry.value > 0) entry.key,
-      },
-    );
-  } catch (e) {
-    if (e is CheckUpdatesException) {
-      updates = e.updates;
-      errors = e.errors;
-      errors.rawErrors.forEach((key, err) {
-        unawaited(
-          logs.add(
-            'BG update task: Got error on checking for $key \'${err.toString()}\'.',
-          ),
-        );
+    while (pendingToCheck.isNotEmpty) {
+      final List<MapEntry<String, int>> nextInProcessRetry = [];
+      int retryAfterXSeconds = 0;
+      final Set<String> failedKeysThisPass = <String>{};
 
-        final toCheckApp = toCheck.firstWhere(
-          (element) => element.key == key,
-          orElse: () => MapEntry(key, 0),
+      try {
+        final List<App> passUpdates = await runCheckUpdates(
+          specificIds: pendingToCheck.map((e) => e.key).toList(),
+          // A retry re-asks, within seconds, a source whose failure this run
+          // already counted: four retries mustn't read as five failed checks.
+          retriedIds: {
+            for (final MapEntry<String, int> entry in pendingToCheck)
+              if (entry.value > 0) entry.key,
+          },
         );
-        final int? retryWait = backgroundRetryWaitSeconds(
-          err,
-          attempt: toCheckApp.value,
-        );
-        if (retryWait != null) {
-          toRetry.add(MapEntry(toCheckApp.key, toCheckApp.value + 1));
-          if (retryWait > retryAfterXSeconds) {
-            retryAfterXSeconds = retryWait;
+        for (final App app in passUpdates) {
+          updatesByKey[app.listingKey] = app;
+        }
+      } catch (e) {
+        if (e is CheckUpdatesException) {
+          for (final App app in e.updates) {
+            updatesByKey[app.listingKey] = app;
+          }
+          lastErrors = e.errors;
+          final DateTime checkedAt = clock();
+          final Set<String> exhaustedKeys = <String>{};
+
+          e.errors.rawErrors.forEach((key, err) {
+            failedKeysThisPass.add(key);
+            unawaited(
+              logs.add(
+                'BG update task: Got error on checking for $key \'${err.toString()}\'.',
+              ),
+            );
+
+            final toCheckApp = pendingToCheck.firstWhere(
+              (element) => element.key == key,
+              orElse: () => MapEntry(key, 0),
+            );
+            final int attempt = err is RateLimitError
+                ? (rateLimitBackoff[key]?.attempts ?? 0)
+                : toCheckApp.value;
+            final int? retryWait = backgroundRetryWaitSeconds(
+              err,
+              attempt: attempt,
+            );
+            if (err is RateLimitError) {
+              if (retryWait != null) {
+                final int cappedSeconds =
+                    intervalMinutes > 0 && retryWait > intervalMinutes * 60
+                    ? intervalMinutes * 60
+                    : retryWait;
+                rateLimitBackoff[key] = BgRateLimitBackoff(
+                  until: checkedAt.add(Duration(seconds: cappedSeconds)),
+                  attempts: attempt + 1,
+                );
+                rateLimitBackoffChanged = true;
+              } else {
+                if (rateLimitBackoff.remove(key) != null) {
+                  rateLimitBackoffChanged = true;
+                }
+                // Rate-limit retry budget is spent: advance lastUpdateCheck so
+                // the app waits a full interval instead of re-triggering every
+                // 15 minutes (#445).
+                exhaustedKeys.add(key);
+              }
+            } else if (retryWait != null) {
+              if (rateLimitBackoff.remove(key) != null) {
+                rateLimitBackoffChanged = true;
+              }
+              nextInProcessRetry.add(MapEntry(toCheckApp.key, attempt + 1));
+              if (retryWait > retryAfterXSeconds) {
+                retryAfterXSeconds = retryWait;
+              }
+            } else {
+              if (rateLimitBackoff.remove(key) != null) {
+                rateLimitBackoffChanged = true;
+              }
+              toThrow.add(key, err, appName: e.errors.appIdNames[key]);
+              exhaustedKeys.add(key);
+            }
+          });
+
+          // The retry budget is spent for these, so move their check time even
+          // after a transient or rate-limit failure: a source unreachable for
+          // the whole retry window then waits a full interval, as a persistent
+          // failure does (v1.6.17 sync D10, #445).
+          final List<App> exhausted = [
+            for (final String key in exhaustedKeys)
+              if (appsProvider.apps[key]?.app case final App liveApp)
+                liveApp.copyWith(lastUpdateCheck: checkedAt),
+          ];
+          if (exhausted.isNotEmpty) {
+            await persistApps(exhausted);
           }
         } else {
-          if (err is! RateLimitError) {
-            toThrow.add(key, err, appName: errors!.appIdNames[key]);
-          }
+          unawaited(logs.add('Fatal error in BG update task: ${e.toString()}'));
+          rethrow;
         }
-      });
-      // The retry budget is spent for these, so move their check time even
-      // after a transient failure: a source unreachable for the whole retry
-      // window then waits a full interval, as a persistent failure does
-      // (v1.6.17 sync D10).
-      final DateTime checkedAt = DateTime.now();
-      final List<App> exhausted = [
-        for (final String key in toThrow.rawErrors.keys)
-          if (appsProvider.apps[key]?.app case final App liveApp)
-            liveApp.copyWith(lastUpdateCheck: checkedAt),
-      ];
-      if (exhausted.isNotEmpty) {
-        await appsProvider.saveApps(
-          exhausted,
-          attemptToCorrectInstallStatus: false,
-          updateInstalledInfo: false,
-        );
       }
-    } else {
-      unawaited(logs.add('Fatal error in BG update task: ${e.toString()}'));
-      rethrow;
+
+      // Any app checked in this pass that did not fail clears any prior
+      // rate-limit backoff.
+      for (final MapEntry<String, int> entry in pendingToCheck) {
+        if (!failedKeysThisPass.contains(entry.key) &&
+            rateLimitBackoff.remove(entry.key) != null) {
+          rateLimitBackoffChanged = true;
+        }
+      }
+
+      if (nextInProcessRetry.isEmpty) {
+        break;
+      }
+      unawaited(
+        logs.add(
+          'BG update task $taskId: Retrying ${nextInProcessRetry.length} '
+          'apps in ${retryAfterXSeconds}s.',
+        ),
+      );
+      if (retryAfterXSeconds > 0) {
+        await wait(Duration(seconds: retryAfterXSeconds));
+      }
+      pendingToCheck = nextInProcessRetry;
     }
   } finally {
+    if (rateLimitBackoffChanged) {
+      appsProvider.settingsProvider.bgRateLimitBackoff = rateLimitBackoff;
+    }
     unawaited(notificationsProvider.cancel(notif.id));
   }
 
   unawaited(logs.add('BG update task: Done checking for updates.'));
-  if (toRetry.isNotEmpty) {
-    unawaited(
-      logs.add(
-        'BG update task $taskId: Scheduling retry in ${retryAfterXSeconds}s '
-        '(${toRetry.length} to retry).',
-      ),
-    );
-    final retryName = 'retry_${taskId}_${Random().nextInt(10000)}';
-    await Workmanager().registerOneOffTask(
-      retryName,
-      retryName,
-      initialDelay: Duration(seconds: retryAfterXSeconds),
-      constraints: _bgTaskConstraints(appsProvider.settingsProvider),
-      inputData: {
-        'toCheck': toRetry
-            .map((entry) => {'key': entry.key, 'value': entry.value})
-            .toList(),
-      },
-    );
-  } else {
-    unawaited(logs.add('BG update task: No retries needed.'));
-  }
-
-  return (updates: updates, errors: errors, toThrow: toThrow);
+  return (
+    updates: updatesByKey.values.toList(),
+    errors: lastErrors,
+    toThrow: toThrow,
+  );
 }
 
 class CancellationToken {
@@ -2882,11 +3083,16 @@ class NativeFeatures {
   }
 
   // The SAF calls below run off the Android main thread through
-  // [_storageChannel], which only MainActivity's engine has. The background
-  // worker's engine has none, so there they fall back to the shared_storage
-  // plugin, whose calls run on the main thread, as they did before.
+  // [_storageChannel], which is attached to both MainActivity's engine and the
+  // foreground-service engine via `SafStorageChannel`. Engines without it
+  // (e.g. WorkManager or unit tests) must NOT fall back to `saf.delete`, which
+  // runs `DocumentsContract.deleteDocument` synchronously on the Android main
+  // thread and triggers input-dispatch ANRs (#379, #446).
 
-  /// Deletes a SAF document.
+  /// Deletes a SAF document off the Android main thread.
+  ///
+  /// Returns `false` if the storage channel is unavailable (never falls back
+  /// to `shared_storage`'s synchronous main-thread `saf.delete`).
   static Future<bool> deleteDocument(Uri uri) async {
     try {
       return await _storageChannel.invokeMethod<bool>(
@@ -2897,11 +3103,7 @@ class NativeFeatures {
     } on PlatformException {
       return false;
     } on MissingPluginException {
-      try {
-        return await saf.delete(uri) ?? false;
-      } catch (_) {
-        return false;
-      }
+      return false;
     }
   }
 

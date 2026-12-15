@@ -63,7 +63,6 @@ private const val CHANNEL = "dev.imranr.obtainium/installer"
 private const val EXTERNAL_INSTALL_CHANNEL = "dev.imranr.obtainium/external_install"
 private const val DEVICE_APPS_CHANNEL = "dev.imranr.obtainium/device_apps"
 private const val POWER_CHANNEL = "dev.imranr.obtainium/power"
-private const val STORAGE_CHANNEL = "dev.imranr.obtainium/storage"
 private const val SHARE_CHANNEL = "dev.imranr.obtainium/share"
 private const val NOTIFICATIONS_CHANNEL = "dev.imranr.obtainium/notifications"
 private const val DIAGNOSTICS_CHANNEL = "dev.imranr.obtainium/diagnostics"
@@ -334,9 +333,6 @@ class MainActivity : FlutterActivity() {
     // main thread stays responsive; results are posted back on the main looper
     // (a MethodChannel.Result must be answered on the platform thread).
     private val deviceAppsExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    // Off-main-thread executor for SAF operations (e.g. DocumentsContract.deleteDocument)
-    // so slow content providers cannot block the platform main thread and cause an ANR.
-    private val storageExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -758,85 +754,11 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
-        MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            STORAGE_CHANNEL,
-        ).setMethodCallHandler { call, result ->
-            when (call.method) {
-                "openPersistedDocumentTree" -> {
-                    openPersistedDocumentTree(call.argument<String>("initialUri"), result)
-                }
-                "hasPersistedDocumentTreePermission" -> {
-                    result.success(
-                        hasPersistedDocumentTreePermission(call.argument<String>("uri")),
-                    )
-                }
-                "deleteDocument" -> {
-                    val uriString = call.argument<String>("uri")
-                    if (uriString.isNullOrBlank()) {
-                        result.success(false)
-                    } else {
-                        storageExecutor.execute {
-                            val deleted = try {
-                                DocumentsContract.deleteDocument(
-                                    contentResolver,
-                                    Uri.parse(uriString),
-                                )
-                            } catch (_: Exception) {
-                                false
-                            }
-                            mainHandler.post { result.success(deleted) }
-                        }
-                    }
-                }
-                "findDocument" -> {
-                    val treeUri = call.argument<String>("treeUri")
-                    val displayName = call.argument<String>("displayName")
-                    if (treeUri.isNullOrBlank() || displayName.isNullOrEmpty()) {
-                        result.success(null)
-                    } else {
-                        storageExecutor.execute {
-                            try {
-                                val found = findChildDocument(Uri.parse(treeUri), displayName)
-                                mainHandler.post { result.success(found?.toString()) }
-                            } catch (e: Exception) {
-                                mainHandler.post {
-                                    result.error("FIND_DOCUMENT_FAILED", e.message ?: e.javaClass.name, null)
-                                }
-                            }
-                        }
-                    }
-                }
-                "copyFileToDocument" -> {
-                    val path = call.argument<String>("path")
-                    val treeUri = call.argument<String>("treeUri")
-                    val displayName = call.argument<String>("displayName")
-                    val mimeType = call.argument<String>("mimeType")
-                    if (path.isNullOrBlank() || treeUri.isNullOrBlank() ||
-                        displayName.isNullOrEmpty() || mimeType.isNullOrBlank()
-                    ) {
-                        result.success(false)
-                    } else {
-                        storageExecutor.execute {
-                            try {
-                                val copied = copyFileToDocument(
-                                    File(path),
-                                    Uri.parse(treeUri),
-                                    displayName,
-                                    mimeType,
-                                )
-                                mainHandler.post { result.success(copied) }
-                            } catch (e: Exception) {
-                                mainHandler.post {
-                                    result.error("COPY_TO_DOCUMENT_FAILED", e.message ?: e.javaClass.name, null)
-                                }
-                            }
-                        }
-                    }
-                }
-                else -> result.notImplemented()
-            }
-        }
+        SafStorageChannel.attach(
+            context = applicationContext,
+            flutterEngine = flutterEngine,
+            openPersistedDocumentTree = ::openPersistedDocumentTree,
+        )
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             NOTIFICATIONS_CHANNEL,
@@ -1028,92 +950,6 @@ class MainActivity : FlutterActivity() {
             ?.toString()
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-    }
-
-    /// The ID of the folder [treeUri] names: the tree's root, or, for a
-    /// document URI inside the tree, that document (as DocumentFile.fromTreeUri
-    /// reads it).
-    private fun treeFolderDocumentId(treeUri: Uri): String =
-        if (DocumentsContract.isDocumentUri(this, treeUri)) {
-            DocumentsContract.getDocumentId(treeUri)
-        } else {
-            DocumentsContract.getTreeDocumentId(treeUri)
-        }
-
-    /// The child named [displayName] of the folder [treeUri] names, or null.
-    /// One query: DocumentFile.findFile makes one more for each child's name.
-    /// Runs on [storageExecutor].
-    private fun findChildDocument(treeUri: Uri, displayName: String): Uri? {
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(
-            treeUri,
-            treeFolderDocumentId(treeUri),
-        )
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-        )
-        contentResolver.query(children, projection, null, null, null)?.use { cursor ->
-            while (cursor.moveToNext()) {
-                if (cursor.getString(1) == displayName) {
-                    return DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(0))
-                }
-            }
-        }
-        return null
-    }
-
-    /// Copies [source] into the folder [treeUri] names as [displayName],
-    /// replacing a document of that name. False when the provider creates no
-    /// document; throws when the copy fails, after deleting what it wrote.
-    /// Runs on [storageExecutor].
-    private fun copyFileToDocument(
-        source: File,
-        treeUri: Uri,
-        displayName: String,
-        mimeType: String,
-    ): Boolean {
-        findChildDocument(treeUri, displayName)?.let { existing ->
-            // As before: a document that won't go leaves the new one to take
-            // a numbered name.
-            try {
-                DocumentsContract.deleteDocument(contentResolver, existing)
-            } catch (_: Exception) {
-            }
-        }
-        val folder = DocumentsContract.buildDocumentUriUsingTree(
-            treeUri,
-            treeFolderDocumentId(treeUri),
-        )
-        val created = DocumentsContract.createDocument(
-            contentResolver,
-            folder,
-            mimeType,
-            displayName,
-        ) ?: return false
-        try {
-            val output = contentResolver.openOutputStream(created, "w")
-                ?: throw IOException("No output stream for $created")
-            output.use { out -> source.inputStream().use { it.copyTo(out) } }
-        } catch (e: Exception) {
-            try {
-                DocumentsContract.deleteDocument(contentResolver, created)
-            } catch (_: Exception) {
-            }
-            throw e
-        }
-        return true
-    }
-
-    private fun hasPersistedDocumentTreePermission(uriString: String?): Boolean {
-        if (uriString.isNullOrBlank()) {
-            return false
-        }
-        val uri = Uri.parse(uriString)
-        return contentResolver.persistedUriPermissions.any { persistedPermission ->
-            persistedPermission.uri == uri &&
-                persistedPermission.isReadPermission &&
-                persistedPermission.isWritePermission
-        }
     }
 
     // DocumentsUI resolves EXTRA_INITIAL_URI as a *document* URI, but a picked folder is persisted
