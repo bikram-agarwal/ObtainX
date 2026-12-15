@@ -49,34 +49,31 @@ void main() {
   final provider = _TestAppsProvider();
 
   group('getCorrectedInstallStatusAppIfPossible Needs attention clearing', () {
-    test(
-      'clears stale installConflict when app is already up to date (ObtainX#443)',
-      () {
-        final app = _makeApp(
-          installedVersion: '7.6.2-dev.2',
-          latestVersion: '7.6.2-dev.2',
-          additionalSettings: {
-            observedPackageIdKey: 'app.revanced.android.gms',
-            observedVersionNameKey: '7.6.2-dev.2',
-            observedVersionCodeKey: 255070339,
-            needsAttentionCodeKey: needsAttentionInstallConflict,
-          },
-        );
-        final info = _TestPackageInfo(
-          versionName: '7.6.2-dev.2',
-          versionCode: 255070339,
-        );
+    test('clears stale installConflict when app is already up to date (ObtainX#443)', () {
+      final app = _makeApp(
+        installedVersion: '7.6.2-dev.2',
+        latestVersion: '7.6.2-dev.2',
+        additionalSettings: {
+          observedPackageIdKey: 'app.revanced.android.gms',
+          observedVersionNameKey: '7.6.2-dev.2',
+          observedVersionCodeKey: 255070339,
+          needsAttentionCodeKey: needsAttentionInstallConflict,
+        },
+      );
+      final info = _TestPackageInfo(
+        versionName: '7.6.2-dev.2',
+        versionCode: 255070339,
+      );
 
-        final corrected = provider.getCorrectedInstallStatusAppIfPossible(
-          app,
-          info,
-        );
+      final corrected = provider.getCorrectedInstallStatusAppIfPossible(
+        app,
+        info,
+      );
 
-        expect(corrected, isNotNull);
-        expect(appNeedsAttention(corrected!), isFalse);
-        expect(corrected.additionalSettings[needsAttentionCodeKey], isNull);
-      },
-    );
+      expect(corrected, isNotNull);
+      expect(appNeedsAttention(corrected!), isFalse);
+      expect(corrected.additionalSettings[needsAttentionCodeKey], isNull);
+    });
 
     test(
       'clears installConflict when device package updates to a newer build',
@@ -167,9 +164,8 @@ void main() {
         installedVersion: '7.6.1',
         latestVersion: '7.6.2-dev.2',
       );
-      final pending = InstallReleaseSnapshot.fromApp(
-        baseApp,
-      ).withPackage(targetInfo);
+      final pending = InstallReleaseSnapshot.fromApp(baseApp)
+          .withPackage(targetInfo);
       final app = baseApp.copyWith(
         additionalSettings: {
           pendingInstallReleaseKey: pending.toJson(),
@@ -233,49 +229,43 @@ void main() {
             versionCode: 255070337,
           ),
           target: target,
-          after: _TestPackageInfo(
-            versionName: '7.6.1',
-            versionCode: 255070337,
-          ),
+          after: _TestPackageInfo(versionName: '7.6.1', versionCode: 255070337),
         ),
         isFalse,
       );
     });
 
-    test(
-      'distinguishes same-version reinstall success vs failure via lastUpdateTime',
-      () {
-        final before = _TestPackageInfo(
-          versionName: '7.6.2-dev.2',
-          versionCode: 255070339,
-          lastUpdateTime: 1000,
-        );
-        expect(
-          didTargetPackageInstallLand(
-            before: before,
-            target: target,
-            after: _TestPackageInfo(
-              versionName: '7.6.2-dev.2',
-              versionCode: 255070339,
-              lastUpdateTime: 2000,
-            ),
+    test('distinguishes same-version reinstall success vs failure via lastUpdateTime', () {
+      final before = _TestPackageInfo(
+        versionName: '7.6.2-dev.2',
+        versionCode: 255070339,
+        lastUpdateTime: 1000,
+      );
+      expect(
+        didTargetPackageInstallLand(
+          before: before,
+          target: target,
+          after: _TestPackageInfo(
+            versionName: '7.6.2-dev.2',
+            versionCode: 255070339,
+            lastUpdateTime: 2000,
           ),
-          isTrue,
-        );
-        expect(
-          didTargetPackageInstallLand(
-            before: before,
-            target: target,
-            after: _TestPackageInfo(
-              versionName: '7.6.2-dev.2',
-              versionCode: 255070339,
-              lastUpdateTime: 1000,
-            ),
+        ),
+        isTrue,
+      );
+      expect(
+        didTargetPackageInstallLand(
+          before: before,
+          target: target,
+          after: _TestPackageInfo(
+            versionName: '7.6.2-dev.2',
+            versionCode: 255070339,
+            lastUpdateTime: 1000,
           ),
-          isFalse,
-        );
-      },
-    );
+        ),
+        isFalse,
+      );
+    });
   });
 
   group('runWithPackageInstallLock', () {

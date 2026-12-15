@@ -234,32 +234,29 @@ void main() {
       expect(provider.earliestNextUpdateCheckDue(), isNull);
     });
 
-    test(
-      'a rate-limited app is skipped until its cooldown and holds next due in the future',
-      () async {
-        final provider = await _provider(updateInterval: 360);
-        final DateTime retryAt = DateTime.now().add(const Duration(minutes: 45));
-        provider.settingsProvider.bgRateLimitBackoff = {
-          'rl': BgRateLimitBackoff(until: retryAt, attempts: 1),
-        };
-        provider.apps['rl'] = AppInMemory(
-          _app(
-            id: 'rl',
-            lastUpdateCheck: DateTime.now().subtract(const Duration(hours: 10)),
-          ),
-          null,
-          null,
-          null,
-        );
+    test('a rate-limited app is skipped until its cooldown and holds next due in the future', () async {
+      final provider = await _provider(updateInterval: 360);
+      final DateTime retryAt = DateTime.now().add(const Duration(minutes: 45));
+      provider.settingsProvider.bgRateLimitBackoff = {
+        'rl': BgRateLimitBackoff(until: retryAt, attempts: 1),
+      };
+      provider.apps['rl'] = AppInMemory(
+        _app(
+          id: 'rl',
+          lastUpdateCheck: DateTime.now().subtract(const Duration(hours: 10)),
+        ),
+        null,
+        null,
+        null,
+      );
 
-        expect(provider.getAppsSortedByUpdateCheckTime(), isEmpty);
-        expect(provider.getAppsSortedByUpdateCheckTime(forceAll: true), ['rl']);
-        expect(
-          provider.earliestNextUpdateCheckDue()?.millisecondsSinceEpoch,
-          retryAt.millisecondsSinceEpoch,
-        );
-      },
-    );
+      expect(provider.getAppsSortedByUpdateCheckTime(), isEmpty);
+      expect(provider.getAppsSortedByUpdateCheckTime(forceAll: true), ['rl']);
+      expect(
+        provider.earliestNextUpdateCheckDue()?.millisecondsSinceEpoch,
+        retryAt.millisecondsSinceEpoch,
+      );
+    });
   });
 
   group('AppCheckStore connection', () {

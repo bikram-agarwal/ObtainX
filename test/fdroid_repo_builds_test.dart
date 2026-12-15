@@ -252,4 +252,98 @@ void main() {
       [3, 1, 4],
     );
   });
+
+  group('trailing slash normalization and search', () {
+    test('standardizeUrl strips trailing slashes and index filenames', () {
+      final repo = FDroidRepo();
+      expect(
+        repo.standardizeUrl(
+          'https://brave-browser-apk-release.s3.brave.com/fdroid/repo/',
+        ),
+        'https://brave-browser-apk-release.s3.brave.com/fdroid/repo',
+      );
+      expect(
+        repo.standardizeUrl(
+          'https://brave-browser-apk-release.s3.brave.com/fdroid/repo/?appId=com.brave.browser&foo=bar',
+        ),
+        'https://brave-browser-apk-release.s3.brave.com/fdroid/repo?appId=com.brave.browser',
+      );
+      expect(
+        repo.standardizeUrl('https://example.com/fdroid/repo/index.xml/'),
+        'https://example.com/fdroid/repo',
+      );
+      expect(
+        repo.standardizeUrl('https://example.com/fdroid/repo/index-v2.json/'),
+        'https://example.com/fdroid/repo',
+      );
+      expect(
+        repo.standardizeUrl('https://example.com/'),
+        'https://example.com',
+      );
+    });
+
+    for (final bool v1 in [false, true]) {
+      test(
+        '${v1 ? 'index.xml' : 'index-v2.json'} handles trailing slash in getLatestAPKDetails and search',
+        () async {
+          final repo = _TestFDroidRepo(['arm64-v8a'], servesIndexXml: v1);
+          final details = await repo.getLatestAPKDetails('$_repo/', {
+            'appIdOrName': ' $_appId ',
+            'trySelectingSuggestedVersionCode': true,
+          });
+          expect(details.version, '26.08.2');
+          expect(details.apkUrls.map((e) => e.value), [
+            '$_repo/itinerary-20261021-arm64-v8a.apk',
+          ]);
+
+          final searchResults = await repo.search(
+            'ITINERARY',
+            querySettings: {'url': '$_repo/'},
+          );
+          expect(searchResults.keys, ['$_repo?appId=$_appId']);
+          expect(searchResults.values.single.first, 'KDE Itinerary');
+        },
+      );
+    }
+
+    test('variant helpers strip trailing slashes before requesting', () async {
+      final requestedUrls = <String>[];
+      Future<http.Response> fakeRequest(
+        String url,
+        Map<String, dynamic> settings,
+      ) async {
+        requestedUrls.add(url);
+        if (url == '$_repo/index.xml') {
+          return http.Response(
+            _indexXml,
+            200,
+            request: http.Request('GET', Uri.parse(url)),
+          );
+        }
+        if (url == '$_repo/index-v2.json') {
+          return http.Response(
+            _index,
+            200,
+            request: http.Request('GET', Uri.parse(url)),
+          );
+        }
+        return http.Response('Not found', 404);
+      }
+
+      final xmlRes = await fdroidRepoRequestIndexWithVariants(
+        fakeRequest,
+        '$_repo/',
+        const {},
+      );
+      expect(xmlRes.statusCode, 200);
+
+      final v2Index = await fdroidRepoRequestIndexV2WithVariants(
+        fakeRequest,
+        '$_repo/',
+        const {},
+      );
+      expect(v2Index, isNotNull);
+      expect(requestedUrls, ['$_repo/index.xml', '$_repo/index-v2.json']);
+    });
+  });
 }

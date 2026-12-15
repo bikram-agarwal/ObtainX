@@ -2328,7 +2328,6 @@ Future<void> _bgUpdateCheckBody(
   required bool forceAll,
   Future<void> Function()? onWorkStarted,
 }) async {
-
   await EasyLocalization.ensureInitialized();
   await TranslationLoader.load();
   unawaited(bgLogs.add('BG task started $taskId: $params'));

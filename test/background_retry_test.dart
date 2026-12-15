@@ -130,120 +130,133 @@ void main() {
   });
 
   group('bgRunUpdateCheck in-process retries and rate-limit backoff (#445)', () {
-    test('retries transient failures in-process and returns update on recovery', () async {
-      final settings = await _makeSettings();
-      final logs = _FakeLogsProvider();
-      final notifs = _FakeNotificationsProvider();
-      final List<Duration> waits = [];
-      final List<Set<String>> seenRetriedIds = [];
-      int pass = 0;
+    test(
+      'retries transient failures in-process and returns update on recovery',
+      () async {
+        final settings = await _makeSettings();
+        final logs = _FakeLogsProvider();
+        final notifs = _FakeNotificationsProvider();
+        final List<Duration> waits = [];
+        final List<Set<String>> seenRetriedIds = [];
+        int pass = 0;
 
-      final app = _makeApp('a');
-      final updatedApp = _makeApp('a', latestVersion: '2.0');
-      final provider = _FakeAppsProvider(settingsProvider: settings);
-      provider.apps['a'] = AppInMemory(app, null, null, null);
+        final app = _makeApp('a');
+        final updatedApp = _makeApp('a', latestVersion: '2.0');
+        final provider = _FakeAppsProvider(settingsProvider: settings);
+        provider.apps['a'] = AppInMemory(app, null, null, null);
 
-      final result = await bgRunUpdateCheck(
-        'test_task',
-        [const MapEntry('a', 0)],
-        provider,
-        notifs,
-        logs,
-        retryDelay: (d) async => waits.add(d),
-        saveAppsFn: provider.recordSavedApps,
-        checkUpdatesFn: ({required specificIds, required retriedIds}) async {
-          seenRetriedIds.add(retriedIds);
-          pass++;
-          if (pass <= 2) {
+        final result = await bgRunUpdateCheck(
+          'test_task',
+          [const MapEntry('a', 0)],
+          provider,
+          notifs,
+          logs,
+          retryDelay: (d) async => waits.add(d),
+          saveAppsFn: provider.recordSavedApps,
+          checkUpdatesFn: ({required specificIds, required retriedIds}) async {
+            seenRetriedIds.add(retriedIds);
+            pass++;
+            if (pass <= 2) {
+              final errors = MultiAppMultiError();
+              errors.add('a', _httpError(503), appName: 'a');
+              throw CheckUpdatesException(const [], errors);
+            }
+            return [updatedApp];
+          },
+        );
+
+        expect(pass, 3);
+        expect(waits, [const Duration(seconds: 1), const Duration(seconds: 2)]);
+        expect(seenRetriedIds, [
+          isEmpty,
+          {'a'},
+          {'a'},
+        ]);
+        expect(result.updates.map((a) => a.latestVersion), ['2.0']);
+        expect(result.toThrow.rawErrors, isEmpty);
+      },
+    );
+
+    test(
+      'caps in-process transient retries at 4 and advances lastUpdateCheck',
+      () async {
+        final settings = await _makeSettings();
+        final logs = _FakeLogsProvider();
+        final notifs = _FakeNotificationsProvider();
+        final List<Duration> waits = [];
+        final fixedNow = DateTime(2026, 12, 14, 12, 0);
+        int pass = 0;
+
+        final provider = _FakeAppsProvider(settingsProvider: settings);
+        provider.apps['a'] = AppInMemory(_makeApp('a'), null, null, null);
+
+        final result = await bgRunUpdateCheck(
+          'test_task',
+          [const MapEntry('a', 0)],
+          provider,
+          notifs,
+          logs,
+          retryDelay: (d) async => waits.add(d),
+          nowProvider: () => fixedNow,
+          saveAppsFn: provider.recordSavedApps,
+          checkUpdatesFn: ({required specificIds, required retriedIds}) async {
+            pass++;
             final errors = MultiAppMultiError();
             errors.add('a', _httpError(503), appName: 'a');
             throw CheckUpdatesException(const [], errors);
-          }
-          return [updatedApp];
-        },
-      );
+          },
+        );
 
-      expect(pass, 3);
-      expect(waits, [const Duration(seconds: 1), const Duration(seconds: 2)]);
-      expect(seenRetriedIds, [isEmpty, {'a'}, {'a'}]);
-      expect(result.updates.map((a) => a.latestVersion), ['2.0']);
-      expect(result.toThrow.rawErrors, isEmpty);
-    });
+        // Initial pass (attempt 0) + 4 retries (attempts 1..4) = 5 passes.
+        expect(pass, 5);
+        expect(waits, [
+          const Duration(seconds: 1),
+          const Duration(seconds: 2),
+          const Duration(seconds: 3),
+          const Duration(seconds: 4),
+        ]);
+        expect(result.toThrow.rawErrors.keys, ['a']);
+        expect(provider.apps['a']!.app.lastUpdateCheck, fixedNow);
+      },
+    );
 
-    test('caps in-process transient retries at 4 and advances lastUpdateCheck', () async {
-      final settings = await _makeSettings();
-      final logs = _FakeLogsProvider();
-      final notifs = _FakeNotificationsProvider();
-      final List<Duration> waits = [];
-      final fixedNow = DateTime(2026, 12, 14, 12, 0);
-      int pass = 0;
+    test(
+      'defers RateLimitError via persisted backoff without sleeping in-process',
+      () async {
+        final settings = await _makeSettings(updateInterval: 360);
+        final logs = _FakeLogsProvider();
+        final notifs = _FakeNotificationsProvider();
+        final List<Duration> waits = [];
+        final fixedNow = DateTime(2026, 12, 14, 12, 0);
 
-      final provider = _FakeAppsProvider(settingsProvider: settings);
-      provider.apps['a'] = AppInMemory(_makeApp('a'), null, null, null);
+        final provider = _FakeAppsProvider(settingsProvider: settings);
+        provider.apps['rl'] = AppInMemory(_makeApp('rl'), null, null, null);
 
-      final result = await bgRunUpdateCheck(
-        'test_task',
-        [const MapEntry('a', 0)],
-        provider,
-        notifs,
-        logs,
-        retryDelay: (d) async => waits.add(d),
-        nowProvider: () => fixedNow,
-        saveAppsFn: provider.recordSavedApps,
-        checkUpdatesFn: ({required specificIds, required retriedIds}) async {
-          pass++;
-          final errors = MultiAppMultiError();
-          errors.add('a', _httpError(503), appName: 'a');
-          throw CheckUpdatesException(const [], errors);
-        },
-      );
+        final result = await bgRunUpdateCheck(
+          'test_task',
+          [const MapEntry('rl', 0)],
+          provider,
+          notifs,
+          logs,
+          retryDelay: (d) async => waits.add(d),
+          nowProvider: () => fixedNow,
+          saveAppsFn: provider.recordSavedApps,
+          checkUpdatesFn: ({required specificIds, required retriedIds}) async {
+            final errors = MultiAppMultiError();
+            errors.add('rl', RateLimitError(45), appName: 'rl');
+            throw CheckUpdatesException(const [], errors);
+          },
+        );
 
-      // Initial pass (attempt 0) + 4 retries (attempts 1..4) = 5 passes.
-      expect(pass, 5);
-      expect(waits, [
-        const Duration(seconds: 1),
-        const Duration(seconds: 2),
-        const Duration(seconds: 3),
-        const Duration(seconds: 4),
-      ]);
-      expect(result.toThrow.rawErrors.keys, ['a']);
-      expect(provider.apps['a']!.app.lastUpdateCheck, fixedNow);
-    });
-
-    test('defers RateLimitError via persisted backoff without sleeping in-process', () async {
-      final settings = await _makeSettings(updateInterval: 360);
-      final logs = _FakeLogsProvider();
-      final notifs = _FakeNotificationsProvider();
-      final List<Duration> waits = [];
-      final fixedNow = DateTime(2026, 12, 14, 12, 0);
-
-      final provider = _FakeAppsProvider(settingsProvider: settings);
-      provider.apps['rl'] = AppInMemory(_makeApp('rl'), null, null, null);
-
-      final result = await bgRunUpdateCheck(
-        'test_task',
-        [const MapEntry('rl', 0)],
-        provider,
-        notifs,
-        logs,
-        retryDelay: (d) async => waits.add(d),
-        nowProvider: () => fixedNow,
-        saveAppsFn: provider.recordSavedApps,
-        checkUpdatesFn: ({required specificIds, required retriedIds}) async {
-          final errors = MultiAppMultiError();
-          errors.add('rl', RateLimitError(45), appName: 'rl');
-          throw CheckUpdatesException(const [], errors);
-        },
-      );
-
-      expect(waits, isEmpty);
-      expect(result.toThrow.rawErrors, isEmpty);
-      expect(provider.apps['rl']!.app.lastUpdateCheck, isNull);
-      final backoff = settings.bgRateLimitBackoff['rl'];
-      expect(backoff, isNotNull);
-      expect(backoff!.attempts, 1);
-      expect(backoff.until, fixedNow.add(const Duration(minutes: 45)));
-    });
+        expect(waits, isEmpty);
+        expect(result.toThrow.rawErrors, isEmpty);
+        expect(provider.apps['rl']!.app.lastUpdateCheck, isNull);
+        final backoff = settings.bgRateLimitBackoff['rl'];
+        expect(backoff, isNotNull);
+        expect(backoff!.attempts, 1);
+        expect(backoff.until, fixedNow.add(const Duration(minutes: 45)));
+      },
+    );
 
     test('exhausted RateLimitError clears backoff and advances lastUpdateCheck quietly', () async {
       final settings = await _makeSettings(updateInterval: 360);
@@ -294,42 +307,45 @@ void main() {
       }
     });
 
-    test('skips concurrent run while lock is held and releases afterwards', () async {
-      final Completer<void> hold = Completer<void>();
-      final Completer<void> entered = Completer<void>();
-      int secondRuns = 0;
+    test(
+      'skips concurrent run while lock is held and releases afterwards',
+      () async {
+        final Completer<void> hold = Completer<void>();
+        final Completer<void> entered = Completer<void>();
+        int secondRuns = 0;
 
-      final Future<bool> first = tryRunWithBgUpdateLock(
-        lockDirectory: tempDir,
-        action: () async {
-          entered.complete();
-          await hold.future;
-        },
-      );
-      await entered.future;
+        final Future<bool> first = tryRunWithBgUpdateLock(
+          lockDirectory: tempDir,
+          action: () async {
+            entered.complete();
+            await hold.future;
+          },
+        );
+        await entered.future;
 
-      final bool secondRan = await tryRunWithBgUpdateLock(
-        lockDirectory: tempDir,
-        action: () async {
-          secondRuns++;
-        },
-      );
+        final bool secondRan = await tryRunWithBgUpdateLock(
+          lockDirectory: tempDir,
+          action: () async {
+            secondRuns++;
+          },
+        );
 
-      expect(secondRan, isFalse);
-      expect(secondRuns, 0);
+        expect(secondRan, isFalse);
+        expect(secondRuns, 0);
 
-      hold.complete();
-      expect(await first, isTrue);
+        hold.complete();
+        expect(await first, isTrue);
 
-      final bool thirdRan = await tryRunWithBgUpdateLock(
-        lockDirectory: tempDir,
-        action: () async {
-          secondRuns++;
-        },
-      );
-      expect(thirdRan, isTrue);
-      expect(secondRuns, 1);
-    });
+        final bool thirdRan = await tryRunWithBgUpdateLock(
+          lockDirectory: tempDir,
+          action: () async {
+            secondRuns++;
+          },
+        );
+        expect(thirdRan, isTrue);
+        expect(secondRuns, 1);
+      },
+    );
 
     test('replaces a stale lock left behind by a killed worker', () async {
       final File staleLock = File('${tempDir.path}/.obtainx_bg_update.lock');

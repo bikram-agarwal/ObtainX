@@ -72,24 +72,21 @@ void main() {
           .setMockMethodCallHandler(sharedStorageChannel, null);
     });
 
-    test(
-      'returns false without falling back to main-thread shared_storage delete when channel is missing',
-      () async {
-        bool sharedStorageCalled = false;
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(sharedStorageChannel, (call) async {
-              sharedStorageCalled = true;
-              return true;
-            });
+    test('returns false without falling back to main-thread shared_storage delete when channel is missing', () async {
+      bool sharedStorageCalled = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(sharedStorageChannel, (call) async {
+            sharedStorageCalled = true;
+            return true;
+          });
 
-        final bool deleted = await NativeFeatures.deleteDocument(
-          Uri.parse('content://example/tree/primary%3ABackups/document/old'),
-        );
+      final bool deleted = await NativeFeatures.deleteDocument(
+        Uri.parse('content://example/tree/primary%3ABackups/document/old'),
+      );
 
-        expect(deleted, isFalse);
-        expect(sharedStorageCalled, isFalse);
-      },
-    );
+      expect(deleted, isFalse);
+      expect(sharedStorageCalled, isFalse);
+    });
 
     test('uses off-main-thread storage channel when attached', () async {
       String? deletedUri;
@@ -112,48 +109,51 @@ void main() {
     });
   });
 
-  test('tryRunWithAutoExportLock serializes concurrent auto-exports (#446)', () async {
-    final Directory tempDir = Directory.systemTemp.createTempSync(
-      'auto_export_lock_test_',
-    );
-    addTearDown(() {
-      if (tempDir.existsSync()) {
-        tempDir.deleteSync(recursive: true);
-      }
-    });
+  test(
+    'tryRunWithAutoExportLock serializes concurrent auto-exports (#446)',
+    () async {
+      final Directory tempDir = Directory.systemTemp.createTempSync(
+        'auto_export_lock_test_',
+      );
+      addTearDown(() {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
 
-    final Completer<void> entered = Completer<void>();
-    final Completer<void> release = Completer<void>();
-    int secondRuns = 0;
+      final Completer<void> entered = Completer<void>();
+      final Completer<void> release = Completer<void>();
+      int secondRuns = 0;
 
-    final Future<bool> first = tryRunWithAutoExportLock(
-      lockDirectory: tempDir,
-      action: () async {
-        entered.complete();
-        await release.future;
-      },
-    );
-    await entered.future;
+      final Future<bool> first = tryRunWithAutoExportLock(
+        lockDirectory: tempDir,
+        action: () async {
+          entered.complete();
+          await release.future;
+        },
+      );
+      await entered.future;
 
-    final bool secondRan = await tryRunWithAutoExportLock(
-      lockDirectory: tempDir,
-      action: () async {
-        secondRuns++;
-      },
-    );
-    expect(secondRan, isFalse);
-    expect(secondRuns, 0);
+      final bool secondRan = await tryRunWithAutoExportLock(
+        lockDirectory: tempDir,
+        action: () async {
+          secondRuns++;
+        },
+      );
+      expect(secondRan, isFalse);
+      expect(secondRuns, 0);
 
-    release.complete();
-    expect(await first, isTrue);
+      release.complete();
+      expect(await first, isTrue);
 
-    final bool thirdRan = await tryRunWithAutoExportLock(
-      lockDirectory: tempDir,
-      action: () async {
-        secondRuns++;
-      },
-    );
-    expect(thirdRan, isTrue);
-    expect(secondRuns, 1);
-  });
+      final bool thirdRan = await tryRunWithAutoExportLock(
+        lockDirectory: tempDir,
+        action: () async {
+          secondRuns++;
+        },
+      );
+      expect(thirdRan, isTrue);
+      expect(secondRuns, 1);
+    },
+  );
 }

@@ -2155,6 +2155,19 @@ class AddAppPageState extends State<AddAppPage> {
     Widget buildBottomActionFab() {
       final bool addsSearchResults =
           widget._searchAddsMultipleApps && _mode == _AddMode.search;
+      final VoidCallback? onPressed = addsSearchResults
+          ? batchSearchAddAction()
+          : urlAddAction();
+      final bool isDisabled = onPressed == null && !gettingAppInfo;
+      final ThemeData fabTheme = Theme.of(context);
+      final ColorScheme fabScheme = fabTheme.colorScheme;
+      final Color disabledSaveFabColor =
+          Color.lerp(
+            fabScheme.surfaceContainerHighest,
+            fabScheme.onSurface,
+            fabTheme.brightness == Brightness.dark ? 0.18 : 0.08,
+          ) ??
+          fabScheme.surfaceContainerHighest;
       return FloatingActionButton.extended(
         key: ValueKey<String>(
           addsSearchResults
@@ -2162,10 +2175,18 @@ class AddAppPageState extends State<AddAppPage> {
               : 'add-app-save-fab',
         ),
         heroTag: 'add-app-save-fab',
-        onPressed: addsSearchResults ? batchSearchAddAction() : urlAddAction(),
+        onPressed: onPressed,
+        backgroundColor: isDisabled ? disabledSaveFabColor : null,
+        foregroundColor: isDisabled
+            ? fabScheme.onSurface.withValues(alpha: 0.48)
+            : null,
+        elevation: isDisabled ? 0 : null,
+        highlightElevation: isDisabled ? 0 : null,
+        hoverElevation: isDisabled ? 0 : null,
+        focusElevation: isDisabled ? 0 : null,
         icon: gettingAppInfo
             ? ExpressiveLoadingIndicator(
-                color: Theme.of(context).colorScheme.onPrimaryContainer,
+                color: fabScheme.onPrimaryContainer,
                 constraints: const BoxConstraints.tightFor(
                   width: 24,
                   height: 24,
