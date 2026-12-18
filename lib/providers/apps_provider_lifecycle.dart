@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:android_intent_plus/android_intent.dart';
+import 'package:android_intent_plus/flag.dart';
 import 'package:android_package_manager/android_package_manager.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
@@ -2071,6 +2072,10 @@ extension AppsProviderLifecycle on AppsProvider {
   }
 
   Future<void> openAppSettings(String appId) async {
+    // MainActivity.startActivity adds FLAG_ACTIVITY_NEW_TASK for all external
+    // launches; FLAG_ACTIVITY_CLEAR_TOP ensures opening a second app's info
+    // navigates to the new app even when the target task is already open.
+    const List<int> infoFlags = <int>[Flag.FLAG_ACTIVITY_CLEAR_TOP];
     // When enabled, open the app's info in the App Manager app instead of the
     // system settings screen (parity with fork main). Falls back to system
     // settings if App Manager isn't installed or the launch fails.
@@ -2079,6 +2084,7 @@ extension AppsProviderLifecycle on AppsProvider {
         final AndroidIntent intent = AndroidIntent(
           action: 'android.intent.action.VIEW',
           data: 'app-manager://details?id=$appId',
+          flags: infoFlags,
         );
         await intent.launch();
         return;
@@ -2089,6 +2095,7 @@ extension AppsProviderLifecycle on AppsProvider {
     final AndroidIntent intent = AndroidIntent(
       action: 'action_application_details_settings',
       data: 'package:$appId',
+      flags: infoFlags,
     );
     await intent.launch();
   }

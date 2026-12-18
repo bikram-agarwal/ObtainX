@@ -57,9 +57,7 @@ Uri? linkImportIn(String text) {
   for (final String part in pasted) {
     final Uri? link = _importLinkIn(part);
     if (link == null) return null;
-    final Object? payload = jsonDecode(
-      Uri.decodeComponent(link.path.substring(1)),
-    );
+    final Object? payload = jsonDecode(linkJson(link));
     if (link.host == 'apps' && payload is List) {
       apps.addAll(payload);
     } else if (link.host == 'app' && payload is Map) {
@@ -75,9 +73,11 @@ Uri? linkImportIn(String text) {
 }
 
 /// The JSON an `obtainium://app/` or `apps/` [link] carries: one app, or a
-/// list of them.
+/// list of them — either in the `url` query parameter (Obtainium 1.6+) or in
+/// the path.
 String linkJson(Uri link) =>
-    Uri.decodeComponent(link.path.length > 1 ? link.path.substring(1) : '');
+    link.queryParameters['url'] ??
+    (link.path.length > 1 ? Uri.decodeComponent(link.path.substring(1)) : '');
 
 /// The apps an `obtainium://app/` or `apps/` [link] carries, laid out as a
 /// backup's are, for `parseBackupContent`.
@@ -97,7 +97,7 @@ Uri? _importLinkIn(String text) {
   final Uri? uri = Uri.tryParse(link);
   if (uri == null || !const {'app', 'apps'}.contains(uri.host)) return null;
   try {
-    jsonDecode(Uri.decodeComponent(uri.path.substring(1)));
+    jsonDecode(linkJson(uri));
   } catch (_) {
     return null;
   }

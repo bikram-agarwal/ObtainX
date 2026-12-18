@@ -475,6 +475,34 @@ class MainActivity : FlutterActivity() {
         }, FOCUS_REGAIN_SETTLE_MS)
     }
 
+    /// Launches external activities (URLs, deep links, App Manager, system
+    /// Settings, etc.) in their own task so they appear separately from ObtainX
+    /// in Android Recents instead of stacking inside ObtainX's task.
+    ///
+    /// Covers every non-result launch originating from MainActivity — including
+    /// Flutter plugins such as url_launcher and android_intent_plus — without
+    /// affecting startActivityForResult() flows (SAF folder picker, battery
+    /// optimization prompt), internal ObtainX activities, system share sheets
+    /// (ACTION_CHOOSER), or Chrome Custom Tabs.
+    override fun startActivity(intent: Intent, options: Bundle?) {
+        val adjustedIntent =
+            if (shouldLaunchExternalInNewTask(intent)) {
+                Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            } else {
+                intent
+            }
+        super.startActivity(adjustedIntent, options)
+    }
+
+    private fun shouldLaunchExternalInNewTask(intent: Intent): Boolean {
+        if ((intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0) return false
+        if (intent.component?.packageName == packageName) return false
+        if (intent.`package` == packageName) return false
+        if (intent.action == Intent.ACTION_CHOOSER) return false
+        if (intent.hasExtra("android.support.customtabs.extra.SESSION")) return false
+        return true
+    }
+
     /// Android's per-app language screen for ObtainX (Android 13+), or null on
     /// a device without one to open (some TV builds). Where it exists, it
     /// replaces ObtainX's own language list (lib/services/app_language.dart).
