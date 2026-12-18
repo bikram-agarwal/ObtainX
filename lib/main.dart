@@ -1050,6 +1050,17 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
               _resolveThemeSchemes(settingsProvider, lightDynamic, darkDynamic);
           final ColorScheme lightColorScheme = schemes.light;
           final ColorScheme darkColorScheme = schemes.dark;
+          // Use the light scheme's primary (Material 3 tone 40) as the
+          // notification accent color: it tracks the active theme / Material
+          // You palette while staying mid-dark enough for high contrast on
+          // Android 16 Live Update / Samsung Now Bar status bar chips.
+          final Color notificationAccent = lightColorScheme.primary;
+          NotificationsProvider.activeAccentColor = notificationAccent;
+          unawaited(
+            NativeFeatures.setNotificationAccentColor(
+              notificationAccent.toARGB32(),
+            ),
+          );
 
           final ColorScheme themeColorScheme =
               settingsProvider.theme == ThemeSettings.dark

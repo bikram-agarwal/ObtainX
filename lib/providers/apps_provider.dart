@@ -3149,6 +3149,27 @@ class NativeFeatures {
       ) ??
       false;
 
+  static int? _lastNotificationAccentColor;
+
+  /// Pushes the active theme's light-scheme primary (tone 40) color to Android
+  /// so native notifications — including Android 16 Live Updates / Samsung Now
+  /// Bar chips — stay legible and match the active theme.
+  static Future<void> setNotificationAccentColor(int colorArgb) async {
+    if (!Platform.isAndroid) return;
+    if (_lastNotificationAccentColor == colorArgb) return;
+    _lastNotificationAccentColor = colorArgb;
+    try {
+      await _notificationsChannel.invokeMethod<void>(
+        'setNotificationAccentColor',
+        <String, Object?>{'color': colorArgb},
+      );
+    } on PlatformException {
+      _lastNotificationAccentColor = null;
+    } on MissingPluginException {
+      // Non-Android builds and older runners do not provide this channel.
+    }
+  }
+
   static Future<void> showDownloadProgressNotification({
     required int id,
     required String appId,

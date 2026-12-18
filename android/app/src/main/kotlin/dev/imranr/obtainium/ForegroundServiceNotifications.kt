@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 
 // Notification plumbing shared by ObtainX's foreground services
 // (DownloadForegroundService, UpdateCheckForegroundService) and MainActivity's
@@ -45,6 +46,41 @@ internal fun ensureMinImportanceChannel(
             description = channelDescription
         },
     )
+}
+
+private const val NOTIFICATION_THEME_PREFS = "obtainx_notification_theme"
+private const val KEY_NOTIFICATION_ACCENT_COLOR = "accent_color"
+@Volatile private var cachedNotificationAccentColor: Int? = null
+
+/// Stores the active app theme accent color (light-scheme primary, tone 40)
+/// for all native notifications — including Android 16 Live Updates / Samsung
+/// Now Bar chips — so they stay legible and match the active theme.
+internal fun setNotificationAccentColor(context: Context, color: Int) {
+    val opaque = color or (0xFF shl 24)
+    if (cachedNotificationAccentColor == opaque) return
+    cachedNotificationAccentColor = opaque
+    context.applicationContext
+        .getSharedPreferences(NOTIFICATION_THEME_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putInt(KEY_NOTIFICATION_ACCENT_COLOR, opaque)
+        .apply()
+}
+
+/// Returns the cached active theme accent color, falling back to ObtainX's
+/// brand purple when no theme color has been persisted yet.
+internal fun getNotificationAccentColor(context: Context): Int {
+    cachedNotificationAccentColor?.let { return it }
+    val prefs = context.applicationContext
+        .getSharedPreferences(NOTIFICATION_THEME_PREFS, Context.MODE_PRIVATE)
+    val resolved = (
+        if (prefs.contains(KEY_NOTIFICATION_ACCENT_COLOR)) {
+            prefs.getInt(KEY_NOTIFICATION_ACCENT_COLOR, 0)
+        } else {
+            ContextCompat.getColor(context, R.color.shortcut_icon_glyph)
+        }
+        ) or (0xFF shl 24)
+    cachedNotificationAccentColor = resolved
+    return resolved
 }
 
 /// A tap target that brings ObtainX to the front.

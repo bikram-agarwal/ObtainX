@@ -158,6 +158,7 @@ class UpdateCheckForegroundService : Service() {
     ): Notification {
         val builder = Notification.Builder(this, channelCode)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(getNotificationAccentColor(this))
             .setContentTitle(title)
             .setContentIntent(contentIntent)
             .setOngoing(true)

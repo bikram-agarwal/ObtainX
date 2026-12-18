@@ -565,6 +565,10 @@ class NotificationsProvider {
     }
   }
 
+  /// Active theme accent color (light-scheme primary, tone 40) applied to
+  /// Android notifications so icons and accents match the current theme.
+  static Color activeAccentColor = obtainiumThemeColor;
+
   static void Function(String listingKey)? _onOpenAppRequested;
   static String? _pendingOpenAppListingKey;
 
@@ -664,6 +668,7 @@ class NotificationsProvider {
           importance: importance,
           priority:
               importanceToPriority[importance] ?? Priority.defaultPriority,
+          color: activeAccentColor,
           groupKey: '$obtainiumId.$channelCode',
           progress: progPercent ?? 0,
           maxProgress: 100,

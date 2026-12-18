@@ -797,6 +797,13 @@ class MainActivity : FlutterActivity() {
                     "consumePendingDownloadCancels" -> {
                         result.success(consumePendingDownloadCancels())
                     }
+                    "setNotificationAccentColor" -> {
+                        val color = call.argument<Number>("color")?.toInt()
+                        if (color != null) {
+                            setNotificationAccentColor(this, color)
+                        }
+                        result.success(null)
+                    }
                     "showDownloadProgressNotification" -> {
                         try {
                             result.success(showDownloadProgressNotification(call))
@@ -1166,8 +1173,10 @@ class MainActivity : FlutterActivity() {
         } else {
             null
         }
+        val accentColor = getNotificationAccentColor(this)
         val builder = Notification.Builder(this, channelCode)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(accentColor)
             .setContentTitle(title)
             .setContentText(message)
             .setContentIntent(contentIntent)
@@ -1182,7 +1191,12 @@ class MainActivity : FlutterActivity() {
                 progressStyle
                     .setStyledByProgress(true)
                     .setProgress(progressPercent.coerceIn(0, 100))
-                    .setProgressSegments(listOf(Notification.ProgressStyle.Segment(100)))
+                    .setProgressSegments(
+                        listOf(
+                            Notification.ProgressStyle.Segment(100)
+                                .setColor(accentColor),
+                        ),
+                    )
             }
             builder
                 .setStyle(progressStyle)
