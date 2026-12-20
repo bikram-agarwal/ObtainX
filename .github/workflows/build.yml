@@ -153,7 +153,7 @@ jobs:
           # The fdroiddata recipe (metadata/dev.bikram.obtainx.yml) reads this
           # line with sed and checks out the same Flutter version, so this is
           # the only place to bump. Keep the `flutter-version: X.Y.Z` form.
-          flutter-version: 3.50.1
+          flutter-version: 3.50.3
           cache: true
 
       # The runner image has no NDK 28.2 and installs CMake 3.22.1 on first use,

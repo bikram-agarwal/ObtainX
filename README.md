@@ -19,7 +19,7 @@ ObtainX is a modern and supercharged fork of Obtainium. Re-engineered with a stu
 </p>
 
 <p align="center">
-  <a href="https://trendshift.io/repositories/38553" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/38553/daily?language=Dart" alt="bikram-agarwal%2FObtainX | Trendshift" width="250" height="55"/></a>
+  <a href="https://trendshift.io/repositories/38553" target="_blank" rel="noopener noreferrer"><img src="docs/assets/badge_trendshift.svg" alt="bikram-agarwal%2FObtainX | Trendshift" width="250" height="55"/></a>
 </p>
 
 ## 📦 Downloads
@@ -145,7 +145,6 @@ Optimizations made to legacy Obtainium features.
 <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/03_filters.jpg" alt="Live Filters" width="300" /><br />
 </td>
 </tr>
-
 <tr>
 <td width="33%" align="center" valign="top">
 <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/04_app.jpg" alt="Individual App Page" width="300" /><br />
@@ -157,7 +156,6 @@ Optimizations made to legacy Obtainium features.
 <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/06_import_export.jpg" alt="Backup apks, icons, and settings" width="300" /><br />
 </td>
 </tr>
-
 <tr>
 <td width="33%" align="center" valign="top">
 <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/07_add_apps.jpg" alt="Several ways to add new apps" width="300" /><br />
@@ -180,7 +178,6 @@ Optimizations made to legacy Obtainium features.
 <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/tablet_02_view_opts.jpg" alt="View Options: Sorting & grouping" width="450" /><br />
 </td>
 </tr>
-
 <tr>
 <td width="50%" align="center" valign="top">
 <img src="./fastlane/metadata/android/en-US/images/phoneScreenshots/tablet_03_add.jpg" alt="Bulk Import from Device" width="450" /><br />
@@ -218,17 +215,23 @@ Read the original Obtainium [README here](https://github.com/ImranR98/Obtainium/
 
 <table>
   <tr>
-    <td width="50%" align="center">
+    <td width="33%" align="center">
       <a href="https://github.com/bikram-agarwal/Remember">
         <img src="docs/assets/feature_remember.jpg" alt="Remember feature graphic" width="100%">
-      <b>Remember</b></a>
-      <p>Notes, tasks, and reminders that keep coming back until they are done.</p>
+      <b>Remember</b></a><br/>
+      <sub>Notes, tasks, and reminders that keep coming back until they are done.</sub>
     </td>
-    <td width="50%" align="center">
+    <td width="33%" align="center">
       <a href="https://github.com/bikram-agarwal/FilePipe">
         <img src="docs/assets/feature_filepipe.jpg" alt="FilePipe feature graphic" width="100%">
-      <b>FilePipe</b></a>
-      <p>Your files, your rules. Automatically sort and move media with smart rules.</p>
+      <b>FilePipe</b></a><br/>
+      <sub>Your files, your rules. Automatically sort and move media with smart rules.</sub>
+    </td>
+    <td width="33%" align="center">
+      <a href="https://github.com/bikram-agarwal/TagShelf">
+        <img src="docs/assets/feature_tagshelf.jpg" alt="TagShelf feature graphic" width="100%">
+      <b>TagShelf</b></a><br/>
+      <sub>Tag-first local media organizer for Windows. Batch-edit native tags and ratings.</sub>
     </td>
   </tr>
 </table>
@@ -237,10 +240,10 @@ Read the original Obtainium [README here](https://github.com/ImranR98/Obtainium/
 
 <p align="center">
   <!-- Stack / Technical Chips -->
-  <img alt="Android API" src="https://img.shields.io/badge/Api%2021+-50f270?logo=android&logoColor=black&style=for-the-badge"/>
-  <img alt="Flutter" src="https://img.shields.io/badge/Flutter-02569B?logo=flutter&logoColor=white&style=for-the-badge"/>
-  <img alt="Dart" src="https://img.shields.io/badge/Dart-0175C2?logo=dart&logoColor=white&style=for-the-badge"/>
-  <img alt="Material You" src="https://custom-icon-badges.demolab.com/badge/material%20you-lightblue?style=for-the-badge&logoColor=333&logo=material-you"/>
+  <img alt="Android API" src="docs/assets/badge_android_api_21.svg"/>
+  <img alt="Flutter" src="docs/assets/badge_flutter.svg"/>
+  <img alt="Dart" src="docs/assets/badge_dart.svg"/>
+  <img alt="Material You" src="docs/assets/badge_material_you.svg"/>
   <br/>
   <!-- Dynamic Lines of Code Badge -->
   <img alt="Lines of Code" src="https://img.shields.io/endpoint?url=https%3A%2F%2Ftokei.kojix2.net%2Fbadge%2Fgithub%2Fbikram-agarwal%2FObtainX%2Flines&style=for-the-badge&color=aeff4d&labelColor=4b731a&label=Lines%20of%20code"/>
@@ -251,8 +254,8 @@ Read the original Obtainium [README here](https://github.com/ImranR98/Obtainium/
   <a href="https://github.com/bikram-agarwal/ObtainX/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/bikram-agarwal/ObtainX/total?color=00bcd4&style=for-the-badge&labelColor=006064"/></a>
   <br/>
   <!-- Distribution Badges -->
-  <a href="https://github.com/bikram-agarwal/ObtainX/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/bikram-agarwal/ObtainX?color=a1168e&include_prereleases&logo=github&style=for-the-badge&labelColor=700f63"/></a>
-  <a href="https://f-droid.org/packages/dev.bikram.obtainx"><img alt="F-Droid" src="https://img.shields.io/f-droid/v/dev.bikram.obtainx?color=a1168e&logo=FDROID&style=for-the-badge&labelColor=700f63"/></a>
+  <a href="https://github.com/bikram-agarwal/ObtainX/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/bikram-agarwal/ObtainX?color=57606A&include_prereleases&logo=github&style=for-the-badge&labelColor=24292F"/></a>
+  <a href="https://f-droid.org/packages/dev.bikram.obtainx"><img alt="F-Droid" src="https://img.shields.io/f-droid/v/dev.bikram.obtainx?color=42A5F5&logo=FDROID&style=for-the-badge&labelColor=1976D2"/></a>
   <br/>
   Made with ❤️ by Bikram Agarwal
 </p>

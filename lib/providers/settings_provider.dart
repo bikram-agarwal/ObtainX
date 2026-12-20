@@ -23,6 +23,14 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_storage/shared_storage.dart' as saf;
 
+/// Persisted rate-limit cooldown state for a single app in background checks.
+class BgRateLimitBackoff {
+  const BgRateLimitBackoff({required this.until, required this.attempts});
+
+  final DateTime until;
+  final int attempts;
+}
+
 String obtainiumTempId = 'bikram-agarwal_ObtainX_${GitHub().hosts[0]}';
 String obtainiumId = 'dev.bikram.obtainx';
 String obtainiumUrl = 'https://github.com/bikram-agarwal/ObtainX';
@@ -1147,6 +1155,62 @@ class SettingsProvider with ChangeNotifier {
     } else {
       prefs?.setInt('bgNextCheckDue', due.microsecondsSinceEpoch);
     }
+  }
+
+  /// Per-app rate-limit backoff for background checks: maps `listingKey` to
+  /// when the app may next be checked and how many consecutive rate-limited
+  /// attempts have occurred. Keeps the 15-minute periodic wake-up from
+  /// re-hitting a rate-limited host inside its cooldown window without
+  /// scheduling separate WorkManager retry tasks (#445).
+  Map<String, BgRateLimitBackoff> get bgRateLimitBackoff {
+    final String? raw = prefs?.getString('bgRateLimitBackoff');
+    if (raw == null || raw.isEmpty) return <String, BgRateLimitBackoff>{};
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is! Map) return <String, BgRateLimitBackoff>{};
+      final Map<String, BgRateLimitBackoff> result = {};
+      decoded.forEach((Object? key, Object? value) {
+        if (key is! String || value is! Map) return;
+        final Object? untilMs = value['u'];
+        final Object? attempts = value['a'];
+        if (untilMs is int && attempts is int) {
+          result[key] = BgRateLimitBackoff(
+            until: DateTime.fromMillisecondsSinceEpoch(untilMs),
+            attempts: attempts,
+          );
+        }
+      });
+      return result;
+    } catch (_) {
+      return <String, BgRateLimitBackoff>{};
+    }
+  }
+
+  set bgRateLimitBackoff(Map<String, BgRateLimitBackoff> backoff) {
+    if (backoff.isEmpty) {
+      if (prefs?.containsKey('bgRateLimitBackoff') ?? false) {
+        prefs?.remove('bgRateLimitBackoff');
+      }
+      return;
+    }
+    final Map<String, Map<String, int>> encoded = {
+      for (final MapEntry<String, BgRateLimitBackoff> entry in backoff.entries)
+        entry.key: {
+          'u': entry.value.until.millisecondsSinceEpoch,
+          'a': entry.value.attempts,
+        },
+    };
+    prefs?.setString('bgRateLimitBackoff', jsonEncode(encoded));
+  }
+
+  /// Whether the one-time cleanup of legacy orphaned `retry_*` WorkManager
+  /// tasks (#445) has run on this install.
+  bool get wmLegacyRetryTasksCleared {
+    return prefs?.getBool('wmLegacyRetryTasksCleared') ?? false;
+  }
+
+  set wmLegacyRetryTasksCleared(bool value) {
+    prefs?.setBool('wmLegacyRetryTasksCleared', value);
   }
 
   bool get checkOnStart {

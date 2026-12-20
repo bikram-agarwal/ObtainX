@@ -692,6 +692,21 @@ bool _hasChangedAssetFromInstalledBaseline(App app) {
   return false;
 }
 
+int? observedDeviceVersionCode(App app) {
+  final String? installed = app.installedVersion;
+  if (installed == null) return null;
+  final bool observationMatches =
+      app.additionalSettings[observedPackageIdKey] == app.id &&
+      installed ==
+          (app.usesVersionCodeAsOsVersion
+              ? app.additionalSettings[observedVersionCodeKey]?.toString()
+              : app.additionalSettings[observedVersionNameKey]);
+  if (!observationMatches) return null;
+  return int.tryParse(
+    app.additionalSettings[observedVersionCodeKey]?.toString() ?? '',
+  );
+}
+
 int? selectedSourceVersionCode(App app) {
   if (getVersionStringSource(app.additionalSettings) !=
       versionStringSourceDefault) {
@@ -785,11 +800,7 @@ VersionDecision _baseVersionDecisionForApp(App app) {
           (app.usesVersionCodeAsOsVersion
               ? app.additionalSettings[observedVersionCodeKey]?.toString()
               : app.additionalSettings[observedVersionNameKey]);
-  final deviceCode = observationMatches
-      ? int.tryParse(
-          app.additionalSettings[observedVersionCodeKey]?.toString() ?? '',
-        )
-      : null;
+  final deviceCode = observedDeviceVersionCode(app);
   if (app.usesVersionCodeAsOsVersion) {
     final latestCode = sourceCode?.toString() ?? app.latestVersion.trim();
     if (!RegExp(r'^\d+$').hasMatch(installed.trim()) ||

@@ -74,6 +74,7 @@ class DownloadForegroundService : Service() {
 
         val builder = Notification.Builder(this, channelCode)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(getNotificationAccentColor(this))
             .setContentTitle(intent?.getStringExtra(EXTRA_TITLE) ?: channelName)
             .setContentText(intent?.getStringExtra(EXTRA_MESSAGE) ?: channelDescription)
             .setContentIntent(contentIntent)

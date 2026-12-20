@@ -56,6 +56,7 @@ object BgUpdateAlarmScheduler : FlutterForegroundTaskLifecycleListener {
     private var installed = false
     private lateinit var appContext: Context
     private var methodChannel: MethodChannel? = null
+    private var storageChannel: MethodChannel? = null
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -104,7 +105,11 @@ object BgUpdateAlarmScheduler : FlutterForegroundTaskLifecycleListener {
     override fun onEngineCreate(flutterEngine: FlutterEngine?) {
         methodChannel?.setMethodCallHandler(null)
         methodChannel = null
+        storageChannel?.setMethodCallHandler(null)
+        storageChannel = null
         if (flutterEngine == null) return
+
+        storageChannel = SafStorageChannel.attach(appContext, flutterEngine)
 
         val channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -152,6 +157,8 @@ object BgUpdateAlarmScheduler : FlutterForegroundTaskLifecycleListener {
     override fun onEngineWillDestroy() {
         methodChannel?.setMethodCallHandler(null)
         methodChannel = null
+        storageChannel?.setMethodCallHandler(null)
+        storageChannel = null
         cancelAlarm(appContext)
         releaseLocksAndClearRun()
     }

@@ -168,23 +168,40 @@ const _workManagerTaskName = 'obtainiumBgUpdateCheck';
 /// interval later (#317). It is also the shortest period WorkManager allows.
 const Duration _backgroundWakePeriod = Duration(minutes: 15);
 
+/// Executes a single WorkManager background task invocation.
+///
+/// Always returns `true` even on unhandled exceptions so `workmanager_android`
+/// finishes the job (`Result.success()`) instead of triggering WorkManager's
+/// unbounded `Result.retry()` loop with unchanged `inputData` (#445). The
+/// 15-minute periodic wake-up provides bounded recovery.
+@visibleForTesting
+Future<bool> runWorkManagerTask(
+  Map<String, dynamic>? inputData, {
+  Future<void> Function(String taskId, Map<String, dynamic>? params)? runCheck,
+  LogsProvider? logs,
+}) async {
+  final LogsProvider bgLogs = logs ?? LogsProvider();
+  final Future<void> Function(String taskId, Map<String, dynamic>? params)
+  execute = runCheck ?? bgUpdateCheck;
+  try {
+    final String taskId = 'wm_${DateTime.now().millisecondsSinceEpoch}';
+    await execute(taskId, inputData);
+    return true;
+  } catch (e, stack) {
+    try {
+      await bgLogs.add(
+        'WorkManager callback crashed: $e\n$stack',
+        level: LogLevel.error,
+      );
+    } catch (_) {}
+    return true;
+  }
+}
+
 @pragma('vm:entry-point')
 void callbackDispatcher() {
   Workmanager().executeTask((taskName, inputData) async {
-    final logs = LogsProvider();
-    try {
-      final taskId = 'wm_${DateTime.now().millisecondsSinceEpoch}';
-      await bgUpdateCheck(taskId, inputData);
-      return true;
-    } catch (e, stack) {
-      unawaited(
-        logs.add(
-          'WorkManager callback crashed: $e\n$stack',
-          level: LogLevel.error,
-        ),
-      );
-      return false;
-    }
+    return runWorkManagerTask(inputData);
   });
 }
 
@@ -485,6 +502,17 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
             unmeteredNetworkToRegister == null) {
           break;
         }
+        final SettingsProvider? settingsProvider = mounted
+            ? context.read<SettingsProvider>()
+            : null;
+        if (settingsProvider != null &&
+            settingsProvider.prefs != null &&
+            !settingsProvider.wmLegacyRetryTasksCleared) {
+          // One-time cleanup on upgrade from builds that scheduled untagged
+          // `retry_*` one-off WorkManager tasks (#445).
+          await Workmanager().cancelAll();
+          settingsProvider.wmLegacyRetryTasksCleared = true;
+        }
         await Workmanager().registerPeriodicTask(
           _workManagerTaskName,
           _workManagerTaskName,
@@ -508,7 +536,7 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
           // flight. A late register would otherwise restore the old constraints
           // after cancel, so undo it and apply whatever is desired now.
           if (_desiredIntervalMinutes == null) {
-            await Workmanager().cancelByUniqueName(_workManagerTaskName);
+            await Workmanager().cancelAll();
           }
           continue;
         }
@@ -530,7 +558,15 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
     _scheduledIntervalMinutes = null;
     _scheduledRequiresCharging = null;
     _scheduledUnmeteredNetwork = null;
-    await Workmanager().cancelByUniqueName(_workManagerTaskName);
+    await Workmanager().cancelAll();
+    if (mounted) {
+      final SettingsProvider settingsProvider = context
+          .read<SettingsProvider>();
+      if (settingsProvider.prefs != null &&
+          !settingsProvider.wmLegacyRetryTasksCleared) {
+        settingsProvider.wmLegacyRetryTasksCleared = true;
+      }
+    }
   }
 
   Future<void> requestNonOptionalPermissions() async {
@@ -579,7 +615,14 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
       },
     );
     if (openSettings == true) {
-      await FlutterForegroundTask.openIgnoreBatteryOptimizationSettings();
+      // Show the system "always run in background?" prompt, which grants the
+      // exemption isIgnoringBatteryOptimizations actually checks. Fall back to
+      // the settings page if the prompt can't be shown or isn't accepted.
+      final bool granted =
+          await FlutterForegroundTask.requestIgnoreBatteryOptimization();
+      if (!granted) {
+        await FlutterForegroundTask.openIgnoreBatteryOptimizationSettings();
+      }
     }
   }
 
@@ -1007,6 +1050,17 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
               _resolveThemeSchemes(settingsProvider, lightDynamic, darkDynamic);
           final ColorScheme lightColorScheme = schemes.light;
           final ColorScheme darkColorScheme = schemes.dark;
+          // Use the light scheme's primary (Material 3 tone 40) as the
+          // notification accent color: it tracks the active theme / Material
+          // You palette while staying mid-dark enough for high contrast on
+          // Android 16 Live Update / Samsung Now Bar status bar chips.
+          final Color notificationAccent = lightColorScheme.primary;
+          NotificationsProvider.activeAccentColor = notificationAccent;
+          unawaited(
+            NativeFeatures.setNotificationAccentColor(
+              notificationAccent.toARGB32(),
+            ),
+          );
 
           final ColorScheme themeColorScheme =
               settingsProvider.theme == ThemeSettings.dark

@@ -473,6 +473,38 @@ extension AppsProviderImportExport on AppsProvider {
     if (isAuto && !settingsProvider.autoExportOnChanges) {
       return null;
     }
+    if (isAuto) {
+      String? autoPath;
+      final bool ran = await tryRunWithAutoExportLock(
+        action: () async {
+          autoPath = await _exportUnlocked(
+            pickOnly: pickOnly,
+            isAuto: true,
+            settingsProvider: settingsProvider,
+          );
+        },
+      );
+      if (!ran) {
+        unawaited(
+          logs.add(
+            'Auto-export skipped: another engine is already running an auto-export.',
+          ),
+        );
+      }
+      return autoPath;
+    }
+    return _exportUnlocked(
+      pickOnly: pickOnly,
+      isAuto: false,
+      settingsProvider: settingsProvider,
+    );
+  }
+
+  Future<String?> _exportUnlocked({
+    required bool pickOnly,
+    required bool isAuto,
+    required SettingsProvider settingsProvider,
+  }) async {
     final String? customName = settingsProvider.autoExportFileName;
     var exportDir = await settingsProvider.getExportDir(
       warnIfInaccessible: true,
@@ -920,6 +952,8 @@ const Set<String> obtainXOnlySettingKeys = {
   'enableLetMeDowngrade',
   'lastCompletedBGCheckTime',
   'bgNextCheckDue',
+  'bgRateLimitBackoff',
+  'wmLegacyRetryTasksCleared',
   'showDebugOpts',
   'useFGService',
   'hideBatteryOptimizationWarning',

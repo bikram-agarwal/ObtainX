@@ -16,9 +16,8 @@ String _sharedLink(Map<String, dynamic> app) =>
     'https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/'
     '${Uri.encodeComponent(jsonEncode(app))}';
 
-/// The payload the link import reads, decoded as `interpretLink` does.
-Object? _payloadOf(Uri link) =>
-    jsonDecode(Uri.decodeComponent(link.path.substring(1)));
+/// The payload the link import reads, decoded via `linkJson`.
+Object? _payloadOf(Uri link) => jsonDecode(linkJson(link));
 
 List<Object?> _idsIn(Uri link) => (_payloadOf(link) as List)
     .map((Object? app) => (app as Map)['id'])
@@ -116,8 +115,66 @@ void main() {
     expect(linkImportIn('{"id": "a.b"'), isNull);
     expect(linkImportIn('obtainium://app/'), isNull);
     expect(linkImportIn('obtainium://app'), isNull);
+    expect(linkImportIn('obtainium://app?url='), isNull);
+    expect(linkImportIn('obtainium://app?url=%7B%22id%22'), isNull);
     // "add" links carry a URL, which the list already takes as it is.
     expect(linkImportIn('obtainium://add/https://github.com/a/b'), isNull);
     expect(linkImportIn(''), isNull);
+  });
+
+  test('app and apps links with ?url= query parameter are accepted', () {
+    const String queryAppLink =
+        'obtainium://app?url=%7B%22id%22%3A%22com.example.app%22%2C%22url%22%3A'
+        '%22https%3A%2F%2Fexample.com%2Frepo%3FappId%3Dcom.example.app%22%2C'
+        '%22author%22%3A%22Example%22%2C%22name%22%3A%22Example%22%2C'
+        '%22additionalSettings%22%3A%22%7B%7D%22%2C%22overrideSource%22%3A'
+        '%22FDroidRepo%22%7D';
+    final Uri parsedApp = Uri.parse(queryAppLink);
+    expect(
+      (jsonDecode(linkPayload(parsedApp)) as Map)['apps'],
+      [
+        {
+          'id': 'com.example.app',
+          'url': 'https://example.com/repo?appId=com.example.app',
+          'author': 'Example',
+          'name': 'Example',
+          'additionalSettings': '{}',
+          'overrideSource': 'FDroidRepo',
+        },
+      ],
+    );
+
+    final Uri? importedApp = linkImportIn(queryAppLink);
+    expect(importedApp?.host, 'app');
+    expect((_payloadOf(importedApp!) as Map)['id'], 'com.example.app');
+
+    // Wrapped in the redirect page.
+    final Uri? redirected = linkImportIn(
+      'https://apps.obtainium.imranr.dev/redirect?r=$queryAppLink',
+    );
+    expect(redirected?.host, 'app');
+    expect((_payloadOf(redirected!) as Map)['id'], 'com.example.app');
+
+    // obtainium://apps?url=... and mixing query + path links.
+    final String queryApps = Uri.encodeComponent(
+      jsonEncode([
+        {'id': 'c.d', 'url': 'https://github.com/c/d'},
+        {'id': 'e.f', 'url': 'https://github.com/e/f'},
+      ]),
+    );
+    final Uri? importedApps = linkImportIn('obtainium://apps?url=$queryApps');
+    expect(importedApps?.host, 'apps');
+    expect(_idsIn(importedApps!), ['c.d', 'e.f']);
+
+    final Uri? mixed = linkImportIn(
+      '$queryAppLink\n$_rememberLink\nobtainium://apps?url=$queryApps',
+    );
+    expect(mixed?.host, 'apps');
+    expect(_idsIn(mixed!), [
+      'com.example.app',
+      'dev.bikram.remember.gh',
+      'c.d',
+      'e.f',
+    ]);
   });
 }

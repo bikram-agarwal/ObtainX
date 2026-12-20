@@ -118,8 +118,41 @@ String versionDecisionDetailKey(VersionDecision decision) {
     'differentVariants' => 'version_variant_differs_detail',
     'sourceCommitAncestry' => 'version_commit_ancestry_detail',
     'rebuiltAsset' => 'version_rebuilt_asset_detail',
+    'selectedApkCode' =>
+      decision.relation == VersionRelation.newer
+          ? 'version_selected_apk_code_newer_detail'
+          : 'version_selected_apk_code_older_detail',
     _ => 'versionOrderUnclearSubtitle',
   };
+}
+
+/// Returns the installed and latest Android versionCodes when the version
+/// verdict was decided by differing versionCodes under an equal or unorderable
+/// versionName (`selectedApkCode`), so the Versions card can disambiguate
+/// displays like `1.94 (140)` vs `1.94 (144)`.
+@visibleForTesting
+({int installedCode, int latestCode})? versionCodesForDisplay(App? app) {
+  if (app == null || app.usesVersionCodeAsOsVersion) return null;
+  final VersionDecision decision = versionDecisionForApp(app);
+  if (decision.reason != 'selectedApkCode' ||
+      decision.relation == VersionRelation.same) {
+    return null;
+  }
+  final int? installedCode = observedDeviceVersionCode(app);
+  final int? latestCode = selectedSourceVersionCode(app);
+  if (installedCode == null ||
+      latestCode == null ||
+      installedCode == latestCode) {
+    return null;
+  }
+  return (installedCode: installedCode, latestCode: latestCode);
+}
+
+String _formatVersionWithCode(String version, int? code) {
+  if (code == null || version.isEmpty || version == '-') return version;
+  final String codeSuffix = '($code)';
+  if (version.contains(codeSuffix)) return version;
+  return '$version $codeSuffix';
 }
 
 @visibleForTesting
@@ -4540,6 +4573,16 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           stripeLabel = tr('notInstalled');
           verdictIcon = Icons.install_mobile_rounded;
         }
+        final VersionDecision? versionDecision = app == null
+            ? null
+            : versionDecisionForApp(app.app);
+        final bool showVerdictDetail =
+            versionDecision != null &&
+            (versionVerdict == AppVersionDisplayVerdict.uncertain ||
+                versionDecision.reason == 'sourceCommitAncestry' ||
+                versionDecision.reason == 'rebuiltAsset' ||
+                (versionDecision.reason == 'selectedApkCode' &&
+                    versionDecision.relation != VersionRelation.same));
         if (stripeLabel != null && verdictIcon != null) {
           // A — trailing icon in the stripe.
           // Match the parent card's top corners so no card fill bleeds through.
@@ -4567,21 +4610,11 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      if (app != null &&
-                          (versionVerdict ==
-                                  AppVersionDisplayVerdict.uncertain ||
-                              versionDecisionForApp(app.app).reason ==
-                                  'sourceCommitAncestry' ||
-                              versionDecisionForApp(app.app).reason ==
-                                  'rebuiltAsset'))
+                      if (showVerdictDetail)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
                           child: Text(
-                            tr(
-                              versionDecisionDetailKey(
-                                versionDecisionForApp(app.app),
-                              ),
-                            ),
+                            tr(versionDecisionDetailKey(versionDecision)),
                             style: pageTheme.textTheme.bodySmall?.copyWith(
                               color: stripeTextColor?.withAlpha(210),
                               fontWeight: FontWeight.w400,
@@ -4667,12 +4700,17 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           );
         }
       } else {
+        final ({int installedCode, int latestCode})? displayVersionCodes =
+            versionCodesForDisplay(app?.app);
         if (installed) {
           versionCardChildren.add(
             versionRow(
               pageThemeContext,
               tr('installed'),
-              app?.app.installedVersion ?? '',
+              _formatVersionWithCode(
+                app?.app.installedVersion ?? '',
+                displayVersionCodes?.installedCode,
+              ),
               pseudoVersion:
                   app != null && isInstalledVersionPseudoForDisplay(app),
               versionCode: app != null && app.app.usesVersionCodeAsOsVersion,
@@ -4693,7 +4731,10 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 ? tr('none')
                 : latestVerStr.isEmpty
                 ? '-'
-                : latestVerStr,
+                : _formatVersionWithCode(
+                    latestVerStr,
+                    displayVersionCodes?.latestCode,
+                  ),
             skipActive: app != null && isSkipActiveForCurrentLatest(app.app),
             filtered: app != null && appHasActiveReleaseFilter(app.app),
             trailing: updateHealthMarker(pageThemeContext, app),
@@ -5080,71 +5121,80 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               fontSize: 12,
             ) ??
             const TextStyle(fontFamily: 'monospace', fontSize: 12);
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            SizedBox(
-              width: 100,
-              child: Text(
-                certificateHashLabel,
-                style: pageTheme.textTheme.bodySmall?.copyWith(
-                  color: pageTheme.colorScheme.onSurfaceVariant,
-                  fontSize: 12,
+        final Widget labelWidget = SizedBox(
+          width: 100,
+          child: Text(
+            certificateHashLabel,
+            style: pageTheme.textTheme.bodySmall?.copyWith(
+              color: pageTheme.colorScheme.onSurfaceVariant,
+              fontSize: 12,
+            ),
+          ),
+        );
+
+        Widget buildTruncatedHashText(String hash) {
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              return Text(
+                truncateHashToWidth(hash, hashStyle, constraints.maxWidth),
+                maxLines: 1,
+                textDirection: TextDirection.ltr,
+                style: hashStyle,
+              );
+            },
+          );
+        }
+
+        Widget buildHashTapTarget({
+          required VoidCallback onTap,
+          required Widget child,
+        }) {
+          return Tooltip(
+            message: tr('copyToClipboard'),
+            excludeFromSemantics: true,
+            child: Semantics(
+              container: true,
+              button: true,
+              onTapHint: tr('copyToClipboard'),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: onTap,
+                  onLongPress: onTap,
+                  borderRadius: BorderRadius.circular(4),
+                  child: child,
                 ),
               ),
             ),
+          );
+        }
+
+        if (certificateHashes.length == 1) {
+          final String hash = certificateHashes.first;
+          return buildHashTapTarget(
+            onTap: () => unawaited(copyCertificateHash(hash)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                labelWidget,
+                Expanded(child: buildTruncatedHashText(hash)),
+              ],
+            ),
+          );
+        }
+
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            labelWidget,
             Expanded(
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 4,
                 children: certificateHashes.map((hash) {
-                  void copyHash() => unawaited(copyCertificateHash(hash));
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onLongPress: copyHash,
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              return Text(
-                                truncateHashToWidth(
-                                  hash,
-                                  hashStyle,
-                                  constraints.maxWidth,
-                                ),
-                                maxLines: 1,
-                                textDirection: TextDirection.ltr,
-                                style: hashStyle,
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Semantics(
-                        container: true,
-                        button: true,
-                        enabled: true,
-                        label: tr('copyToClipboard'),
-                        // Hides the button's own tap and the tooltip from
-                        // TalkBack, so the label is read once; this node
-                        // then needs its own tap.
-                        excludeSemantics: true,
-                        onTap: copyHash,
-                        child: Tooltip(
-                          message: tr('copyToClipboard'),
-                          child: SizedBox.square(
-                            dimension: 18,
-                            child: InkResponse(
-                              onTap: copyHash,
-                              radius: 10,
-                              child: const Icon(Icons.copy_rounded, size: 14),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                  return buildHashTapTarget(
+                    onTap: () => unawaited(copyCertificateHash(hash)),
+                    child: buildTruncatedHashText(hash),
                   );
                 }).toList(),
               ),

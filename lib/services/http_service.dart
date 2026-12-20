@@ -369,10 +369,21 @@ class HttpService {
   ///
   /// ObtainX divergence (#344): upstream maps every 403 and 429 to a rate
   /// limit and assumes a wait when the host gives none. Here a 403 is a rate
-  /// limit only when something says so, and a rate limit with no retry time
-  /// says that instead of naming a number the host never sent.
+  /// limit only when something says so, a Cloudflare bot challenge
+  /// (`cf-mitigated: challenge`) reports as [BotVerificationError] (still a
+  /// [RateLimitError] for backoff, with its own message), and a rate limit
+  /// with no retry time says that instead of naming a number the host never
+  /// sent.
   ObtainiumError getHttpError(http.Response res) {
     if (res.statusCode == 404) return NoReleasesError();
+
+    final bool isCloudflareChallenge =
+        (res.statusCode == 403 || res.statusCode == 503) &&
+        res.headers['cf-mitigated']?.toLowerCase().trim() == 'challenge';
+    if (isCloudflareChallenge) {
+      final String host = res.request?.url.host ?? '';
+      return BotVerificationError(host.isNotEmpty ? host : 'Cloudflare');
+    }
 
     final reasonLower = res.reasonPhrase?.toLowerCase() ?? '';
     final body = res.body;
@@ -380,12 +391,11 @@ class HttpService {
         ? body.substring(0, 1000).toLowerCase()
         : body.toLowerCase();
     // A plain 403 is a refusal, and waiting won't lift it. It counts as a
-    // throttle only with a retry time, a spent quota or a Cloudflare challenge.
+    // throttle only with a retry time or a spent quota.
     final bool throttled403 =
         res.statusCode == 403 &&
         (res.headers['retry-after'] != null ||
-            res.headers['x-ratelimit-remaining']?.trim() == '0' ||
-            res.headers['cf-mitigated']?.toLowerCase().trim() == 'challenge');
+            res.headers['x-ratelimit-remaining']?.trim() == '0');
     final isRateLimit =
         res.statusCode == 429 ||
         throttled403 ||
@@ -408,6 +418,36 @@ class HttpService {
       // Lets callers tell a transient server error from a rejected request.
       data: {'statusCode': res.statusCode},
     );
+  }
+
+  /// Maps a failed streamed [HttpClientResponse] (probes and file downloads)
+  /// to an [ObtainiumError], surfacing Cloudflare bot challenges as
+  /// [BotVerificationError] instead of a bare status reason like "Forbidden".
+  static ObtainiumError errorForFailedStreamResponse(
+    HttpClientResponse response,
+    Uri finalUri, {
+    String? contextUrl,
+  }) {
+    final bool isCloudflareChallenge =
+        (response.statusCode == 403 || response.statusCode == 503) &&
+        response.headers.value('cf-mitigated')?.toLowerCase().trim() ==
+            'challenge';
+    if (isCloudflareChallenge) {
+      final String host = finalUri.host;
+      return BotVerificationError(
+        host.isNotEmpty ? host : 'Cloudflare',
+      ).withUrlContext(contextUrl);
+    }
+    return ObtainiumError(
+      response.reasonPhrase.isNotEmpty
+          ? response.reasonPhrase
+          : tr(
+              'errorWithHttpStatusCode',
+              args: [response.statusCode.toString()],
+            ),
+      code: 'HTTP_ERROR',
+      data: <String, dynamic>{'statusCode': response.statusCode},
+    ).withUrlContext(contextUrl);
   }
 }
 

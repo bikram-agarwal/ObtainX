@@ -19,7 +19,7 @@ Future<Response> fdroidRepoRequestIndexWithVariants(
   String normalizedRepoBaseUrl,
   Map<String, dynamic> additionalSettings,
 ) async {
-  final String url = normalizedRepoBaseUrl;
+  final String url = normalizedRepoBaseUrl.replaceFirst(RegExp(r'/+$'), '');
   Response res = await doSourceRequest(
     '$url${url.endsWith('/index.xml') ? '' : '/index.xml'}',
     additionalSettings,
@@ -48,7 +48,7 @@ Future<RepositoryIndexV2?> fdroidRepoRequestIndexV2WithVariants(
   String normalizedRepoBaseUrl,
   Map<String, dynamic> additionalSettings,
 ) async {
-  final String url = normalizedRepoBaseUrl;
+  final String url = normalizedRepoBaseUrl.replaceFirst(RegExp(r'/+$'), '');
   final String base = url.endsWith('/index-v2.json')
       ? AppSource.stripLastPathSegment(url)
       : url;
@@ -144,11 +144,21 @@ class FDroidRepo extends AppSource {
     var standardUri = Uri.parse(url);
     // A copy: Uri.pathSegments is unmodifiable.
     final List<String> pathSegments = [...standardUri.pathSegments];
+    bool pathChanged = false;
+    while (pathSegments.isNotEmpty && pathSegments.last.isEmpty) {
+      pathSegments.removeLast();
+      pathChanged = true;
+    }
     if (pathSegments.isNotEmpty &&
         (pathSegments.last == 'index.xml' ||
             pathSegments.last == 'index-v2.json')) {
       pathSegments.removeLast();
-      standardUri = standardUri.replace(path: pathSegments.join('/'));
+      pathChanged = true;
+    }
+    if (pathChanged || standardUri.path.endsWith('/')) {
+      standardUri = standardUri.replace(
+        path: pathSegments.isEmpty ? '' : '/${pathSegments.join('/')}',
+      );
     }
     return removeQueryParamsFromUrl(standardUri.toString(), keep: ['appId']);
   }
@@ -161,16 +171,17 @@ class FDroidRepo extends AppSource {
     String query,
   ) async {
     final index = await parseRepositoryIndex(res);
+    final String normalizedQuery = query.toLowerCase();
     final Map<String, List<String>> results = <String, List<String>>{};
     for (final app in index.applications) {
       final String? appId = app.attributes['id'];
       if (appId == null) continue;
       final String appName = app.querySelector('name')?.innerHtml ?? appId;
       final String appDesc = app.querySelector('desc')?.innerHtml ?? '';
-      if (query.isEmpty ||
-          appId.contains(query) ||
-          appName.contains(query) ||
-          appDesc.contains(query)) {
+      if (normalizedQuery.isEmpty ||
+          appId.toLowerCase().contains(normalizedQuery) ||
+          appName.toLowerCase().contains(normalizedQuery) ||
+          appDesc.toLowerCase().contains(normalizedQuery)) {
         results['${AppSource.stripLastPathSegment((res.request?.url ?? Uri.parse('')).toString())}?appId=$appId'] =
             [appName, appDesc];
       }
@@ -466,15 +477,16 @@ class FDroidRepo extends AppSource {
     String query,
   ) {
     final String repoBase = AppSource.stripLastPathSegment(index.url);
+    final String normalizedQuery = query.toLowerCase();
     final Map<String, List<String>> results = <String, List<String>>{};
     for (final app in index.applications) {
       final String appDesc = app.description.isNotEmpty
           ? app.description
           : app.summary;
-      if (query.isEmpty ||
-          app.id.contains(query) ||
-          app.name.contains(query) ||
-          appDesc.contains(query)) {
+      if (normalizedQuery.isEmpty ||
+          app.id.toLowerCase().contains(normalizedQuery) ||
+          app.name.toLowerCase().contains(normalizedQuery) ||
+          appDesc.toLowerCase().contains(normalizedQuery)) {
         results['$repoBase?appId=${app.id}'] = [app.name, appDesc];
       }
     }
@@ -640,6 +652,7 @@ class FDroidRepo extends AppSource {
     String url,
     Map<String, dynamic> additionalSettings,
   ) async {
+    url = url.replaceFirst(RegExp(r'/+$'), '');
     var res = await sourceRequest(
       '$url${url.endsWith('/index.xml') ? '' : '/index.xml'}',
       additionalSettings,
@@ -665,13 +678,14 @@ class FDroidRepo extends AppSource {
     Map<String, dynamic> additionalSettings,
   ) async {
     try {
-      String? appIdOrName = additionalSettings['appIdOrName'];
+      String? appIdOrName = (additionalSettings['appIdOrName'] as String?)
+          ?.trim();
       final standardUri = Uri.parse(standardUrl);
       if (standardUri.queryParameters['appId'] != null) {
-        appIdOrName = standardUri.queryParameters['appId'];
+        appIdOrName = standardUri.queryParameters['appId']!.trim();
       }
       standardUrl = removeQueryParamsFromUrl(standardUrl);
-      if (appIdOrName == null) {
+      if (appIdOrName == null || appIdOrName.isEmpty) {
         throw NoReleasesError();
       }
       additionalSettings['appIdOrName'] = appIdOrName;

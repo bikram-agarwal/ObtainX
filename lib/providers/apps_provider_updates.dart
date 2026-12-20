@@ -1113,9 +1113,13 @@ extension AppsProviderUpdates on AppsProvider {
     bool onlyCheckInstalledOrTrackOnlyApps = false,
     bool forceAll = false,
   }) {
-    final minAge = DateTime.now().subtract(
+    final DateTime now = DateTime.now();
+    final minAge = now.subtract(
       Duration(minutes: settingsProvider.updateInterval),
     );
+    final Map<String, BgRateLimitBackoff> rateLimitBackoff = forceAll
+        ? const <String, BgRateLimitBackoff>{}
+        : settingsProvider.bgRateLimitBackoff;
     final List<String> appIds = apps.values
         .where((app) => !app.app.settings.getBool('onDemandOnly'))
         // Paused until the user resolves the rename (see
@@ -1128,6 +1132,12 @@ extension AppsProviderUpdates on AppsProvider {
               app.app.lastUpdateCheck == null ||
               app.app.lastUpdateCheck!.isBefore(minAge),
         )
+        .where((app) {
+          if (forceAll) return true;
+          final BgRateLimitBackoff? backoff =
+              rateLimitBackoff[app.app.listingKey];
+          return backoff == null || !backoff.until.isAfter(now);
+        })
         .where((app) {
           if (!onlyCheckInstalledOrTrackOnlyApps) {
             return true;
@@ -1159,6 +1169,9 @@ extension AppsProviderUpdates on AppsProvider {
     final int intervalMinutes = settingsProvider.updateInterval;
     if (intervalMinutes <= 0) return null;
     final Duration interval = Duration(minutes: intervalMinutes);
+    final DateTime now = DateTime.now();
+    final Map<String, BgRateLimitBackoff> rateLimitBackoff =
+        settingsProvider.bgRateLimitBackoff;
     DateTime? earliest;
     for (final listing in apps.values) {
       final App app = listing.app;
@@ -1171,10 +1184,22 @@ extension AppsProviderUpdates on AppsProvider {
           !app.settings.getBool('trackOnly')) {
         continue;
       }
+      final BgRateLimitBackoff? backoff = rateLimitBackoff[app.listingKey];
+      final DateTime? backoffUntil =
+          backoff != null && backoff.until.isAfter(now) ? backoff.until : null;
       final DateTime? checked = app.lastUpdateCheck;
-      // Never checked means due now, which leaves nothing to wait for.
-      if (checked == null) return null;
-      final DateTime due = checked.add(interval);
+      // Never checked means due now unless currently waiting out a rate limit.
+      if (checked == null) {
+        if (backoffUntil == null) return null;
+        if (earliest == null || backoffUntil.isBefore(earliest)) {
+          earliest = backoffUntil;
+        }
+        continue;
+      }
+      DateTime due = checked.add(interval);
+      if (backoffUntil != null && backoffUntil.isAfter(due)) {
+        due = backoffUntil;
+      }
       if (earliest == null || due.isBefore(earliest)) earliest = due;
     }
     return earliest;
