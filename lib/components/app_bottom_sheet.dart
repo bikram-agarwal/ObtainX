@@ -276,6 +276,11 @@ class _AppSheetScaffoldState extends State<AppSheetScaffold> {
                   ),
                 );
 
+          final EdgeInsetsGeometry effectiveBodyPadding =
+              widget.footer == null && bottomInset > 0
+              ? widget.bodyPadding.add(EdgeInsets.only(bottom: bottomInset))
+              : widget.bodyPadding;
+
           // A body this scaffold owns scrolls together with the header, in every
           // viewport. One scrolling surface that never has to be restructured is
           // what lets a focused field keep its focus — and its scroll position —
@@ -291,7 +296,7 @@ class _AppSheetScaffoldState extends State<AppSheetScaffold> {
                   KeyedSubtree(
                     key: _bodyKey,
                     child: Padding(
-                      padding: widget.bodyPadding,
+                      padding: effectiveBodyPadding,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -337,7 +342,7 @@ class _AppSheetScaffoldState extends State<AppSheetScaffold> {
 
           final Widget bodySection = KeyedSubtree(
             key: _bodyKey,
-            child: Padding(padding: widget.bodyPadding, child: widget.body),
+            child: Padding(padding: effectiveBodyPadding, child: widget.body),
           );
           if (tight) {
             // The call site owns the body's scroll view, so the header can only

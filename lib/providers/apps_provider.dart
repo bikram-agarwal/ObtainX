@@ -693,11 +693,11 @@ Future<String> checkPartialDownloadHash(
   final HttpClientResponse response = streamed.value.value;
   try {
     if (response.statusCode < 200 || response.statusCode > 299) {
-      throw ObtainiumError(
-        response.reasonPhrase.isNotEmpty
-            ? response.reasonPhrase
-            : tr('unexpectedError'),
-      )..url = url;
+      throw HttpService.errorForFailedStreamResponse(
+        response,
+        streamed.key,
+        contextUrl: url,
+      );
     }
     onResponseMetadata?.call(_downloadResponseMetadata(streamed.key, response));
     final bytes = await readBytePrefix(response, bytesToGrab);
@@ -883,6 +883,7 @@ Future<File> _downloadFile(
     hopClient?.close(force: true);
   }
 
+  Uri finalUri = Uri.parse(url);
   Future<HttpClientResponse> sendRequest() async {
     final streamed = await HttpService().sourceRequestStreamResponse(
       'GET',
@@ -893,6 +894,7 @@ Future<File> _downloadFile(
       allowInsecureRedirects: allowInsecureRedirects,
       certificatePinning: certificatePinning,
     );
+    finalUri = streamed.key;
     hopClient = identical(streamed.value.key, responseClient)
         ? null
         : streamed.value.key;
@@ -908,11 +910,11 @@ Future<File> _downloadFile(
       resHeaders[name] = values.join(', ');
     });
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ObtainiumError(
-        response.reasonPhrase,
-        code: 'HTTP_ERROR',
-        data: {'statusCode': response.statusCode},
-      )..url = url;
+      throw HttpService.errorForFailedStreamResponse(
+        response,
+        finalUri,
+        contextUrl: url,
+      );
     }
 
     // Use the headers to decide what the file extension is, and
@@ -1069,16 +1071,11 @@ Future<File> _downloadFile(
     // abort early on errors and avoid wasting bandwidth reading a body
     // the server already rejected.
     if (response.statusCode < 200 || response.statusCode > 299) {
-      throw ObtainiumError(
-        response.reasonPhrase.isNotEmpty
-            ? response.reasonPhrase
-            : tr(
-                'errorWithHttpStatusCode',
-                args: [response.statusCode.toString()],
-              ),
-        code: 'HTTP_ERROR',
-        data: <String, dynamic>{'statusCode': response.statusCode},
-      )..url = url;
+      throw HttpService.errorForFailedStreamResponse(
+        response,
+        finalUri,
+        contextUrl: url,
+      );
     }
 
     sink = tempDownloadedFile.openWrite(

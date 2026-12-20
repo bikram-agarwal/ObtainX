@@ -352,5 +352,69 @@ void main() {
         greaterThanOrEqualTo(toLogical(navBarPhysical)),
       );
     });
+
+    for (final bool ownScrollView in <bool>[false, true]) {
+      final String bodyKind = ownScrollView ? 'body' : 'bodyChildren';
+
+      testWidgets('footerless $bodyKind sheet clears the system nav bar', (
+        WidgetTester tester,
+      ) async {
+        // 3-button nav bar height (~48dp at 2.625 dpr = 126px).
+        const double threeButtonNavBarPhysical = 126;
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = dpr;
+        tester.view.viewInsets = FakeViewPadding.zero;
+        tester.view.viewPadding = const FakeViewPadding(
+          top: statusBarPhysical,
+          bottom: threeButtonNavBarPhysical,
+        );
+        tester.view.padding = const FakeViewPadding(
+          top: statusBarPhysical,
+          bottom: threeButtonNavBarPhysical,
+        );
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            home: Scaffold(
+              body: Builder(
+                builder: (BuildContext context) => Center(
+                  child: TextButton(
+                    onPressed: () => showAppModalSheet<void>(
+                      context: context,
+                      builder: (_) => AppSheetScaffold(
+                        header: const Text('Access tokens'),
+                        bodyPadding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                        body: ownScrollView
+                            ? const SingleChildScrollView(
+                                child: Text('Last item'),
+                              )
+                            : null,
+                        bodyChildren: ownScrollView
+                            ? null
+                            : const <Widget>[Text('Last item')],
+                      ),
+                    ),
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        final Rect sheet = tester.getRect(find.byType(AppSheetScaffold));
+        final Rect lastItem = tester.getRect(find.text('Last item'));
+
+        expect(tester.takeException(), isNull);
+        expect(
+          sheet.bottom - lastItem.bottom,
+          greaterThanOrEqualTo(toLogical(threeButtonNavBarPhysical) + 20 - epsilon),
+        );
+      });
+    }
   });
 }
