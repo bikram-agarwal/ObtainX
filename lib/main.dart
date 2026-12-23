@@ -7,7 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:obtainium/app_distribution.dart';
 import 'package:obtainium/app_ui_scaling.dart';
 import 'package:obtainium/components/legacy_material_bridge.dart';
-import 'package:obtainium/components/ui_widgets.dart' show TvPopupFocusObserver;
+import 'package:obtainium/components/ui_widgets.dart'
+    show TvFocusHighlight, TvPopupFocusObserver;
 import 'package:obtainium/pages/home.dart';
 import 'package:obtainium/custom_errors.dart' show setAppLocale;
 import 'package:obtainium/date_time_format.dart'
@@ -1153,7 +1154,9 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
                 child: LegacyMaterialBridge(
                   child: AppUiScaler(
                     scale: settingsProvider.appUiScale,
-                    child: child ?? const SizedBox.shrink(),
+                    child: TvFocusHighlight(
+                      child: child ?? const SizedBox.shrink(),
+                    ),
                   ),
                 ),
               );

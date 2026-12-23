@@ -1300,7 +1300,9 @@ class SettingsProvider with ChangeNotifier {
   }
 
   bool get updateButtonsAtTopOfAppPage {
-    return prefs?.getBool('updateButtonsAtTopOfAppPage') ?? false;
+    // On by default on TV: a remote reaches the end of the page only by going
+    // through every control on it, and Skip is the last one there.
+    return prefs?.getBool('updateButtonsAtTopOfAppPage') ?? isTV;
   }
 
   set updateButtonsAtTopOfAppPage(bool value) {

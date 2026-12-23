@@ -6,6 +6,7 @@ import 'package:app_links/app_links.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:obtainium/components/ui_widgets.dart' show unfocusTextInput;
 import 'package:obtainium/layout_breakpoints.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/pages/add_app.dart';
@@ -294,11 +295,17 @@ class _DirectionalIndexedStackState extends State<_DirectionalIndexedStack>
                     child: TickerMode(
                       enabled:
                           index == _currentIndex || index == _previousIndex,
-                      child: IgnorePointer(
-                        ignoring: _pageIgnoresPointer(index),
-                        child: FractionalTranslation(
-                          translation: _offsetFor(index, _animation.value),
-                          child: widget.children[index],
+                      // Offstage pages stay mounted, and their controls would
+                      // still take a remote's or keyboard's focus: OK then
+                      // opened something on a page that isn't shown.
+                      child: ExcludeFocus(
+                        excluding: index != _currentIndex,
+                        child: IgnorePointer(
+                          ignoring: _pageIgnoresPointer(index),
+                          child: FractionalTranslation(
+                            translation: _offsetFor(index, _animation.value),
+                            child: widget.children[index],
+                          ),
                         ),
                       ),
                     ),
@@ -1033,7 +1040,7 @@ class HomePageState extends State<HomePage> {
     if (!mounted) {
       return;
     }
-    FocusManager.instance.primaryFocus?.unfocus();
+    unfocusTextInput();
 
     pageSwitchRequestId += 1;
     final int currentRequestId = pageSwitchRequestId;

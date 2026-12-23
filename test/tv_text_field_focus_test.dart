@@ -118,4 +118,25 @@ void main() {
         ringBox(tester).foregroundDecoration! as BoxDecoration;
     expect(decoration.borderRadius, BorderRadius.circular(4));
   });
+
+  testWidgets('closing the on-screen keyboard goes back to the frame', (
+    tester,
+  ) async {
+    final FocusNode textFocus = await pumpField(tester, isTV: true);
+    addTearDown(tester.view.resetViewInsets);
+    frameOf(tester).focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    await tester.pump();
+    expect(textFocus.hasFocus, isTrue);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pump();
+    expect(textFocus.hasFocus, isTrue);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(textFocus.hasFocus, isFalse);
+    expect(frameOf(tester).focusNode!.hasPrimaryFocus, isTrue);
+  });
 }

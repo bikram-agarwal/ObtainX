@@ -3,7 +3,12 @@ import 'dart:async';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_typeahead/flutter_typeahead.dart'
+    show SuggestionsController;
 import 'package:obtainium/components/custom_app_bar.dart';
+import 'package:obtainium/components/generated_form_renderer.dart'
+    show TvTextFieldFocus;
+import 'package:obtainium/components/tv_slider_wrapper.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/widgets/app_toast.dart';
 import 'package:provider/provider.dart';
@@ -388,6 +393,38 @@ bool _isTV(BuildContext context, {required bool listen}) {
   }
 }
 
+/// Closes the keyboard by taking focus off the text field that has it.
+///
+/// Focus on anything else is left alone: a remote or keyboard has just used
+/// that control, and without focus its next key press starts from nowhere.
+void unfocusTextInput() {
+  _focusedTextInput()?.unfocus();
+}
+
+/// The focused node when it belongs to a text field, else null.
+FocusNode? _focusedTextInput() {
+  final FocusNode? focused = FocusManager.instance.primaryFocus;
+  return focused != null && _isTextInput(focused) ? focused : null;
+}
+
+/// Whether [field] shows a list of suggestions, which the arrows go through.
+bool hasOpenSuggestions(FocusNode field) {
+  final BuildContext? context = field.context;
+  if (context == null || !context.mounted) return false;
+  final SuggestionsController<String>? controller =
+      SuggestionsController.maybeOf<String>(context);
+  return controller != null &&
+      controller.isOpen &&
+      (controller.suggestions?.isNotEmpty ?? false);
+}
+
+bool _isTextInput(FocusNode node) {
+  final BuildContext? context = node.context;
+  if (context == null || !context.mounted) return false;
+  return context.widget is EditableText ||
+      context.findAncestorWidgetOfExactType<EditableText>() != null;
+}
+
 /// Draws a high-contrast ring around [child] while focus is anywhere inside
 /// it, on TV only (v1.7.4 sync D23, ported from upstream).
 ///
@@ -523,4 +560,430 @@ class _TvInitialFocusState extends State<TvInitialFocus> {
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// On TV, makes [child] usable with a remote: draws a ring around whichever
+/// control has focus, above everything else, gives focus back when it is lost,
+/// takes Right to the page's floating button and keeps text fields from
+/// trapping the remote.
+///
+/// Many controls here set their own colours, which hides Material's focus
+/// overlay, so the ring is drawn once for the whole app instead of per
+/// control. Controls that already show focus themselves ([TvFocusRing],
+/// [TvTextFieldFocus], [TVSliderWrapper]) are left alone.
+class TvFocusHighlight extends StatefulWidget {
+  const TvFocusHighlight({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<TvFocusHighlight> createState() => _TvFocusHighlightState();
+}
+
+class _TvFocusHighlightState extends State<TvFocusHighlight> {
+  final ValueNotifier<Rect?> _focusRect = ValueNotifier<Rect?>(null);
+  bool _tracking = false;
+  FocusNode? _lastFocused;
+  Timer? _refocusTimer;
+
+  /// Whether a control has had focus yet. Until then the app is starting, and
+  /// its list focuses its first row once loaded.
+  bool _hadFocus = false;
+  bool _lastKeyWasArrow = false;
+
+  /// Where focus last was, and on which page, to go back near it.
+  FocusNode? _lastControl;
+  Rect? _lastRect;
+  FocusScopeNode? _lastScope;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_track);
+    FocusManager.instance.addEarlyKeyEventHandler(_onKeyEvent);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_track);
+    FocusManager.instance.removeEarlyKeyEventHandler(_onKeyEvent);
+    _refocusTimer?.cancel();
+    _focusRect.dispose();
+    super.dispose();
+  }
+
+  static final Map<LogicalKeyboardKey, TraversalDirection> _arrows = {
+    LogicalKeyboardKey.arrowUp: TraversalDirection.up,
+    LogicalKeyboardKey.arrowDown: TraversalDirection.down,
+    LogicalKeyboardKey.arrowLeft: TraversalDirection.left,
+    LogicalKeyboardKey.arrowRight: TraversalDirection.right,
+  };
+
+  /// An open on-screen keyboard takes the remote's keys itself. One that
+  /// reaches a text field means the keyboard is closed: the arrows then leave
+  /// the field, which would keep them for its cursor, and SELECT brings the
+  /// keyboard back.
+  KeyEventResult _onKeyEvent(KeyEvent event) {
+    if (event is KeyUpEvent || !_isTV(context, listen: false)) {
+      return KeyEventResult.ignored;
+    }
+    final TraversalDirection? direction = _arrows[event.logicalKey];
+    _lastKeyWasArrow = direction != null;
+    final FocusNode? focused = FocusManager.instance.primaryFocus;
+    if (direction != null &&
+        focused is FocusScopeNode &&
+        _waitsForLastControl(focused)) {
+      // From the disabled control, not from the edge of the page.
+      _nearestControl(focused, direction)?.requestFocus();
+      return KeyEventResult.handled;
+    }
+    final FocusNode? field = _focusedTextInput();
+    if (field == null || hasOpenSuggestions(field)) {
+      return KeyEventResult.ignored;
+    }
+    if (direction != null) {
+      // From the frame around the field if it has one, or the arrow would only
+      // get as far as that.
+      final FocusNode start = field.ancestors
+          .takeWhile((FocusNode node) => node is! FocusScopeNode)
+          .firstWhere(
+            (FocusNode node) => node.canRequestFocus && !node.skipTraversal,
+            orElse: () => field,
+          );
+      if (start != field) start.requestFocus();
+      start.focusInDirection(direction);
+    } else if (event.logicalKey == LogicalKeyboardKey.select) {
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// Measures after every frame while something has focus, so the ring follows
+  /// scrolling and layout changes. A post-frame callback doesn't ask for a
+  /// frame, so an idle screen costs nothing.
+  void _track() {
+    if (_tracking) return;
+    _tracking = true;
+    WidgetsBinding.instance.addPostFrameCallback(_measure);
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _measure(Duration _) {
+    _tracking = false;
+    if (!mounted) return;
+    FocusNode? focused = FocusManager.instance.primaryFocus;
+    if (_movedOffDisabledControl(focused)) {
+      focused!.unfocus();
+      focused = focused.nearestScope;
+    }
+    if (focused != _lastFocused) {
+      _lastFocused = focused;
+      _scrollIntoView(focused);
+      // Moving through a text field doesn't open the keyboard; SELECT does.
+      if (_lastKeyWasArrow &&
+          _focusedTextInput() != null &&
+          _isTV(context, listen: false)) {
+        SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      }
+      _refocusTimer?.cancel();
+      _refocusTimer = null;
+    }
+    final bool onControl = focused != null && focused is! FocusScopeNode;
+    if (onControl) {
+      _hadFocus = true;
+      _lastControl = focused;
+      _lastRect = _screenRectOf(focused) ?? _lastRect;
+      _lastScope = focused.nearestScope;
+    }
+    final bool waits = !onControl && _waitsForLastControl(focused);
+    // Set once per frame: every change repaints, and so asks for a frame.
+    _focusRect.value = _rectFor(waits ? _lastControl : focused);
+    if (waits) {
+      if (_lastControl!.canRequestFocus) _lastControl!.requestFocus();
+    } else if (_hadFocus &&
+        (!onControl || _isCovered(focused)) &&
+        _isTV(context, listen: false)) {
+      // Not at once: a page or dialog that opens may be about to focus a
+      // control of its own.
+      _refocusTimer ??= Timer(const Duration(milliseconds: 300), _refocus);
+    }
+    if (focused != null && _isTV(context, listen: false)) {
+      _tracking = true;
+      WidgetsBinding.instance.addPostFrameCallback(_measure);
+    }
+  }
+
+  /// The whole text field around [inputContext], not just its line of text.
+  RenderObject? _fieldRenderObject(BuildContext inputContext) {
+    RenderObject? field;
+    inputContext.visitAncestorElements((Element element) {
+      if (element.widget is! TextField) return true;
+      field = element.renderObject;
+      return false;
+    });
+    return field ?? inputContext.findRenderObject();
+  }
+
+  /// Whether [node] is a text field with the keyboard open, whose cursor shows
+  /// where focus is.
+  bool _isEditing(FocusNode node) =>
+      _isTextInput(node) && View.of(context).viewInsets.bottom > 0;
+
+  /// Whether [node] is on a page with another one over it. Focus goes back
+  /// there when a control goes away just as the new page opens (Save, once the
+  /// app is added). A route's scope skips traversal while it is covered.
+  bool _isCovered(FocusNode node) => node.nearestScope?.skipTraversal ?? false;
+
+  /// Whether the control that had focus is still there, only disabled: Update
+  /// while it runs, say. The ring stays on it, since moving on by itself would
+  /// put the next SELECT on whatever is beside it (Skip this version).
+  bool _waitsForLastControl(FocusNode? focused) {
+    final FocusNode? control = _lastControl;
+    return control?.context?.mounted == true &&
+        control!.nearestScope == focused &&
+        !_isTextInput(control) &&
+        // Not one on a tab or button that was hidden instead.
+        control.ancestors.every(
+          (FocusNode node) => node.descendantsAreFocusable,
+        ) &&
+        _isTV(context, listen: false);
+  }
+
+  /// Whether focus just went from a control that was disabled back to one used
+  /// earlier on the same page, which is what Flutter does then.
+  bool _movedOffDisabledControl(FocusNode? focused) {
+    final FocusNode? control = _lastControl;
+    return focused != null &&
+        focused is! FocusScopeNode &&
+        focused != control &&
+        control != null &&
+        control == _lastFocused &&
+        !control.canRequestFocus &&
+        _waitsForLastControl(focused.nearestScope);
+  }
+
+  /// Focuses a control when none has focus: the first one on a page that opened
+  /// without any, or the nearest to one that went away.
+  void _refocus() {
+    _refocusTimer = null;
+    final FocusNode? focused = FocusManager.instance.primaryFocus;
+    if (!mounted || focused == null) return;
+    if (_isCovered(focused)) {
+      final FocusScopeNode covered = focused.nearestScope!;
+      covered.enclosingScope?.descendants
+          .whereType<FocusScopeNode>()
+          .where(
+            (FocusScopeNode scope) =>
+                scope.enclosingScope == covered.enclosingScope &&
+                scope.canRequestFocus &&
+                !scope.skipTraversal,
+          )
+          .lastOrNull
+          ?.requestFocus();
+      return;
+    }
+    if (focused is! FocusScopeNode) return;
+    _nearestControl(focused)?.requestFocus();
+  }
+
+  /// The control on [scope] nearest to where focus last was. With a
+  /// [direction], only those that way count, on screen or not.
+  FocusNode? _nearestControl(
+    FocusScopeNode scope, [
+    TraversalDirection? direction,
+  ]) {
+    final RenderObject? self = context.findRenderObject();
+    if (self is! RenderBox || !self.hasSize) return null;
+    final Rect screen = Offset.zero & self.size;
+    final Rect last = scope == _lastScope && _lastRect != null
+        ? _lastRect!
+        : Rect.zero;
+    FocusNode? nearest;
+    double nearestDistance = double.infinity;
+    for (final FocusNode node in scope.traversalDescendants) {
+      final Rect? rect = _screenRectOf(node);
+      if (rect == null) continue;
+      final bool eligible = switch (direction) {
+        // A text field would open the keyboard unasked.
+        null => !_isTextInput(node) && screen.contains(rect.center),
+        TraversalDirection.up => rect.center.dy < last.top,
+        TraversalDirection.down => rect.center.dy > last.bottom,
+        TraversalDirection.left => rect.center.dx < last.left,
+        TraversalDirection.right => rect.center.dx > last.right,
+      };
+      if (!eligible) continue;
+      final double distance = (rect.center - last.center).distanceSquared;
+      if (distance < nearestDistance) {
+        nearest = node;
+        nearestDistance = distance;
+      }
+    }
+    return nearest;
+  }
+
+  /// Right, with nothing else on the row, goes to the page's floating button
+  /// (Save, say). It floats over the content's right edge, so the arrows would
+  /// only find it past the end of the content.
+  KeyEventResult _onUnhandledKey(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent ||
+        event.logicalKey != LogicalKeyboardKey.arrowRight ||
+        !_isTV(context, listen: false)) {
+      return KeyEventResult.ignored;
+    }
+    final FocusNode? focused = FocusManager.instance.primaryFocus;
+    if (focused == null || focused is FocusScopeNode || _isTextInput(focused)) {
+      return KeyEventResult.ignored;
+    }
+    final Rect from = focused.rect;
+    FocusNode? action;
+    for (final FocusNode node
+        in focused.nearestScope?.traversalDescendants ?? const <FocusNode>[]) {
+      final Rect rect = node.rect;
+      if (node.context?.findAncestorWidgetOfExactType<FloatingActionButton>() !=
+          null) {
+        // The lowest one: the main action goes under the smaller ones.
+        if (action == null || rect.bottom > action.rect.bottom) action = node;
+      } else if (rect.center.dx > from.right &&
+          rect.top < from.bottom &&
+          rect.bottom > from.top) {
+        // Something else is on this row.
+        action = null;
+        break;
+      }
+    }
+    if (action == null || action == focused) return KeyEventResult.ignored;
+    action.requestFocus();
+    return KeyEventResult.handled;
+  }
+
+  /// Flutter scrolls to a control the arrows move to, but not to the first one
+  /// focused after focus was lost (its page changed, say), which can be
+  /// scrolled out of view.
+  void _scrollIntoView(FocusNode? node) {
+    final BuildContext? nodeContext = node?.context;
+    final RenderObject? self = context.findRenderObject();
+    if (nodeContext == null || self is! RenderBox || !self.hasSize) return;
+    final Rect? rect = _screenRectOf(node);
+    if (rect == null) return;
+    final Rect screen = Offset.zero & self.size;
+    if (rect.top >= screen.top && rect.bottom <= screen.bottom) return;
+    unawaited(
+      Scrollable.ensureVisible(
+        nodeContext,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 200),
+      ),
+    );
+  }
+
+  Rect? _rectFor(FocusNode? node) {
+    final BuildContext? nodeContext = node?.context;
+    if (nodeContext == null || !nodeContext.mounted) return null;
+    if (_isEditing(node!) ||
+        nodeContext.findAncestorWidgetOfExactType<TvFocusRing>() != null ||
+        nodeContext.findAncestorWidgetOfExactType<TvTextFieldFocus>() != null ||
+        nodeContext.findAncestorWidgetOfExactType<TVSliderWrapper>() != null) {
+      return null;
+    }
+    final Rect? rect = _screenRectOf(node);
+    final RenderObject? self = context.findRenderObject();
+    if (rect == null || self is! RenderBox) return null;
+    return rect.overlaps(Offset.zero & self.size) ? rect : null;
+  }
+
+  /// Where [node]'s control is on screen, or null when no control has focus
+  /// (a focused scope) or this isn't a TV.
+  Rect? _screenRectOf(FocusNode? node) {
+    final BuildContext? nodeContext = node?.context;
+    if (nodeContext == null ||
+        node is FocusScopeNode ||
+        !nodeContext.mounted ||
+        !_isTV(context, listen: false)) {
+      return null;
+    }
+    final RenderObject? target = _isTextInput(node!)
+        ? _fieldRenderObject(nodeContext)
+        : nodeContext.findRenderObject();
+    final RenderObject? self = context.findRenderObject();
+    if (target is! RenderBox ||
+        self is! RenderBox ||
+        !target.attached ||
+        !target.hasSize ||
+        !self.hasSize) {
+      return null;
+    }
+    return MatrixUtils.transformRect(
+      target.getTransformTo(self),
+      Offset.zero & target.size,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_isTV(context, listen: true)) return widget.child;
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return CustomPaint(
+      foregroundPainter: _TvFocusHighlightPainter(
+        rect: _focusRect,
+        color: scheme.primary,
+        outlineColor: scheme.surface,
+      ),
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        includeSemantics: false,
+        onKeyEvent: _onUnhandledKey,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+class _TvFocusHighlightPainter extends CustomPainter {
+  _TvFocusHighlightPainter({
+    required this.rect,
+    required this.color,
+    required this.outlineColor,
+  }) : super(repaint: rect);
+
+  final ValueNotifier<Rect?> rect;
+  final Color color;
+  final Color outlineColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Rect? focused = rect.value;
+    if (focused == null) return;
+    // Kept on screen, so a control flush with an edge shows its whole ring.
+    final Rect ring = focused
+        .inflate(3)
+        .intersect((Offset.zero & size).deflate(2));
+    if (ring.isEmpty) return;
+    final RRect shape = RRect.fromRectAndRadius(
+      ring,
+      Radius.circular(ring.shortestSide / 2 < 24 ? ring.shortestSide / 2 : 24),
+    );
+    final Paint paint = Paint()..style = PaintingStyle.stroke;
+    // The darker outline keeps the ring visible on a control of its colour.
+    canvas.drawRRect(
+      shape,
+      paint
+        ..color = outlineColor
+        ..strokeWidth = 6,
+    );
+    canvas.drawRRect(
+      shape,
+      paint
+        ..color = color
+        ..strokeWidth = 3,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_TvFocusHighlightPainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.outlineColor != outlineColor ||
+      oldDelegate.rect != rect;
 }

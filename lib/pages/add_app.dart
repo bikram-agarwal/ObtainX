@@ -11,7 +11,8 @@ import 'package:obtainium/components/bulk_add_widget.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
 import 'package:obtainium/components/rippling_wavy_progress/linear.dart';
-import 'package:obtainium/components/ui_widgets.dart' show showConfirmDialog;
+import 'package:obtainium/components/ui_widgets.dart'
+    show showConfirmDialog, unfocusTextInput;
 import 'package:obtainium/components/version_regex_assist_dialog.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/main.dart';
@@ -334,7 +335,7 @@ class AddAppPageState extends State<AddAppPage> {
       widget._initialMode == _AddMode.launcher && _mode != _AddMode.launcher;
 
   void clearInputFocus() {
-    FocusManager.instance.primaryFocus?.unfocus();
+    unfocusTextInput();
   }
 
   bool get _hasUnsavedFlowInput {
@@ -446,6 +447,12 @@ class AddAppPageState extends State<AddAppPage> {
         _byUrlOpenedFromSearchPick = false;
         _mode = _AddMode.search;
       });
+      // TV: back to the results, not left on Save, which is hidden now.
+      if (context.read<SettingsProvider>().isTV) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _firstSearchResultFocusNode.requestFocus();
+        });
+      }
       _notifyModeChanged();
       return true;
     }
@@ -482,6 +489,8 @@ class AddAppPageState extends State<AddAppPage> {
   late final TextEditingController _searchSomeSourcesController;
   late final TextEditingController _searchResultFilterController;
   late final FocusNode _searchSomeSourcesFocusNode;
+  final FocusNode _firstSearchResultFocusNode = FocusNode();
+  final FocusNode _saveFabFocusNode = FocusNode();
   late final FocusNode _searchResultFilterFocusNode;
   final GlobalKey _searchResultFilterKey = GlobalKey();
 
@@ -543,6 +552,8 @@ class AddAppPageState extends State<AddAppPage> {
     _searchSomeSourcesController.dispose();
     _searchResultFilterController.dispose();
     _searchSomeSourcesFocusNode.dispose();
+    _firstSearchResultFocusNode.dispose();
+    _saveFabFocusNode.dispose();
     _searchResultFilterFocusNode.dispose();
     super.dispose();
   }
@@ -795,9 +806,15 @@ class AddAppPageState extends State<AddAppPage> {
   }
 
   void _scrollEmbeddedSearchResultsToFilter() {
-    if (!widget._embeddedDetail || _searchResults.isEmpty) return;
+    if (_searchResults.isEmpty) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      // TV: on to the results, or focus stays on the search field while they
+      // scroll into its place.
+      if (context.read<SettingsProvider>().isTV) {
+        _firstSearchResultFocusNode.requestFocus();
+      }
+      if (!widget._embeddedDetail) return;
       final BuildContext? filterContext = _searchResultFilterKey.currentContext;
       if (filterContext == null) return;
       Scrollable.ensureVisible(
@@ -888,9 +905,12 @@ class AddAppPageState extends State<AddAppPage> {
               height: 48,
               child: Opacity(
                 opacity: animationValue,
-                child: IgnorePointer(
-                  ignoring: !showSupportedSourcesButton,
-                  child: child,
+                child: ExcludeFocus(
+                  excluding: !showSupportedSourcesButton,
+                  child: IgnorePointer(
+                    ignoring: !showSupportedSourcesButton,
+                    child: child,
+                  ),
                 ),
               ),
             ),
@@ -2175,6 +2195,7 @@ class AddAppPageState extends State<AddAppPage> {
               : 'add-app-save-fab',
         ),
         heroTag: 'add-app-save-fab',
+        focusNode: _saveFabFocusNode,
         onPressed: onPressed,
         backgroundColor: isDisabled ? disabledSaveFabColor : null,
         foregroundColor: isDisabled
@@ -2217,7 +2238,10 @@ class AddAppPageState extends State<AddAppPage> {
             builder: (context, animationValue, child) {
               return IgnorePointer(
                 ignoring: !showBottomActionFab,
-                child: Opacity(opacity: animationValue, child: child),
+                child: ExcludeFocus(
+                  excluding: !showBottomActionFab,
+                  child: Opacity(opacity: animationValue, child: child),
+                ),
               );
             },
             child: AnimatedSwitcher(
@@ -2424,7 +2448,7 @@ class AddAppPageState extends State<AddAppPage> {
 
     Future<void> runInlineSearch({required AppsProvider appsProvider}) async {
       _searchSomeSourcesFocusNode.unfocus();
-      FocusManager.instance.primaryFocus?.unfocus();
+      unfocusTextInput();
       _searchResultFilterController.clear();
 
       final List<_SearchProfileOption> selectedOptions = searchProfileOptions
@@ -2668,7 +2692,7 @@ class AddAppPageState extends State<AddAppPage> {
                     ? null
                     : () {
                         _searchSomeSourcesFocusNode.unfocus();
-                        FocusManager.instance.primaryFocus?.unfocus();
+                        unfocusTextInput();
                         hapticSelection();
                         runInlineSearch(appsProvider: appsProvider);
                       },
@@ -2936,6 +2960,10 @@ class AddAppPageState extends State<AddAppPage> {
                 : displayTitle;
             final bool selected = _searchSelectedResultUrls.contains(resultKey);
 
+            // TV: a row is one focus stop, and SELECT picks the app. The
+            // arrow or checkbox drawn over the row can't be reached.
+            final bool isTV = settingsProvider.isTV;
+
             void updateResultSelection(bool value) {
               setState(() {
                 if (value) {
@@ -2964,6 +2992,12 @@ class AddAppPageState extends State<AddAppPage> {
                 _byUrlOpenedFromSearchPick = true;
                 _mode = _AddMode.byUrl;
               });
+              // TV: the picked row is gone; go on with Save, the next step.
+              if (isTV) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _saveFabFocusNode.requestFocus();
+                });
+              }
             }
 
             void openExternalUrl() {
@@ -3056,47 +3090,59 @@ class AddAppPageState extends State<AddAppPage> {
                     trailing: widget._searchAddsMultipleApps
                         ? const SizedBox.square(dimension: 28)
                         : const SizedBox.square(dimension: 16),
-                    onTap: openExternalUrl,
+                    focusNode: entry.key == entries.first.key
+                        ? _firstSearchResultFocusNode
+                        : null,
+                    onTap: !isTV
+                        ? openExternalUrl
+                        : widget._searchAddsMultipleApps
+                        ? () => updateResultSelection(!selected)
+                        : proceedWithSelection,
                   ),
                   Positioned(
                     top: 0,
                     right: 0,
                     bottom: 0,
                     width: widget._searchAddsMultipleApps ? 60 : 48,
-                    child: Material(
-                      color: Color.alphaBlend(
-                        searchResultColorScheme.primary.withValues(alpha: 0.05),
-                        searchResultColorScheme.surfaceContainerLow,
-                      ),
-                      child: InkWell(
-                        onTap: widget._searchAddsMultipleApps
-                            ? () {
-                                updateResultSelection(!selected);
-                              }
-                            : proceedWithSelection,
-                        child: Center(
-                          child: widget._searchAddsMultipleApps
-                              ? SizedBox.square(
-                                  dimension: 28,
-                                  child: Checkbox(
-                                    value: selected,
-                                    materialTapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                    visualDensity: const VisualDensity(
-                                      horizontal: -4,
-                                      vertical: -4,
+                    child: ExcludeFocus(
+                      excluding: isTV,
+                      child: Material(
+                        color: Color.alphaBlend(
+                          searchResultColorScheme.primary.withValues(
+                            alpha: 0.05,
+                          ),
+                          searchResultColorScheme.surfaceContainerLow,
+                        ),
+                        child: InkWell(
+                          onTap: widget._searchAddsMultipleApps
+                              ? () {
+                                  updateResultSelection(!selected);
+                                }
+                              : proceedWithSelection,
+                          child: Center(
+                            child: widget._searchAddsMultipleApps
+                                ? SizedBox.square(
+                                    dimension: 28,
+                                    child: Checkbox(
+                                      value: selected,
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      visualDensity: const VisualDensity(
+                                        horizontal: -4,
+                                        vertical: -4,
+                                      ),
+                                      onChanged: (value) {
+                                        updateResultSelection(value ?? false);
+                                      },
                                     ),
-                                    onChanged: (value) {
-                                      updateResultSelection(value ?? false);
-                                    },
+                                  )
+                                : Icon(
+                                    Icons.arrow_forward_ios_rounded,
+                                    size: 16,
+                                    color: searchResultColorScheme
+                                        .onSurfaceVariant,
                                   ),
-                                )
-                              : Icon(
-                                  Icons.arrow_forward_ios_rounded,
-                                  size: 16,
-                                  color:
-                                      searchResultColorScheme.onSurfaceVariant,
-                                ),
+                          ),
                         ),
                       ),
                     ),
@@ -3297,8 +3343,14 @@ class AddAppPageState extends State<AddAppPage> {
           // the viewport relayouts.
           Builder(
             builder: (BuildContext context) => Padding(
+              // TV: the form also ends above the Save button. Scrolling to a
+              // focused control stops at the edge, which would be under it.
               padding: EdgeInsets.only(
-                bottom: MediaQuery.viewInsetsOf(context).bottom,
+                bottom:
+                    MediaQuery.viewInsetsOf(context).bottom +
+                    (settingsProvider.isTV && showBottomActionFab
+                        ? appVaultFabBottomPadding + _bottomActionFabHeight
+                        : 0),
               ),
               child: flowScrollView,
             ),

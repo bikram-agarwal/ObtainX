@@ -12,7 +12,7 @@ import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
 import 'package:obtainium/components/rippling_wavy_progress/linear.dart';
 import 'package:obtainium/components/ui_widgets.dart'
-    show AppSwitchListTile, ExplainedWhenOff;
+    show AppSwitchListTile, ExplainedWhenOff, unfocusTextInput;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
@@ -1288,10 +1288,10 @@ class _SelectionModalState extends State<SelectionModal> {
     if (widget.presentAsBottomSheet) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        FocusManager.instance.primaryFocus?.unfocus();
+        unfocusTextInput();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
-            FocusManager.instance.primaryFocus?.unfocus();
+            unfocusTextInput();
           }
         });
       });

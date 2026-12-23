@@ -11,7 +11,8 @@ import 'package:obtainium/components/generated_form_model.dart';
 import 'package:obtainium/components/m3e_slider_theme.dart';
 import 'package:obtainium/components/theme_accent_settings_section.dart';
 import 'package:obtainium/components/tv_slider_wrapper.dart';
-import 'package:obtainium/components/ui_widgets.dart' show AppSwitch;
+import 'package:obtainium/components/ui_widgets.dart'
+    show AppSwitch, hasOpenSuggestions;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/providers/settings_provider.dart';
@@ -726,14 +727,32 @@ class TvTextFieldFocus extends StatefulWidget {
   State<TvTextFieldFocus> createState() => _TvTextFieldFocusState();
 }
 
-class _TvTextFieldFocusState extends State<TvTextFieldFocus> {
+class _TvTextFieldFocusState extends State<TvTextFieldFocus>
+    with WidgetsBindingObserver {
   final FocusNode _outerFocus = FocusNode();
   bool _activated = false;
+  bool _keyboardShown = false;
 
   @override
   void initState() {
     super.initState();
     widget.textFocusNode.addListener(_onTextFocusChange);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// Back closes the on-screen keyboard but leaves the cursor in the field,
+  /// which then keeps every arrow key. Leave the field with the keyboard.
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final bool shown = View.of(context).viewInsets.bottom > 0;
+    if (_keyboardShown &&
+        !shown &&
+        _activated &&
+        !hasOpenSuggestions(widget.textFocusNode)) {
+      widget.textFocusNode.unfocus();
+    }
+    _keyboardShown = shown;
   }
 
   @override
@@ -748,12 +767,16 @@ class _TvTextFieldFocusState extends State<TvTextFieldFocus> {
   void _onTextFocusChange() {
     if (!widget.textFocusNode.hasFocus && _activated) {
       setState(() => _activated = false);
-      _outerFocus.requestFocus();
+      // Unless focus already went on to another control.
+      if (FocusManager.instance.primaryFocus is FocusScopeNode) {
+        _outerFocus.requestFocus();
+      }
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.textFocusNode.removeListener(_onTextFocusChange);
     _outerFocus.dispose();
     super.dispose();

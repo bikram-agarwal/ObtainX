@@ -739,11 +739,15 @@ class _DownloadProgressAction extends StatelessWidget {
     required this.appId,
     required this.actionTheme,
     required this.expressiveRadius,
+    this.focusNode,
   });
 
   final String appId;
   final ThemeData actionTheme;
   final double expressiveRadius;
+
+  /// Keeps focus on the bar on TV; null elsewhere.
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -882,7 +886,14 @@ class _DownloadProgressAction extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        progressBar,
+        if (focusNode == null)
+          progressBar
+        else
+          Focus(
+            focusNode: focusNode,
+            canRequestFocus: true,
+            child: progressBar,
+          ),
         if (!isBusy)
           Center(
             child: TextButton(
@@ -1051,6 +1062,10 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
   double _bottomActionBarHeight = 0;
   double _editModeFloatingActionButtonsHeight = 0;
   Timer? _detailPageAutoCheckDelayTimer;
+
+  /// Shared by the main button and the progress bar that takes its place, so
+  /// on TV focus stays put while an update runs.
+  final FocusNode _primaryActionFocusNode = FocusNode();
   String? _pendingDetailPageAutoCheckAppId;
   AppsProvider? _pendingDetailPageAutoCheckAppsProvider;
   bool _detailPageAutoCheckRunning = false;
@@ -1256,6 +1271,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _cancelPendingDetailPageAutoCheck();
+    _primaryActionFocusNode.dispose();
     _nameController.dispose();
     _authorController.dispose();
     _urlController.dispose();
@@ -3803,6 +3819,10 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       final String markInstalledLabel = sizeAnnotated(tr('markInstalled'));
       final String markUpdatedLabel = sizeAnnotated(tr('markUpdated'));
 
+      final FocusNode? primaryFocusNode = settingsProvider.isTV
+          ? _primaryActionFocusNode
+          : null;
+
       // #2 — inline progress button replaces the action button while
       // downloading/installing. The live bar is its own widget so the ~4 Hz
       // progress ticks don't rebuild the whole page (see [_DownloadProgressAction]
@@ -3812,6 +3832,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           appId: app!.listingKey,
           actionTheme: actionTheme,
           expressiveRadius: expressiveRadius,
+          focusNode: primaryFocusNode,
         );
       }
 
@@ -4079,6 +4100,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 Expanded(
                   child: FilledButton(
                     style: expressiveFilled,
+                    focusNode: primaryFocusNode,
+                    autofocus: settingsProvider.isTV,
                     onPressed: installActionBlocked
                         ? null
                         : runInstallOrMarkUpdated,
@@ -4131,6 +4154,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 Expanded(
                   child: FilledButton(
                     style: expressiveFilled,
+                    focusNode: primaryFocusNode,
+                    autofocus: settingsProvider.isTV,
                     onPressed: installActionBlocked || skipActive
                         ? null
                         : openTrackOnlyReleasePage,
@@ -4182,6 +4207,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 Expanded(
                   child: FilledButton(
                     style: expressiveFilled,
+                    focusNode: primaryFocusNode,
+                    autofocus: settingsProvider.isTV,
                     onPressed: installActionBlocked || skipActive
                         ? null
                         : runInstallOrMarkUpdated,
@@ -4224,6 +4251,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         return wrapPrimaryBarWithSkip(
           FilledButton(
             style: expressiveFilled,
+            focusNode: primaryFocusNode,
+            autofocus: settingsProvider.isTV,
             onPressed: installActionBlocked || skipActive
                 ? null
                 : runInstallOrMarkUpdated,
@@ -4254,6 +4283,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 Expanded(
                   child: FilledButton(
                     style: expressiveFilled,
+                    focusNode: primaryFocusNode,
+                    autofocus: settingsProvider.isTV,
                     onPressed: installActionBlocked
                         ? null
                         : openTrackOnlyReleasePage,
@@ -4294,6 +4325,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
 
       final Widget singlePrimaryButton = FilledButton(
         style: expressiveFilled,
+        focusNode: primaryFocusNode,
+        autofocus: settingsProvider.isTV,
         onPressed: showReinstall
             ? runInstallOrMarkUpdated
             : primaryActionEnabled
@@ -6050,7 +6083,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               }
             },
             child: Scaffold(
-              extendBody: true,
+              // TV: scrolling to a focused control stops at the body's edge,
+              // which has to be above the bottom bar for it to be seen.
+              extendBody: !settingsProvider.isTV,
               resizeToAvoidBottomInset: true,
               backgroundColor: settingsProvider.useGradientBackground
                   ? Colors.transparent
@@ -6191,7 +6226,10 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                                         )
                                       else
                                         SizedBox(
-                                          height: _bottomActionBarHeight > 0
+                                          // On TV the body ends above the bar.
+                                          height: settingsProvider.isTV
+                                              ? 12
+                                              : _bottomActionBarHeight > 0
                                               ? _bottomActionBarHeight
                                               : 80,
                                         ),
