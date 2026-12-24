@@ -2405,6 +2405,15 @@ void showChangeLogDialog(
                         color: colorScheme.primary,
                         fontWeight: FontWeight.w500,
                       ),
+                      // MarkdownStyleSheet.fromTheme sets code.backgroundColor
+                      // to theme.cardTheme.color, which is opaque in ObtainX's
+                      // theme. RenderParagraph paints selection highlights
+                      // behind TextStyle.backgroundColor, so an opaque code
+                      // background hides the selection highlight on inline
+                      // code and fenced code blocks (#468).
+                      code: const TextStyle(
+                        backgroundColor: Colors.transparent,
+                      ),
                       blockquoteDecoration: BoxDecoration(
                         color: Theme.of(sheetContext).cardColor,
                       ),

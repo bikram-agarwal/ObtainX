@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/models/app.dart';
 import 'package:obtainium/pages/apps.dart';
+import 'package:obtainium/theme.dart';
+import 'package:obtainium/theme/app_theme_accent.dart';
 
 /// The changelog sheet is the one screen whose text users routinely need to
 /// quote: issue reports, chat messages, translations. It used to render without
@@ -24,10 +26,12 @@ void main() {
 
   Future<void> openChangeLogSheet(
     WidgetTester tester,
-    String? changeLog,
-  ) async {
+    String? changeLog, {
+    ThemeData? theme,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
+        theme: theme,
         home: Builder(
           builder: (BuildContext context) {
             return Center(
@@ -44,6 +48,18 @@ void main() {
     );
     await tester.tap(find.text('open changelog'));
     await tester.pumpAndSettle();
+  }
+
+  List<TextSpan> collectTextSpans(InlineSpan? span) {
+    final List<TextSpan> spans = <TextSpan>[];
+    if (span == null) return spans;
+    span.visitChildren((InlineSpan child) {
+      if (child is TextSpan) {
+        spans.add(child);
+      }
+      return true;
+    });
+    return spans;
   }
 
   testWidgets('one SelectionArea covers every Markdown block', (
@@ -155,4 +171,51 @@ void main() {
       'https://github.com/example/app/blob/HEAD/docs',
     ]);
   });
+
+  testWidgets(
+    'inline code and fenced code blocks do not paint an opaque text background over selection (#468)',
+    (WidgetTester tester) async {
+      const String inlineCodeUrl =
+          'https://github.com/Replica0110/Lyrico-Plugins/releases/latest/download/catalog.json';
+      const String fencedCodeLine = 'obtainx --sync';
+      final ColorScheme pureBlackScheme = ColorScheme.fromSeed(
+        seedColor: const Color(0xFFE91E63),
+        brightness: Brightness.dark,
+      ).withPureBlackBackgrounds();
+      final ThemeData appTheme = buildObtainiumTheme(pureBlackScheme, null);
+
+      // Guard: appTheme's cardTheme.color is opaque (the exact condition that
+      // caused MarkdownStyleSheet.fromTheme to set an opaque code background).
+      expect(appTheme.cardTheme.color, isNotNull);
+      expect(appTheme.cardTheme.color!.a, equals(1.0));
+
+      await openChangeLogSheet(
+        tester,
+        '> `$inlineCodeUrl`\n\n```\n$fencedCodeLine\n```',
+        theme: appTheme,
+      );
+
+      final List<TextSpan> allSpans = tester
+          .widgetList<RichText>(
+            find.descendant(
+              of: find.byType(MarkdownBody),
+              matching: find.byType(RichText),
+            ),
+          )
+          .expand((RichText richText) => collectTextSpans(richText.text))
+          .toList();
+
+      final TextSpan inlineCodeSpan = allSpans.firstWhere(
+        (TextSpan span) => span.text?.contains(inlineCodeUrl) ?? false,
+      );
+      expect(inlineCodeSpan.style?.fontFamily, 'monospace');
+      expect(inlineCodeSpan.style?.backgroundColor?.a ?? 0.0, equals(0.0));
+
+      final TextSpan fencedCodeSpan = allSpans.firstWhere(
+        (TextSpan span) => span.text?.contains(fencedCodeLine) ?? false,
+      );
+      expect(fencedCodeSpan.style?.fontFamily, 'monospace');
+      expect(fencedCodeSpan.style?.backgroundColor?.a ?? 0.0, equals(0.0));
+    },
+  );
 }
