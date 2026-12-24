@@ -62,7 +62,7 @@ void main() {
       'dev.imranr.obtainium/storage',
     );
     const MethodChannel sharedStorageChannel = MethodChannel(
-      'io.alexrintt.sharedstorage/documentfile',
+      'io.alexrintt.plugins/sharedstorage/documentfile',
     );
 
     tearDown(() {
@@ -86,6 +86,26 @@ void main() {
 
       expect(deleted, isFalse);
       expect(sharedStorageCalled, isFalse);
+    });
+
+    test('falls back to shared_storage delete when channel is missing and allowPluginFallback is true (#465)', () async {
+      bool sharedStorageCalled = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(sharedStorageChannel, (call) async {
+            if (call.method == 'delete') {
+              sharedStorageCalled = true;
+              return true;
+            }
+            return null;
+          });
+
+      final bool deleted = await NativeFeatures.deleteDocument(
+        Uri.parse('content://example/tree/primary%3ABackups/document/old'),
+        allowPluginFallback: true,
+      );
+
+      expect(deleted, isTrue);
+      expect(sharedStorageCalled, isTrue);
     });
 
     test('uses off-main-thread storage channel when attached', () async {

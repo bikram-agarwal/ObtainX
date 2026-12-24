@@ -532,8 +532,9 @@ extension AppsProviderImportExport on AppsProvider {
           .toList();
       for (final f in files) {
         // Awaited so the old file is gone before its replacement (same custom
-        // name) is created (upstream b0356157).
-        await NativeFeatures.deleteDocument(f.uri);
+        // name) is created (upstream b0356157). WorkManager lacks
+        // SafStorageChannel, so allow the shared_storage fallback in bg (#465).
+        await NativeFeatures.deleteDocument(f.uri, allowPluginFallback: isBg);
       }
     }
     if (exportDir == null || pickOnly) {

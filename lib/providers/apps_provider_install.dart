@@ -3262,7 +3262,10 @@ extension AppsProviderInstall on AppsProvider {
       displayName,
     );
     if (existingUri != null) {
-      await NativeFeatures.deleteDocument(existingUri);
+      await NativeFeatures.deleteDocument(
+        existingUri,
+        allowPluginFallback: isBg,
+      );
     }
     Uri? documentUri;
     var isFirstChunk = true;

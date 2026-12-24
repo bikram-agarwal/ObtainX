@@ -3080,16 +3080,22 @@ class NativeFeatures {
 
   // The SAF calls below run off the Android main thread through
   // [_storageChannel], which is attached to both MainActivity's engine and the
-  // foreground-service engine via `SafStorageChannel`. Engines without it
-  // (e.g. WorkManager or unit tests) must NOT fall back to `saf.delete`, which
-  // runs `DocumentsContract.deleteDocument` synchronously on the Android main
-  // thread and triggers input-dispatch ANRs (#379, #446).
+  // foreground-service engine via `SafStorageChannel`. Foreground callers must
+  // NOT fall back to `saf.delete`, which runs `DocumentsContract.deleteDocument`
+  // synchronously on the Android main thread and triggers input-dispatch ANRs
+  // (#379, #446). WorkManager's background engine doesn't have
+  // `SafStorageChannel` attached, so background callers (`isBg`) opt into
+  // [allowPluginFallback] so auto-export still replaces its file instead of
+  // creating `(1)`/`(2)` duplicates (#465).
 
   /// Deletes a SAF document off the Android main thread.
   ///
-  /// Returns `false` if the storage channel is unavailable (never falls back
-  /// to `shared_storage`'s synchronous main-thread `saf.delete`).
-  static Future<bool> deleteDocument(Uri uri) async {
+  /// Returns `false` if the storage channel is unavailable unless
+  /// [allowPluginFallback] is `true` (used by WorkManager background tasks).
+  static Future<bool> deleteDocument(
+    Uri uri, {
+    bool allowPluginFallback = false,
+  }) async {
     try {
       return await _storageChannel.invokeMethod<bool>(
             'deleteDocument',
@@ -3099,7 +3105,12 @@ class NativeFeatures {
     } on PlatformException {
       return false;
     } on MissingPluginException {
-      return false;
+      if (!allowPluginFallback) return false;
+      try {
+        return await saf.delete(uri) ?? false;
+      } catch (_) {
+        return false;
+      }
     }
   }
 
