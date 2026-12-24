@@ -7,6 +7,22 @@ import 'package:sqflite/sqflite.dart';
 const String updateHistoryTable = 'update_history';
 const String updateHistoryDbName = 'update_history.db';
 
+/// Upper bound on a single stored changelog in `update_history.db` so a huge
+/// release note (e.g. a monorepo dump) cannot bloat local SQLite storage.
+const int maxStoredUpdateHistoryChangeLogChars = 32 * 1024;
+
+/// Normalizes a changelog string before persisting it to `update_history.db`:
+/// trims whitespace, collapses blanks to `null`, and caps length at
+/// [maxStoredUpdateHistoryChangeLogChars].
+String? normalizeStoredUpdateHistoryChangeLog(String? raw) {
+  final String? trimmed = raw?.trim();
+  if (trimmed == null || trimmed.isEmpty) return null;
+  if (trimmed.length <= maxStoredUpdateHistoryChangeLogChars) {
+    return trimmed;
+  }
+  return '${trimmed.substring(0, maxStoredUpdateHistoryChangeLogChars)}...';
+}
+
 enum UpdateHistoryEventType {
   install,
   update,
@@ -92,7 +108,17 @@ class UpdateHistoryEntry {
   final UpdateHistoryTrigger trigger;
   final DateTime installedAt;
 
-  const UpdateHistoryEntry({
+  /// Stored release notes for [newVersion], populated when recording an entry.
+  /// Intentionally omitted from [getEntries] list queries (which project only
+  /// [hasChangeLog]) and from [toBackupJson] so list loads and auto-export
+  /// backups stay small and fast (#464).
+  final String? changeLog;
+
+  /// Whether this entry has a stored changelog available via
+  /// [UpdateHistoryProvider.getChangeLog].
+  final bool hasChangeLog;
+
+  UpdateHistoryEntry({
     this.id,
     required this.packageId,
     required this.listingKey,
@@ -104,7 +130,10 @@ class UpdateHistoryEntry {
     required this.eventType,
     required this.trigger,
     required this.installedAt,
-  });
+    this.changeLog,
+    bool? hasChangeLog,
+  }) : hasChangeLog =
+           hasChangeLog ?? (changeLog != null && changeLog.trim().isNotEmpty);
 
   /// Deterministic uniqueness key so concurrent confirmation paths (direct
   /// poll, third-party broadcast, lifecycle reconciliation) and backup merges
@@ -132,11 +161,19 @@ class UpdateHistoryEntry {
       'trigger': trigger.name,
       'installed_at': installedAt.millisecondsSinceEpoch,
       'dedupe_key': dedupeKey,
+      'change_log': normalizeStoredUpdateHistoryChangeLog(changeLog),
     };
   }
 
   factory UpdateHistoryEntry.fromDbMap(Map<String, Object?> map) {
     final Object? rawTimestamp = map['installed_at'];
+    final String? storedChangeLog = map['change_log'] as String?;
+    final Object? rawHasChangeLog = map['has_changelog'];
+    final bool hasChangeLog = rawHasChangeLog != null
+        ? (rawHasChangeLog is int
+              ? rawHasChangeLog != 0
+              : rawHasChangeLog == true)
+        : (storedChangeLog != null && storedChangeLog.trim().isNotEmpty);
     return UpdateHistoryEntry(
       id: map['_id'] as int?,
       packageId: map['package_id']?.toString() ?? '',
@@ -152,6 +189,8 @@ class UpdateHistoryEntry {
       installedAt: DateTime.fromMillisecondsSinceEpoch(
         rawTimestamp is int ? rawTimestamp : 0,
       ),
+      changeLog: storedChangeLog,
+      hasChangeLog: hasChangeLog,
     );
   }
 
@@ -248,7 +287,7 @@ class UpdateHistoryProvider extends ChangeNotifier {
       return await dbFactory.openDatabase(
         dbPath,
         options: OpenDatabaseOptions(
-          version: 1,
+          version: 2,
           singleInstance: false,
           onConfigure: (Database db) async {
             await db.rawQuery('PRAGMA journal_mode=WAL');
@@ -268,7 +307,8 @@ CREATE TABLE IF NOT EXISTS $updateHistoryTable (
   event_type TEXT NOT NULL,
   trigger TEXT NOT NULL,
   installed_at INTEGER NOT NULL,
-  dedupe_key TEXT NOT NULL UNIQUE
+  dedupe_key TEXT NOT NULL UNIQUE,
+  change_log TEXT
 )
 ''');
             await db.execute(
@@ -283,6 +323,13 @@ CREATE TABLE IF NOT EXISTS $updateHistoryTable (
               'CREATE INDEX IF NOT EXISTS idx_update_history_listing_key '
               'ON $updateHistoryTable (listing_key)',
             );
+          },
+          onUpgrade: (Database db, int oldVersion, int newVersion) async {
+            if (oldVersion < 2) {
+              await db.execute(
+                'ALTER TABLE $updateHistoryTable ADD COLUMN change_log TEXT',
+              );
+            }
           },
         ),
       );
@@ -400,6 +447,20 @@ CREATE TABLE IF NOT EXISTS $updateHistoryTable (
       final List<Map<String, Object?>> rows = await _runWithReconnect(
         (Database db) => db.query(
           updateHistoryTable,
+          columns: const <String>[
+            '_id',
+            'package_id',
+            'listing_key',
+            'app_name',
+            'previous_version',
+            'new_version',
+            'previous_version_code',
+            'new_version_code',
+            'event_type',
+            'trigger',
+            'installed_at',
+            "(change_log IS NOT NULL AND change_log != '') AS has_changelog",
+          ],
           where: where.isEmpty ? null : where.join(' AND '),
           whereArgs: whereArgs.isEmpty ? null : whereArgs,
           orderBy: 'installed_at DESC, _id DESC',
@@ -412,6 +473,30 @@ CREATE TABLE IF NOT EXISTS $updateHistoryTable (
         debugPrint('Failed to read update history: $e');
       }
       return const <UpdateHistoryEntry>[];
+    }
+  }
+
+  /// Lazily loads the stored changelog for history row [id], or `null` if none
+  /// was recorded.
+  Future<String?> getChangeLog(int id) async {
+    try {
+      final List<Map<String, Object?>> rows = await _runWithReconnect(
+        (Database db) => db.query(
+          updateHistoryTable,
+          columns: const <String>['change_log'],
+          where: '_id = ?',
+          whereArgs: <Object?>[id],
+          limit: 1,
+        ),
+      );
+      if (rows.isEmpty) return null;
+      final String? raw = rows.first['change_log'] as String?;
+      return (raw == null || raw.trim().isEmpty) ? null : raw;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Failed to read update history changelog for $id: $e');
+      }
+      return null;
     }
   }
 

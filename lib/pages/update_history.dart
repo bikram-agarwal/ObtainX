@@ -13,6 +13,7 @@ import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/date_time_format.dart';
 import 'package:obtainium/layout_breakpoints.dart';
 import 'package:obtainium/pages/app.dart';
+import 'package:obtainium/pages/apps.dart' show showHistoricalChangeLogDialog;
 import 'package:obtainium/pages/page_route_slide_up.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
@@ -647,6 +648,31 @@ class _UpdateHistoryRow extends StatelessWidget {
     );
   }
 
+  Future<void> _openEntryChangeLog(
+    BuildContext context,
+    AppInMemory? liveListing,
+    String displayName,
+    String? liveFallbackChangeLog,
+  ) async {
+    String? storedChangeLog;
+    final int? entryId = entry.id;
+    if (entry.hasChangeLog && entryId != null) {
+      final UpdateHistoryProvider historyProvider = context
+          .read<UpdateHistoryProvider>();
+      storedChangeLog = await historyProvider.getChangeLog(entryId);
+    }
+    storedChangeLog ??= liveFallbackChangeLog;
+    if (!context.mounted || storedChangeLog == null) return;
+    showHistoricalChangeLogDialog(
+      context,
+      liveApp: liveListing?.app,
+      packageId: entry.packageId,
+      appName: displayName,
+      version: entry.newVersion,
+      storedChangeLog: storedChangeLog,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
@@ -673,6 +699,19 @@ class _UpdateHistoryRow extends StatelessWidget {
     final String triggerLabel = isBackground
         ? tr('updateHistoryAutomatic')
         : tr('updateHistoryManual');
+    // For rows recorded before per-entry changelogs existed (or restored from
+    // backup), fall back to the live listing's current changelog when its
+    // version still matches this history entry.
+    final String? liveFallbackChangeLog =
+        !entry.hasChangeLog &&
+            liveListing != null &&
+            liveListing.app.latestVersion == entry.newVersion &&
+            (liveListing.app.changeLog?.trim().isNotEmpty ?? false)
+        ? liveListing.app.changeLog
+        : null;
+    final bool canOpenChangeLog =
+        (entry.hasChangeLog && entry.id != null) ||
+        liveFallbackChangeLog != null;
 
     final Widget content = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -715,15 +754,48 @@ class _UpdateHistoryRow extends StatelessWidget {
                 Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        versionSummary,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: scheme.onSurfaceVariant,
-                          fontSize: 12.5,
-                        ),
-                      ),
+                      child: canOpenChangeLog
+                          ? Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Tooltip(
+                                message: tr('changes'),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onTap: () => unawaited(
+                                    _openEntryChangeLog(
+                                      context,
+                                      liveListing,
+                                      displayName,
+                                      liveFallbackChangeLog,
+                                    ),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 1,
+                                    ),
+                                    child: Text(
+                                      versionSummary,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: scheme.primary,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            )
+                          : Text(
+                              versionSummary,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 12.5,
+                              ),
+                            ),
                     ),
                     const SizedBox(width: 8),
                     _badge(

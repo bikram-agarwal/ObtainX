@@ -3639,10 +3639,10 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       String value,
       VoidCallback? onTap,
     ) {
+      final colorScheme = Theme.of(ctx).colorScheme;
       final linkStyle = Theme.of(ctx).textTheme.bodySmall?.copyWith(
-        color: Theme.of(ctx).colorScheme.primary,
-        decoration: onTap != null ? TextDecoration.underline : null,
-        fontWeight: FontWeight.w500,
+        color: onTap != null ? colorScheme.primary : colorScheme.onSurface,
+        fontWeight: onTap != null ? FontWeight.w500 : FontWeight.normal,
         fontSize: 14,
       );
       return Padding(

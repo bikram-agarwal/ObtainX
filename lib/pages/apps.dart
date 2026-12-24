@@ -1144,9 +1144,12 @@ class _AppListItem extends StatelessWidget {
                                 textAlign: TextAlign.end,
                                 style: TextStyle(
                                   fontStyle: FontStyle.italic,
-                                  decoration: showChangesFn != null
-                                      ? TextDecoration.underline
-                                      : TextDecoration.none,
+                                  color: showChangesFn != null
+                                      ? theme.colorScheme.primary
+                                      : null,
+                                  fontWeight: showChangesFn != null
+                                      ? FontWeight.w500
+                                      : null,
                                 ),
                               ),
                             ],
@@ -2307,8 +2310,9 @@ void showChangeLogDialog(
   App app,
   String? changesUrl,
   AppSource appSource,
-  String? changeLog,
-) {
+  String? changeLog, {
+  String? versionOverride,
+}) {
   String? processedChangeLog = changeLog;
   if (changeLog != null && appSource.changeLogIfAnyIsMarkDown) {
     // Release notes from some stores (APKMirror, Google apps) separate lines
@@ -2397,6 +2401,10 @@ void showChangeLogDialog(
                 child: LegacyMaterialBridge(
                   child: MarkdownBody(
                     styleSheet: MarkdownStyleSheet(
+                      a: TextStyle(
+                        color: colorScheme.primary,
+                        fontWeight: FontWeight.w500,
+                      ),
                       blockquoteDecoration: BoxDecoration(
                         color: Theme.of(sheetContext).cardColor,
                       ),
@@ -2482,7 +2490,7 @@ void showChangeLogDialog(
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        app.latestVersion,
+                        versionOverride ?? app.latestVersion,
                         style: textTheme.bodySmall?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),
@@ -2512,7 +2520,7 @@ void showChangeLogDialog(
                   changesUrl,
                   style: textTheme.bodySmall?.copyWith(
                     color: colorScheme.primary,
-                    decoration: TextDecoration.underline,
+                    fontWeight: FontWeight.w500,
                     fontStyle: FontStyle.italic,
                   ),
                 ),
@@ -2566,6 +2574,61 @@ Null Function()? getChangeLogFn(BuildContext context, App app) {
       : () {
           showChangeLogDialog(context, app, changesUrl, appSource, changeLog);
         };
+}
+
+/// Opens the changelog sheet for a historical update-history entry (#464).
+///
+/// Works offline using the stored [storedChangeLog] even if the app was later
+/// updated to a newer version or removed from the library.
+void showHistoricalChangeLogDialog(
+  BuildContext context, {
+  required App? liveApp,
+  required String packageId,
+  required String appName,
+  required String version,
+  required String storedChangeLog,
+}) {
+  final App app =
+      liveApp ??
+      App(
+        id: packageId,
+        url: '',
+        author: '',
+        name: appName,
+        latestVersion: version,
+        preferredApkIndex: 0,
+        additionalSettings: const <String, dynamic>{},
+      );
+  final AppSource appSource = liveApp != null
+      ? SourceProvider().getSourceTemplate(
+          liveApp.url,
+          overrideSource: liveApp.overrideSource,
+        )
+      : GitHub();
+  String? changesUrl = liveApp != null
+      ? appSource.changeLogPageFromStandardUrl(liveApp.url)
+      : null;
+  String? changeLog = storedChangeLog;
+  final String trimmedChangeLog = storedChangeLog.trim();
+  if (trimmedChangeLog.isNotEmpty) {
+    final Match? urlMatch = _changeLogUrlRegExp.firstMatch(trimmedChangeLog);
+    if (urlMatch != null &&
+        urlMatch.start == 0 &&
+        urlMatch.end == trimmedChangeLog.length) {
+      changesUrl = appSource is APKMirror
+          ? trimmedChangeLog
+          : (changesUrl ?? trimmedChangeLog);
+      changeLog = null;
+    }
+  }
+  showChangeLogDialog(
+    context,
+    app,
+    changesUrl,
+    appSource,
+    changeLog,
+    versionOverride: version,
+  );
 }
 
 void showAppsViewOptionsSheet(BuildContext context, {String? folderId}) {

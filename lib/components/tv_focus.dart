@@ -466,9 +466,7 @@ class _TvFocusHighlightState extends State<TvFocusHighlight> {
       start.focusInDirection(direction);
     } else if (event.logicalKey == LogicalKeyboardKey.select) {
       SystemChannels.textInput.invokeMethod<void>('TextInput.show');
-    } else if (_isEnter(event.logicalKey) &&
-        !_typing &&
-        !_keyboardShown) {
+    } else if (_isEnter(event.logicalKey) && !_typing && !_keyboardShown) {
       // What some remotes send for OK. The keyboard opens once it is released:
       // an open one would take the release as its own Enter, and submit.
       _enterOpens = true;
@@ -508,8 +506,7 @@ class _TvFocusHighlightState extends State<TvFocusHighlight> {
       _typing = false;
       _scrollIntoView(focused);
       // Moving through a text field doesn't open the keyboard; SELECT does.
-      if (_lastKeyWasArrow &&
-          focusedTextInput() != null) {
+      if (_lastKeyWasArrow && focusedTextInput() != null) {
         SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
       }
       // A field that Enter opened (a search, a dialog's first field): its
@@ -544,8 +541,7 @@ class _TvFocusHighlightState extends State<TvFocusHighlight> {
     _focusRect.value = _showsRing(rect) ? rect : null;
     if (waits) {
       if (_lastControl!.canRequestFocus) _lastControl!.requestFocus();
-    } else if (_lastControl != null &&
-        (!onControl || _isCovered(focused))) {
+    } else if (_lastControl != null && (!onControl || _isCovered(focused))) {
       // Not at once: a page or dialog that opens may be about to focus a
       // control of its own.
       _refocusTimer ??= Timer(const Duration(milliseconds: 300), _refocus);

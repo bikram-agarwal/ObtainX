@@ -625,6 +625,10 @@ extension AppsProviderInstall on AppsProvider {
       previousVersionCode: previousVersionCode,
       newVersionCode: newVersionCode,
     );
+    final String? recordedChangeLog =
+        (release != null || appAfterInstall.latestVersion == newVersion)
+        ? (appAfterInstall.changeLog ?? appBeforeInstall.changeLog)
+        : null;
     await updateHistory.record(
       UpdateHistoryEntry(
         packageId: appAfterInstall.id,
@@ -639,6 +643,7 @@ extension AppsProviderInstall on AppsProvider {
             ? UpdateHistoryTrigger.background
             : UpdateHistoryTrigger.manual,
         installedAt: resolveInstallTimestamp(packageInfo.lastUpdateTime),
+        changeLog: recordedChangeLog,
       ),
     );
   }
@@ -664,6 +669,7 @@ extension AppsProviderInstall on AppsProvider {
             ? UpdateHistoryTrigger.background
             : UpdateHistoryTrigger.manual,
         installedAt: DateTime.now(),
+        changeLog: appAfter.changeLog ?? appBefore.changeLog,
       ),
     );
   }

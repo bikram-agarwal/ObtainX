@@ -371,4 +371,164 @@ void main() {
       expect(groups[1].entries.length, 1);
     });
   });
+
+  group('UpdateHistoryProvider stored changelogs (#464)', () {
+    late Directory tempDir;
+    late UpdateHistoryProvider provider;
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp(
+        'update_history_changelog_test_',
+      );
+      provider = UpdateHistoryProvider(
+        dbPath: '${tempDir.path}/update_history.db',
+        factory: databaseFactoryFfi,
+      );
+    });
+
+    tearDown(() async {
+      await provider.close();
+      if (tempDir.existsSync()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    test('stores changelog lazily, projects hasChangeLog in list queries, and omits it from backup JSON', () async {
+      final t1 = DateTime.utc(2026, 7, 1, 10, 0);
+      final t2 = DateTime.utc(2026, 7, 2, 12, 0);
+
+      await provider.record(
+        UpdateHistoryEntry(
+          packageId: 'com.example.app',
+          listingKey: 'com.example.app',
+          appName: 'Example',
+          previousVersion: '1.0.0',
+          newVersion: '1.1.0',
+          eventType: UpdateHistoryEventType.update,
+          trigger: UpdateHistoryTrigger.manual,
+          installedAt: t1,
+          changeLog: '  ## What changed\n- Fixed crash  ',
+        ),
+      );
+      await provider.record(
+        UpdateHistoryEntry(
+          packageId: 'com.example.app',
+          listingKey: 'com.example.app',
+          appName: 'Example',
+          previousVersion: '1.1.0',
+          newVersion: '1.2.0',
+          eventType: UpdateHistoryEventType.update,
+          trigger: UpdateHistoryTrigger.background,
+          installedAt: t2,
+          changeLog: '   ',
+        ),
+      );
+
+      final List<UpdateHistoryEntry> entries = await provider.getEntries();
+      expect(entries.length, 2);
+
+      // Newest (1.2.0) had whitespace-only changelog -> stored as null.
+      expect(entries[0].newVersion, '1.2.0');
+      expect(entries[0].hasChangeLog, isFalse);
+      expect(entries[0].changeLog, isNull);
+      expect(await provider.getChangeLog(entries[0].id!), isNull);
+
+      // Older (1.1.0) has a stored changelog, omitted from list projection
+      // and loaded on demand via getChangeLog.
+      expect(entries[1].newVersion, '1.1.0');
+      expect(entries[1].hasChangeLog, isTrue);
+      expect(entries[1].changeLog, isNull);
+      expect(
+        await provider.getChangeLog(entries[1].id!),
+        '## What changed\n- Fixed crash',
+      );
+
+      // Backup JSON must stay small and exclude changelogs.
+      final List<Map<String, dynamic>> backup = await provider.exportToJson();
+      expect(backup.length, 2);
+      for (final Map<String, dynamic> row in backup) {
+        expect(row.containsKey('changeLog'), isFalse);
+        expect(row.containsKey('change_log'), isFalse);
+      }
+    });
+
+    test('caps oversized changelogs cleanly', () {
+      final String huge = 'a' * (maxStoredUpdateHistoryChangeLogChars + 500);
+      final String? normalized = normalizeStoredUpdateHistoryChangeLog(huge);
+      expect(normalized, isNotNull);
+      expect(normalized!.length, maxStoredUpdateHistoryChangeLogChars + 3);
+      expect(normalized.endsWith('...'), isTrue);
+    });
+
+    test('migrates v1 database to v2 without losing existing rows', () async {
+      final String dbFile = '${tempDir.path}/legacy_v1.db';
+      final Database v1Db = await databaseFactoryFfi.openDatabase(
+        dbFile,
+        options: OpenDatabaseOptions(
+          version: 1,
+          singleInstance: false,
+          onCreate: (Database db, int version) async {
+            await db.execute('''
+CREATE TABLE $updateHistoryTable (
+  _id INTEGER PRIMARY KEY AUTOINCREMENT,
+  package_id TEXT NOT NULL,
+  listing_key TEXT NOT NULL,
+  app_name TEXT NOT NULL,
+  previous_version TEXT,
+  new_version TEXT NOT NULL,
+  previous_version_code INTEGER,
+  new_version_code INTEGER,
+  event_type TEXT NOT NULL,
+  trigger TEXT NOT NULL,
+  installed_at INTEGER NOT NULL,
+  dedupe_key TEXT NOT NULL UNIQUE
+)
+''');
+            await db.insert(updateHistoryTable, <String, Object?>{
+              'package_id': 'com.legacy.app',
+              'listing_key': 'com.legacy.app',
+              'app_name': 'Legacy',
+              'previous_version': '1.0',
+              'new_version': '2.0',
+              'event_type': 'update',
+              'trigger': 'manual',
+              'installed_at': DateTime.utc(2026, 1, 1).millisecondsSinceEpoch,
+              'dedupe_key': 'com.legacy.app|2.0|update|1767225600000',
+            });
+          },
+        ),
+      );
+      await v1Db.close();
+
+      final UpdateHistoryProvider migrated = UpdateHistoryProvider(
+        dbPath: dbFile,
+        factory: databaseFactoryFfi,
+      );
+      addTearDown(migrated.close);
+
+      final List<UpdateHistoryEntry> before = await migrated.getEntries();
+      expect(before.length, 1);
+      expect(before.first.hasChangeLog, isFalse);
+
+      await migrated.record(
+        UpdateHistoryEntry(
+          packageId: 'com.legacy.app',
+          listingKey: 'com.legacy.app',
+          appName: 'Legacy',
+          previousVersion: '2.0',
+          newVersion: '3.0',
+          eventType: UpdateHistoryEventType.update,
+          trigger: UpdateHistoryTrigger.manual,
+          installedAt: DateTime.utc(2026, 2, 1),
+          changeLog: 'v3 release notes',
+        ),
+      );
+
+      final List<UpdateHistoryEntry> after = await migrated.getEntries();
+      expect(after.length, 2);
+      expect(after.first.newVersion, '3.0');
+      expect(after.first.hasChangeLog, isTrue);
+      expect(await migrated.getChangeLog(after.first.id!), 'v3 release notes');
+    });
+  });
 }
