@@ -1,6 +1,7 @@
 import 'dart:async' show Timer, unawaited;
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' show FlutterView;
 
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
@@ -56,6 +57,7 @@ import 'package:obtainium/pages/app.dart';
 import 'package:obtainium/pages/home.dart';
 import 'package:obtainium/pages/settings.dart';
 import 'package:obtainium/pages/update_health.dart';
+import 'package:obtainium/pages/update_history.dart';
 import 'package:obtainium/folders/app_folder.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/logs_provider.dart';
@@ -3101,7 +3103,7 @@ class _ScrollLinkedAppFooterState extends State<_ScrollLinkedAppFooter> {
 // Reserved settings key for the On-Demand Only page's per-view options.
 const String _onDemandViewSettingsId = '__on_demand_only__';
 
-class AppsPageState extends State<AppsPage> {
+class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
   GlobalKey<NavigatorState>? detailsNavKey;
   String? _detailsNavKeyAppId;
   bool _openSelectedInEditMode = false;
@@ -3606,6 +3608,8 @@ class AppsPageState extends State<AppsPage> {
 
   /// Whether the search bar is currently expanded.
   bool _searchExpanded = false;
+  bool _keyboardVisibleDuringSearch = false;
+  bool _dismissedKeyboardByTapOutside = false;
 
   /// The currently selected app's ID for split-pane layout.
   String? selectedAppId;
@@ -3738,18 +3742,47 @@ class AppsPageState extends State<AppsPage> {
       }
     });
     _searchFocusNode.addListener(() {
-      if (!_searchFocusNode.hasFocus &&
-          _searchController.text.isEmpty &&
-          _searchExpanded) {
+      if (_searchFocusNode.hasFocus) {
+        _dismissedKeyboardByTapOutside = false;
+      } else if (_searchController.text.isEmpty && _searchExpanded) {
         setState(() {
           _searchExpanded = false;
+          _keyboardVisibleDuringSearch = false;
+          _dismissedKeyboardByTapOutside = false;
         });
       }
     });
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (!mounted || !_searchExpanded) return;
+    final FlutterView? view =
+        WidgetsBinding.instance.platformDispatcher.implicitView;
+    final double bottomInset = view?.viewInsets.bottom ?? 0;
+    if (bottomInset > 0) {
+      _keyboardVisibleDuringSearch = true;
+    } else if (_keyboardVisibleDuringSearch) {
+      _keyboardVisibleDuringSearch = false;
+      // When the keyboard is dismissed via system back (not by tapping outside
+      // to browse results), close the search bar in the same single swipe.
+      if (!_dismissedKeyboardByTapOutside ||
+          _searchController.text.trim().isEmpty) {
+        _searchFocusNode.unfocus();
+        setState(() {
+          _searchExpanded = false;
+          _searchController.clear();
+          _dismissedKeyboardByTapOutside = false;
+        });
+      }
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _deferredStoreScanTimer?.cancel();
     _storeScanGeneration++;
     scrollController.dispose();
@@ -3774,81 +3807,43 @@ class AppsPageState extends State<AppsPage> {
       settingsProvider,
     );
 
-    return TextField(
+    final Color labelColor = anyFilterActive
+        ? colorScheme.onPrimaryContainer
+        : colorScheme.onSurfaceVariant;
+
+    return SearchBar(
       controller: _searchController,
       focusNode: focusNode,
-      autofocus: true,
+      hintText: tr('search'),
       // Any tap outside the field drops focus (the default on touch platforms
       // keeps it, so the field held focus and the keyboard kept popping back up
       // after tapping a result, header, or anywhere else). onTapOutside fires on
       // raw pointer-down regardless of whether a child consumes the tap, so it
       // covers list rows, folder headers, filter chips — every interaction.
       onTapOutside: (_) {
-        if (focusNode.hasFocus) focusNode.unfocus();
+        if (focusNode.hasFocus) {
+          _dismissedKeyboardByTapOutside = true;
+          focusNode.unfocus();
+        }
       },
-      decoration:
-          appPageOutlinedInputDecoration(
-            context,
-            labelText: null,
-            hintText: tr('search'),
-            isDense: true,
-            borderRadius: 30,
-          ).copyWith(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 8,
-            ),
-            suffixIconConstraints: const BoxConstraints(
-              minWidth: 0,
-              minHeight: 0,
-            ),
-            suffixIcon: Padding(
-              padding: const EdgeInsetsDirectional.only(end: 10),
-              child: Align(
-                alignment: Alignment.center,
-                widthFactor: 1,
-                child: GestureDetector(
-                  onTap: showFilterSheet,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: anyFilterActive
-                          ? colorScheme.primaryContainer
-                          : colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          tr('appName'),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            color: anyFilterActive
-                                ? colorScheme.onPrimaryContainer
-                                : colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(width: 2),
-                        Icon(
-                          Icons.arrow_drop_down,
-                          size: 14,
-                          color: anyFilterActive
-                              ? colorScheme.onPrimaryContainer
-                              : colorScheme.onSurfaceVariant,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
+      trailing: [
+        ActionChip(
+          onPressed: showFilterSheet,
+          backgroundColor: anyFilterActive
+              ? colorScheme.primaryContainer
+              : colorScheme.surfaceContainerHighest,
+          side: BorderSide.none,
+          visualDensity: VisualDensity.compact,
+          labelStyle: TextStyle(color: labelColor),
+          label: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(tr('appName')),
+              Icon(Icons.arrow_drop_down, size: 16, color: labelColor),
+            ],
           ),
+        ),
+      ],
     );
   }
 
@@ -5965,6 +5960,14 @@ class AppsPageState extends State<AppsPage> {
                           )..remove(installStatusResetKey),
                         );
                       }
+                      if (isTrackOnly) {
+                        unawaited(
+                          appsProvider.recordTrackOnlyHistoryEntry(
+                            appBefore: appToUpdate,
+                            appAfter: appToMark,
+                          ),
+                        );
+                      }
                       return appToMark;
                     }).toList(),
                     attemptToCorrectInstallStatus: false,
@@ -6984,12 +6987,9 @@ class AppsPageState extends State<AppsPage> {
                                           .backButtonTooltip,
                                     )
                                   : null,
-                              title: _searchExpanded
-                                  ? ''
-                                  : (widget.onDemandOnlyList
-                                        ? tr('onDemandOnlyAppsTitle')
-                                        : currentFolderName ??
-                                              tr('appsString')),
+                              title: widget.onDemandOnlyList
+                                  ? tr('onDemandOnlyAppsTitle')
+                                  : currentFolderName ?? tr('appsString'),
                               // Not on TV: its app bar has Refresh, and a
                               // title button would be one more D-pad stop (D23).
                               onTitleTap: settingsProvider.isTV
@@ -7002,17 +7002,32 @@ class AppsPageState extends State<AppsPage> {
                                   ? Theme.of(context).colorScheme.surface
                                         .withValues(alpha: 0.72)
                                   : null,
-                              actions: [
-                                if (settingsProvider.isTV && !_searchExpanded)
+                              searchExpanded: _searchExpanded,
+                              onSearchOpened: _searchFocusNode.requestFocus,
+                              searchButton: IconButton(
+                                icon: const Icon(Icons.search),
+                                tooltip: tr('search'),
+                                onPressed: () {
+                                  setState(() => _searchExpanded = true);
+                                },
+                              ),
+                              collapsedSearchActions: [
+                                if (settingsProvider.isTV)
                                   ..._tvAppBarActions(),
-                                if (!_searchExpanded)
-                                  IconButton(
-                                    icon: const Icon(Icons.search),
-                                    onPressed: () {
-                                      setState(() => _searchExpanded = true);
-                                      _searchFocusNode.requestFocus();
-                                    },
-                                  ),
+                                IconButton(
+                                  icon: const Icon(Icons.history_rounded),
+                                  tooltip: tr('updateHistory'),
+                                  onPressed: () {
+                                    Navigator.push(
+                                      context,
+                                      slideUpPageRoute(
+                                        (_) => const UpdateHistoryPage(),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
+                              actions: [
                                 if (effectiveGroupBy != AppsListGroupBy.none ||
                                     showUpdatesGroupSection ||
                                     showNeedsAttentionGroupSection) ...[
@@ -7049,16 +7064,13 @@ class AppsPageState extends State<AppsPage> {
                               ],
                               // Always use the compact layout so the action icon
                               // and "Apps" title are always on the same toolbar row.
-                              searchWidget: _searchExpanded
-                                  ? _buildSearchBar(
-                                      colorScheme: Theme.of(context)
-                                          .colorScheme,
-                                      showFilterSheet: showFilterSheet,
-                                      neutralFilter: neutralFilter,
-                                      settingsProvider: settingsProvider,
-                                      focusNode: _searchFocusNode,
-                                    )
-                                  : const SizedBox.shrink(),
+                              searchWidget: _buildSearchBar(
+                                colorScheme: Theme.of(context).colorScheme,
+                                showFilterSheet: showFilterSheet,
+                                neutralFilter: neutralFilter,
+                                settingsProvider: settingsProvider,
+                                focusNode: _searchFocusNode,
+                              ),
                               bottom: filterChipsBar,
                             ),
                             ...getLoadingWidgets(),

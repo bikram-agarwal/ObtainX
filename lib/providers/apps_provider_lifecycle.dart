@@ -364,6 +364,18 @@ extension AppsProviderLifecycle on AppsProvider {
             !app.usesVersionCodeAsOsVersion) {
           installed = pending.version;
         }
+        final App confirmedAppSnapshot = app.copyWith(
+          installedVersion: installed,
+          additionalSettings: settings,
+        );
+        unawaited(
+          recordInstallHistoryEntry(
+            appBeforeInstall: originalApp,
+            appAfterInstall: confirmedAppSnapshot,
+            packageInfo: installedInfo,
+            release: pending,
+          ),
+        );
       }
       final bool devicePackageChanged =
           (previousObservedVersionCode != null &&

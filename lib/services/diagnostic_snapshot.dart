@@ -290,6 +290,7 @@ Future<String> buildObtainxDiagnosticLog({
     buffer,
     'Update safeguards',
     'min age ${settings.minimumUpdateAgeDays} d, pinning ${settings.enableCertificatePinning}, '
+        'user CAs ${settings.useAndroidCertStore}, '
         'signer check ${settings.verifySigningCertHashes}, '
         'global APK filter ${settings.globalApkFilterRegEx != null}, '
         'global version regex ${settings.globalVersionExtractionRegEx != null}',

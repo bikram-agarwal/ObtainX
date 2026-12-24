@@ -253,12 +253,12 @@ const Set<String> droppedUpstreamSettingKeys = {
   'collapseGroupsOnStartup',
   'appListDensity',
   'exportInstalledOnly',
-  // v1.7.4 sync: category "skip update checks" (D7), Cronet's Android
-  // certificate store and its DCL warning (D1), and upstream's Shizuku
-  // sub-backend (ObtainX has Dhizuku as its own mode; backups map it on
-  // import before this skip applies).
+  // v1.7.4 sync: category "skip update checks" (D7), Cronet's DCL warning
+  // (D1; `useAndroidCertStore` is now supported on dart:io via
+  // UserCaStoreChannel), and upstream's Shizuku sub-backend (ObtainX has
+  // Dhizuku as its own mode; backups map it on import before this skip
+  // applies).
   'categoriesExcludedFromChecks',
-  'useAndroidCertStore',
   'dclWarningShown',
   'shizukuInstallerMode',
   // v1.7.5 sync: the opt-in refresh button (ObtainX refreshes on a tap of the
@@ -325,6 +325,10 @@ class SettingsProvider with ChangeNotifier {
           treatNewAssetSameVersionAsUpdate;
       _tactileFeedbackEnabled = tactileFeedbackEnabled;
       HttpService.setDefaultCertificatePinning(enableCertificatePinning);
+      await HttpService.configureUserCaStore(
+        enabled: useAndroidCertStore,
+        cacheDirPath: defaultAppDir,
+      );
       notifyListeners();
       return;
     }
@@ -349,6 +353,10 @@ class SettingsProvider with ChangeNotifier {
     _globalApkFilterRegExMirror = globalApkFilterRegEx;
     _treatNewAssetSameVersionAsUpdateMirror = treatNewAssetSameVersionAsUpdate;
     HttpService.setDefaultCertificatePinning(enableCertificatePinning);
+    await HttpService.configureUserCaStore(
+      enabled: useAndroidCertStore,
+      cacheDirPath: defaultAppDir,
+    );
     _settingsInitialized = true;
     notifyListeners();
   }
@@ -2478,6 +2486,24 @@ class SettingsProvider with ChangeNotifier {
   set enableCertificatePinning(bool val) {
     prefs?.setBool('enableCertificatePinning', val);
     HttpService.setDefaultCertificatePinning(val);
+    notifyListeners();
+  }
+
+  /// Opt-in: trust user-installed CA certificates from Android's
+  /// `AndroidCAStore` in `dart:io` requests (does not bypass pinned hosts
+  /// when [enableCertificatePinning] is enabled).
+  bool get useAndroidCertStore {
+    return prefs?.getBool('useAndroidCertStore') ?? false;
+  }
+
+  set useAndroidCertStore(bool val) {
+    prefs?.setBool('useAndroidCertStore', val);
+    unawaited(
+      HttpService.configureUserCaStore(
+        enabled: val,
+        cacheDirPath: defaultAppDir,
+      ),
+    );
     notifyListeners();
   }
 

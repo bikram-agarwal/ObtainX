@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui show TextDirection;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +20,95 @@ Future<void> copyToClipboard(BuildContext context, String text) async {
   if (context.mounted) {
     ScaffoldMessenger.of(context)
         .showSnackBar(buildAppSnackBar(context, tr('copiedToClipboard')));
+  }
+}
+
+/// Shared primary page FAB used by standalone pages (e.g. Additional Options,
+/// Update History), using the app's FAB shape and elevation with consistent
+/// bottom safe-area clearance when
+/// [includeBottomClearance] is true.
+class AppPageFab extends StatelessWidget {
+  const AppPageFab({
+    super.key,
+    required this.heroTag,
+    required this.child,
+    this.tooltip,
+    this.onPressed,
+    this.backgroundColor,
+    this.foregroundColor,
+    this.elevation,
+    this.includeBottomClearance = true,
+  });
+
+  final Object heroTag;
+  final Widget child;
+  final String? tooltip;
+  final VoidCallback? onPressed;
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+  final double? elevation;
+  final bool includeBottomClearance;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final FloatingActionButtonThemeData fabTheme = FloatingActionButtonTheme.of(
+      context,
+    );
+    final ShapeBorder? shape = fabTheme.shape;
+    final Widget fab = FloatingActionButton(
+      heroTag: heroTag,
+      tooltip: tooltip,
+      backgroundColor: shape is RoundedSuperellipseBorder
+          ? Colors.transparent
+          : backgroundColor,
+      foregroundColor: foregroundColor,
+      elevation: elevation,
+      onPressed: onPressed,
+      child: shape is RoundedSuperellipseBorder
+          ? Ink(
+              decoration: ShapeDecoration(
+                color:
+                    backgroundColor ??
+                    fabTheme.backgroundColor ??
+                    (theme.useMaterial3
+                        ? theme.colorScheme.primaryContainer
+                        : theme.colorScheme.secondary),
+                shape: _SmoothFabFill(borderRadius: shape.borderRadius),
+              ),
+              child: Center(child: child),
+            )
+          : child,
+    );
+    if (!includeBottomClearance) return fab;
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).padding.bottom + 16,
+      ),
+      child: fab,
+    );
+  }
+}
+
+class _SmoothFabFill extends RoundedSuperellipseBorder {
+  const _SmoothFabFill({required super.borderRadius});
+
+  @override
+  void paintInterior(
+    Canvas canvas,
+    Rect rect,
+    Paint paint, {
+    ui.TextDirection? textDirection,
+  }) {
+    // Blend the fill's edge on Impeller. Ink paints the ripple and icon above it.
+    super.paintInterior(
+      canvas,
+      rect,
+      Paint()
+        ..color = paint.color
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.35),
+      textDirection: textDirection,
+    );
   }
 }
 

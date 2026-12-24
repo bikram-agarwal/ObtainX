@@ -217,8 +217,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
       final BackupContent backupContent;
       try {
         backupContent = appsProvider.parseBackupContent(backupData);
+      } on ObtainiumError {
+        rethrow;
       } catch (err) {
-        throw ObtainiumError(tr('invalidInput'));
+        throw ObtainiumError('${tr('failedToImport')}: $err');
       }
 
       final hasSettings =

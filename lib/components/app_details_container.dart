@@ -6,11 +6,13 @@ class AppDetailsContainer extends StatelessWidget {
   const AppDetailsContainer({
     super.key,
     required this.closedShape,
+    this.closedColor = Colors.transparent,
     required this.closedBuilder,
     required this.openBuilder,
   });
 
   final ShapeBorder closedShape;
+  final Color closedColor;
   final CloseContainerBuilder closedBuilder;
   final WidgetBuilder openBuilder;
 
@@ -23,7 +25,7 @@ class AppDetailsContainer extends StatelessWidget {
     // and provider changes can rebuild it normally.
     final openContent = Builder(builder: openBuilder);
     return OpenContainer<void>(
-      closedColor: Colors.transparent,
+      closedColor: closedColor,
       openColor: surfaceColor,
       // animations 3 uses material_ui's separate Theme, which otherwise falls
       // back to a light canvas even when this app's Flutter Theme is dark.

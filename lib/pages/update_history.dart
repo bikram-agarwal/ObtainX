@@ -1,0 +1,823 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' show FlutterView;
+
+import 'package:easy_localization/easy_localization.dart';
+import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/components/app_details_container.dart';
+import 'package:obtainium/components/custom_app_bar.dart';
+import 'package:obtainium/components/empty_state_illustration.dart';
+import 'package:obtainium/components/ui_widgets.dart' show AppIcon, AppPageFab;
+import 'package:obtainium/custom_errors.dart';
+import 'package:obtainium/date_time_format.dart';
+import 'package:obtainium/layout_breakpoints.dart';
+import 'package:obtainium/pages/app.dart';
+import 'package:obtainium/pages/page_route_slide_up.dart';
+import 'package:obtainium/providers/apps_provider.dart';
+import 'package:obtainium/providers/settings_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
+import 'package:obtainium/theme/app_dialog_theme.dart';
+import 'package:obtainium/theme/app_theme_accent.dart';
+import 'package:obtainium/theme/m3e_expressive_list.dart';
+import 'package:provider/provider.dart';
+
+/// Groups [entries] (assumed newest-first) by local calendar day.
+List<({DateTime day, List<UpdateHistoryEntry> entries})>
+groupUpdateHistoryByDate(List<UpdateHistoryEntry> entries) {
+  final List<({DateTime day, List<UpdateHistoryEntry> entries})> groups = [];
+  DateTime? currentDay;
+  List<UpdateHistoryEntry>? currentList;
+  for (final UpdateHistoryEntry entry in entries) {
+    final DateTime local = entry.installedAt.toLocal();
+    final DateTime day = DateTime(local.year, local.month, local.day);
+    if (currentDay == null || day != currentDay) {
+      currentDay = day;
+      currentList = <UpdateHistoryEntry>[entry];
+      groups.add((day: day, entries: currentList));
+    } else {
+      currentList!.add(entry);
+    }
+  }
+  return groups;
+}
+
+/// Formats a calendar-day section header ("Today", "Yesterday", or device date).
+String formatUpdateHistoryDayHeader(DateTime day, {DateTime? now}) {
+  final DateTime localNow = (now ?? DateTime.now()).toLocal();
+  final DateTime today = DateTime(localNow.year, localNow.month, localNow.day);
+  final DateTime yesterday = today.subtract(const Duration(days: 1));
+  if (day == today) return tr('updateHistoryToday');
+  if (day == yesterday) return tr('updateHistoryYesterday');
+  return formatDeviceOrderedNumericDate(day, now: localNow);
+}
+
+class UpdateHistoryPage extends StatefulWidget {
+  const UpdateHistoryPage({
+    super.key,
+    this.filterListingKey,
+    this.filterPackageId,
+    this.filterAppName,
+    this.appPageTheme,
+  });
+
+  final String? filterListingKey;
+  final String? filterPackageId;
+  final String? filterAppName;
+  final ThemeData? appPageTheme;
+
+  @override
+  State<UpdateHistoryPage> createState() => _UpdateHistoryPageState();
+}
+
+class _UpdateHistoryPageState extends State<UpdateHistoryPage>
+    with WidgetsBindingObserver {
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+
+  bool _searchExpanded = false;
+  bool _keyboardVisibleDuringSearch = false;
+  bool _dismissedKeyboardByTapOutside = false;
+  String _searchQuery = '';
+  UpdateHistoryTrigger? _triggerFilter;
+  UpdateHistoryEventType? _eventTypeFilter;
+  String? _activeListingKeyFilter;
+  String? _activePackageIdFilter;
+  String? _activeAppNameFilter;
+
+  List<UpdateHistoryEntry> _entries = const <UpdateHistoryEntry>[];
+  bool _loading = true;
+  int _lastSeenRevision = -1;
+  int _loadGeneration = 0;
+
+  bool get _hasAppFilter =>
+      (_activeListingKeyFilter != null &&
+          _activeListingKeyFilter!.isNotEmpty) ||
+      (_activePackageIdFilter != null && _activePackageIdFilter!.isNotEmpty);
+
+  bool get _hasActiveFilters =>
+      _searchQuery.trim().isNotEmpty ||
+      _triggerFilter != null ||
+      _eventTypeFilter != null;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _searchFocusNode.addListener(_onSearchFocusChanged);
+    _activeListingKeyFilter = widget.filterListingKey;
+    _activePackageIdFilter = widget.filterPackageId;
+    _activeAppNameFilter = widget.filterAppName;
+  }
+
+  void _onSearchFocusChanged() {
+    if (_searchFocusNode.hasFocus) {
+      _dismissedKeyboardByTapOutside = false;
+    }
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (!mounted || !_searchExpanded) return;
+    final FlutterView? view =
+        WidgetsBinding.instance.platformDispatcher.implicitView;
+    final double bottomInset = view?.viewInsets.bottom ?? 0;
+    if (bottomInset > 0) {
+      _keyboardVisibleDuringSearch = true;
+    } else if (_keyboardVisibleDuringSearch) {
+      _keyboardVisibleDuringSearch = false;
+      // When the keyboard is dismissed via system back (not by tapping outside
+      // to browse results), close the search bar in the same single swipe.
+      if (!_dismissedKeyboardByTapOutside || _searchQuery.trim().isEmpty) {
+        _clearSearch();
+      }
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final int revision = context.watch<UpdateHistoryProvider>().revision;
+    if (revision != _lastSeenRevision) {
+      _lastSeenRevision = revision;
+      unawaited(_loadEntries());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _searchFocusNode.removeListener(_onSearchFocusChanged);
+    _searchController.dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadEntries() async {
+    final int generation = ++_loadGeneration;
+    final UpdateHistoryProvider provider = context
+        .read<UpdateHistoryProvider>();
+    final List<UpdateHistoryEntry> rows = await provider.getEntries(
+      query: _searchQuery,
+      listingKey: _activeListingKeyFilter,
+      packageId: _activePackageIdFilter,
+      trigger: _triggerFilter,
+      eventType: _eventTypeFilter,
+    );
+    if (!mounted || generation != _loadGeneration) return;
+    setState(() {
+      _entries = rows;
+      _loading = false;
+    });
+  }
+
+  Future<void> _confirmAndClearHistory() async {
+    final bool filteredToApp = _hasAppFilter;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: Text(tr('clearUpdateHistory')),
+          contentPadding: appDialogContentPadding,
+          content: Text(
+            filteredToApp
+                ? tr(
+                    'clearUpdateHistoryForAppConfirm',
+                    args: [
+                      _activeAppNameFilter ?? _activePackageIdFilter ?? '',
+                    ],
+                  )
+                : tr('clearUpdateHistoryConfirm'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(tr('cancel')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(dialogContext).colorScheme.error,
+              ),
+              child: Text(tr('clear')),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+    await context.read<UpdateHistoryProvider>().clear(
+      listingKey: _activeListingKeyFilter,
+      packageId: _activePackageIdFilter,
+    );
+    if (!mounted) return;
+    showMessage(tr('updateHistoryCleared'));
+  }
+
+  void _toggleTrigger(UpdateHistoryTrigger trigger) {
+    setState(() {
+      _triggerFilter = _triggerFilter == trigger ? null : trigger;
+    });
+    unawaited(_loadEntries());
+  }
+
+  void _toggleEventType(UpdateHistoryEventType eventType) {
+    setState(() {
+      _eventTypeFilter = _eventTypeFilter == eventType ? null : eventType;
+    });
+    unawaited(_loadEntries());
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    _searchFocusNode.unfocus();
+    setState(() {
+      _searchQuery = '';
+      _searchExpanded = false;
+      _keyboardVisibleDuringSearch = false;
+      _dismissedKeyboardByTapOutside = false;
+    });
+    unawaited(_loadEntries());
+  }
+
+  Widget _buildFilterRow(ColorScheme scheme) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
+      child: Row(
+        children: [
+          if (_hasAppFilter) ...[
+            InputChip(
+              avatar: Icon(
+                Icons.apps_rounded,
+                size: 16,
+                color: scheme.onSecondaryContainer,
+              ),
+              label: Text(
+                _activeAppNameFilter ?? _activePackageIdFilter ?? '',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              selected: true,
+              showCheckmark: false,
+              onDeleted: () {
+                setState(() {
+                  _activeListingKeyFilter = null;
+                  _activePackageIdFilter = null;
+                  _activeAppNameFilter = null;
+                });
+                unawaited(_loadEntries());
+              },
+            ),
+            const SizedBox(width: 8),
+          ],
+          FilterChip(
+            avatar: const Icon(Icons.touch_app_rounded, size: 16),
+            showCheckmark: false,
+            label: Text(tr('updateHistoryManual')),
+            selected: _triggerFilter == UpdateHistoryTrigger.manual,
+            onSelected: (_) => _toggleTrigger(UpdateHistoryTrigger.manual),
+          ),
+          const SizedBox(width: 8),
+          FilterChip(
+            avatar: const Icon(Icons.sync_rounded, size: 16),
+            showCheckmark: false,
+            label: Text(tr('updateHistoryAutomatic')),
+            selected: _triggerFilter == UpdateHistoryTrigger.background,
+            onSelected: (_) => _toggleTrigger(UpdateHistoryTrigger.background),
+          ),
+          const SizedBox(width: 8),
+          FilterChip(
+            avatar: const Icon(Icons.download_done_rounded, size: 16),
+            showCheckmark: false,
+            label: Text(tr('updateHistoryTypeInstall')),
+            selected: _eventTypeFilter == UpdateHistoryEventType.install,
+            onSelected: (_) => _toggleEventType(UpdateHistoryEventType.install),
+          ),
+          const SizedBox(width: 8),
+          FilterChip(
+            avatar: const Icon(Icons.system_update_alt_rounded, size: 16),
+            showCheckmark: false,
+            label: Text(tr('updateHistoryTypeUpdate')),
+            selected: _eventTypeFilter == UpdateHistoryEventType.update,
+            onSelected: (_) => _toggleEventType(UpdateHistoryEventType.update),
+          ),
+          const SizedBox(width: 8),
+          FilterChip(
+            avatar: const Icon(Icons.arrow_downward_rounded, size: 16),
+            showCheckmark: false,
+            label: Text(tr('updateHistoryTypeDowngrade')),
+            selected: _eventTypeFilter == UpdateHistoryEventType.downgrade,
+            onSelected: (_) =>
+                _toggleEventType(UpdateHistoryEventType.downgrade),
+          ),
+          const SizedBox(width: 8),
+          FilterChip(
+            avatar: const Icon(Icons.bookmark_added_outlined, size: 16),
+            showCheckmark: false,
+            label: Text(tr('updateHistoryTypeTrackOnly')),
+            selected: _eventTypeFilter == UpdateHistoryEventType.trackOnly,
+            onSelected: (_) =>
+                _toggleEventType(UpdateHistoryEventType.trackOnly),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSectionTitle(String title, ColorScheme scheme) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+      child: Row(
+        children: [
+          Icon(Icons.calendar_today_rounded, color: scheme.primary, size: 15),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: scheme.primary,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    watchDeviceDateOrder(context);
+    context.select<SettingsProvider, int>(
+      (SettingsProvider s) => Object.hash(
+        s.useGradientBackground,
+        s.alwaysUsePhoneLayout,
+        s.matchAppPageToIconColors,
+        s.reduceVisualEffects,
+      ),
+    );
+    final SettingsProvider settingsProvider = context.read<SettingsProvider>();
+    final bool reduceVisualEffects = settingsProvider.reduceVisualEffects;
+    final ThemeData globalTheme = Theme.of(context);
+    final ThemeData effectiveTheme =
+        (_hasAppFilter &&
+            settingsProvider.matchAppPageToIconColors &&
+            widget.appPageTheme != null)
+        ? widget.appPageTheme!
+        : globalTheme;
+    final bool isLargeScreen =
+        MediaQuery.sizeOf(context).width >= kLargeScreenWidthBreakpoint &&
+        !settingsProvider.alwaysUsePhoneLayout;
+
+    final List<({DateTime day, List<UpdateHistoryEntry> entries})> groups =
+        groupUpdateHistoryByDate(_entries);
+
+    return AnimatedTheme(
+      data: effectiveTheme,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeInOutCubicEmphasized,
+      child: Builder(
+        builder: (BuildContext themedContext) {
+          final ColorScheme scheme = Theme.of(themedContext).colorScheme;
+          final Widget searchWidget = SearchBar(
+            controller: _searchController,
+            focusNode: _searchFocusNode,
+            hintText: tr('searchUpdateHistory'),
+            textInputAction: TextInputAction.search,
+            onTapOutside: (_) {
+              if (_searchFocusNode.hasFocus) {
+                _dismissedKeyboardByTapOutside = true;
+                _searchFocusNode.unfocus();
+              }
+            },
+            trailing: [
+              IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: tr('clear'),
+                onPressed: _clearSearch,
+              ),
+            ],
+            onChanged: (String value) {
+              setState(() => _searchQuery = value);
+              unawaited(_loadEntries());
+            },
+          );
+          final List<Widget> historyListContent = <Widget>[
+            for (final group in groups) ...[
+              _buildSectionTitle(
+                formatUpdateHistoryDayHeader(group.day),
+                scheme,
+              ),
+              M3eExpressiveSettingsCard.builder(
+                colorScheme: scheme,
+                itemCount: group.entries.length,
+                itemBuilder: (index, shape, color) {
+                  final UpdateHistoryEntry entry = group.entries[index];
+                  return _UpdateHistoryRow(
+                    key: ValueKey<String>(
+                      'history-${entry.id ?? entry.dedupeKey}',
+                    ),
+                    entry: entry,
+                    shape: shape,
+                    color: color,
+                    canNavigateToApp: !_hasAppFilter,
+                    reduceVisualEffects: reduceVisualEffects,
+                  );
+                },
+              ),
+            ],
+          ];
+
+          return PopScope(
+            canPop: !_searchExpanded,
+            onPopInvokedWithResult: (bool didPop, Object? result) {
+              if (didPop) return;
+              if (_searchExpanded) {
+                _clearSearch();
+              }
+            },
+            child: Scaffold(
+              resizeToAvoidBottomInset: false,
+              backgroundColor: scheme.surface,
+              floatingActionButton: _entries.isNotEmpty
+                  ? AppPageFab(
+                      heroTag: 'update_history_clear',
+                      tooltip: tr('clearUpdateHistory'),
+                      onPressed: _confirmAndClearHistory,
+                      child: const Icon(Icons.delete_sweep_outlined),
+                    )
+                  : null,
+              floatingActionButtonLocation:
+                  FloatingActionButtonLocation.endFloat,
+              floatingActionButtonAnimator:
+                  FloatingActionButtonAnimator.noAnimation,
+              body: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (settingsProvider.useGradientBackground)
+                    Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: scheme.schemePageBackgroundGradient,
+                        ),
+                      ),
+                    ),
+                  if (_loading)
+                    const IgnorePointer(
+                      child: Center(child: ExpressiveLoadingIndicator()),
+                    )
+                  else if (groups.isEmpty)
+                    IgnorePointer(
+                      child: Center(
+                        child: AppEmptyState(
+                          illustration: _hasActiveFilters
+                              ? const AppFilterEmptyIllustration()
+                              : const AppUpdateHistoryEmptyIllustration(),
+                          title: _hasActiveFilters
+                              ? tr('updateHistoryNoMatchingEntries')
+                              : tr('updateHistoryEmpty'),
+                        ),
+                      ),
+                    ),
+                  CustomScrollView(
+                    slivers: [
+                      CustomAppBar(
+                        title: tr('updateHistory'),
+                        compact: true,
+                        searchWidget: searchWidget,
+                        searchExpanded: _searchExpanded,
+                        onSearchOpened: _searchFocusNode.requestFocus,
+                        searchButton: IconButton(
+                          icon: const Icon(Icons.search),
+                          tooltip: tr('search'),
+                          onPressed: () {
+                            setState(() => _searchExpanded = true);
+                          },
+                        ),
+                        matchGradientBackground:
+                            settingsProvider.useGradientBackground,
+                        leading: IconButton(
+                          icon: const Icon(Icons.arrow_back),
+                          tooltip: MaterialLocalizations.of(themedContext)
+                              .backButtonTooltip,
+                          onPressed: () {
+                            if (_searchExpanded) {
+                              _clearSearch();
+                            } else {
+                              Navigator.of(themedContext).maybePop();
+                            }
+                          },
+                        ),
+                      ),
+                      SliverSafeArea(
+                        top: false,
+                        bottom: false,
+                        sliver: SliverPadding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          sliver: SliverToBoxAdapter(
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: isLargeScreen
+                                      ? 840
+                                      : double.infinity,
+                                ),
+                                child: _buildFilterRow(scheme),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (!_loading && groups.isNotEmpty)
+                        SliverSafeArea(
+                          top: false,
+                          sliver: SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+                            sliver: SliverToBoxAdapter(
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: isLargeScreen
+                                        ? 840
+                                        : double.infinity,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: historyListContent,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _UpdateHistoryRow extends StatelessWidget {
+  const _UpdateHistoryRow({
+    super.key,
+    required this.entry,
+    required this.shape,
+    required this.color,
+    required this.canNavigateToApp,
+    required this.reduceVisualEffects,
+  });
+
+  final UpdateHistoryEntry entry;
+  final RoundedRectangleBorder shape;
+  final Color color;
+  final bool canNavigateToApp;
+  final bool reduceVisualEffects;
+
+  String _eventTypeLabel(UpdateHistoryEventType type) {
+    return switch (type) {
+      UpdateHistoryEventType.install => tr('updateHistoryTypeInstall'),
+      UpdateHistoryEventType.update => tr('updateHistoryTypeUpdate'),
+      UpdateHistoryEventType.downgrade => tr('updateHistoryTypeDowngrade'),
+      UpdateHistoryEventType.trackOnly => tr('updateHistoryTypeTrackOnly'),
+    };
+  }
+
+  (Color bg, Color fg) _eventTypeColors(
+    UpdateHistoryEventType type,
+    ColorScheme scheme,
+  ) {
+    return switch (type) {
+      UpdateHistoryEventType.install => (
+        scheme.primaryContainer,
+        scheme.onPrimaryContainer,
+      ),
+      UpdateHistoryEventType.update => (
+        scheme.secondaryContainer,
+        scheme.onSecondaryContainer,
+      ),
+      UpdateHistoryEventType.downgrade => (
+        scheme.errorContainer,
+        scheme.onErrorContainer,
+      ),
+      UpdateHistoryEventType.trackOnly => (
+        scheme.tertiaryContainer,
+        scheme.onTertiaryContainer,
+      ),
+    };
+  }
+
+  Widget _badge(
+    String text, {
+    required Color background,
+    required Color foreground,
+    IconData? icon,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 12, color: foreground),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            text,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: foreground,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final AppsProvider appsProvider = context.read<AppsProvider>();
+    final AppInMemory? liveListing =
+        appsProvider.apps[entry.listingKey] ??
+        appsProvider.apps.listingsForPackage(entry.packageId).firstOrNull;
+    final String displayName = liveListing?.name ?? entry.appName;
+    final DateTime localTime = entry.installedAt.toLocal();
+    final String formattedTime = MaterialLocalizations.of(context)
+        .formatTimeOfDay(
+          TimeOfDay.fromDateTime(localTime),
+          alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+        );
+    final String versionSummary =
+        entry.previousVersion != null && entry.previousVersion!.isNotEmpty
+        ? '${entry.previousVersion} → ${entry.newVersion}'
+        : entry.newVersion;
+    final (Color eventBg, Color eventFg) = _eventTypeColors(
+      entry.eventType,
+      scheme,
+    );
+    final bool isBackground = entry.trigger == UpdateHistoryTrigger.background;
+    final String triggerLabel = isBackground
+        ? tr('updateHistoryAutomatic')
+        : tr('updateHistoryManual');
+
+    final Widget content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        children: [
+          _UpdateHistoryAppIcon(
+            listingKey: liveListing?.listingKey ?? entry.listingKey,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      formattedTime,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        versionSummary,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _badge(
+                      _eventTypeLabel(entry.eventType),
+                      background: eventBg,
+                      foreground: eventFg,
+                    ),
+                    const SizedBox(width: 4),
+                    Tooltip(
+                      message: triggerLabel,
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          isBackground
+                              ? Icons.sync_rounded
+                              : Icons.touch_app_rounded,
+                          size: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final VoidCallback? onTap;
+    if (canNavigateToApp && liveListing != null) {
+      Widget buildAppPage(BuildContext _) {
+        return AppPage(appId: liveListing.listingKey);
+      }
+
+      if (!reduceVisualEffects) {
+        return AppDetailsContainer(
+          closedShape: shape,
+          closedColor: color,
+          closedBuilder: (_, openContainer) =>
+              InkWell(onTap: openContainer, child: content),
+          openBuilder: buildAppPage,
+        );
+      }
+
+      onTap = () => unawaited(
+        Navigator.of(context)
+            .push(heroFriendlyAppPageRoute<void>(buildAppPage)),
+      );
+    } else {
+      onTap = null;
+    }
+
+    return Material(
+      color: color,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(onTap: onTap, child: content),
+    );
+  }
+}
+
+class _UpdateHistoryAppIcon extends StatefulWidget {
+  const _UpdateHistoryAppIcon({required this.listingKey});
+
+  final String listingKey;
+
+  @override
+  State<_UpdateHistoryAppIcon> createState() => _UpdateHistoryAppIconState();
+}
+
+class _UpdateHistoryAppIconState extends State<_UpdateHistoryAppIcon> {
+  bool _requestedIcon = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final (Uint8List? icon, bool known) = context
+        .select<AppsProvider, (Uint8List?, bool)>((AppsProvider p) {
+          final AppInMemory? listing = p.apps[widget.listingKey];
+          return (listing?.icon, listing != null);
+        });
+    if (icon == null && known && !_requestedIcon) {
+      _requestedIcon = true;
+      final AppsProvider appsProvider = context.read<AppsProvider>();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(appsProvider.updateAppIcon(widget.listingKey));
+      });
+    }
+    return AppIcon(bytes: icon, size: 36, radius: 9);
+  }
+}

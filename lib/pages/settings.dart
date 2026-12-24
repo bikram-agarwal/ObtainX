@@ -2230,6 +2230,25 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
               sp.enableCertificatePinning = !sp.enableCertificatePinning,
         ),
         ListTile(
+          title: Text(tr('useAndroidCertStore')),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              HelpHintIcon(
+                message: tr('useAndroidCertStoreHelp'),
+                size: 20,
+                padding: EdgeInsets.zero,
+              ),
+              AppSwitch(
+                semanticLabel: tr('useAndroidCertStore'),
+                value: sp.useAndroidCertStore,
+                onChanged: (bool value) => sp.useAndroidCertStore = value,
+              ),
+            ],
+          ),
+          onTap: () => sp.useAndroidCertStore = !sp.useAndroidCertStore,
+        ),
+        ListTile(
           title: Text(tr('accessTokens')),
           subtitle: Text(
             configuredTokenLabels.isEmpty

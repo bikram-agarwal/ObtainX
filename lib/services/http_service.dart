@@ -13,6 +13,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:obtainium/custom_errors.dart';
@@ -58,6 +59,114 @@ class HttpService {
 
   static void setDefaultCertificatePinning(bool enabled) {
     defaultCertificatePinning = enabled;
+  }
+
+  static const MethodChannel _userCaStoreChannel = MethodChannel(
+    'dev.imranr.obtainium/user_ca_store',
+  );
+
+  /// Filename in the app data directory caching user-installed CA PEM bytes so
+  /// headless WorkManager isolates (which do not attach `MainActivity`'s
+  /// channels) can honour the user CA setting too.
+  static const String userCaCacheFileName = 'user_ca_certs.pem';
+
+  /// The `useAndroidCertStore` setting, pushed here by SettingsProvider so
+  /// `dart:io` clients can opt into trusting user-installed Android CAs.
+  static bool defaultUseAndroidCertStore = false;
+  static Uint8List? _userCaPemBytes;
+  static SecurityContext? _userCaSecurityContext;
+
+  @visibleForTesting
+  static bool get hasLoadedUserCaContext => _userCaSecurityContext != null;
+
+  static Future<Uint8List?> _loadUserCaPemFromPlatform() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _userCaStoreChannel.invokeMethod<Uint8List>(
+        'getUserCaCertificatesPem',
+      );
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Applies the opt-in Android user-CA trust setting.
+  ///
+  /// When [enabled] is true, reads user-installed CAs from Android's
+  /// `AndroidCAStore` via `UserCaStoreChannel` (caching them under
+  /// [cacheDirPath] for headless WorkManager isolates) and builds a reusable
+  /// [SecurityContext] that adds those CAs on top of Dart's bundled roots.
+  /// Pinned hosts still build their own isolated [SecurityContext].
+  static Future<void> configureUserCaStore({
+    required bool enabled,
+    String? cacheDirPath,
+    Future<Uint8List?> Function()? loadUserCaPem,
+  }) async {
+    defaultUseAndroidCertStore = enabled;
+    final File? cacheFile = cacheDirPath != null && cacheDirPath.isNotEmpty
+        ? File('$cacheDirPath/$userCaCacheFileName')
+        : null;
+    if (!enabled) {
+      _userCaPemBytes = null;
+      _userCaSecurityContext = null;
+      if (cacheFile != null) {
+        try {
+          if (cacheFile.existsSync()) {
+            cacheFile.deleteSync();
+          }
+        } on FileSystemException {
+          // Ignore cache cleanup errors.
+        }
+      }
+      return;
+    }
+
+    final Uint8List? platformBytes =
+        await (loadUserCaPem ?? _loadUserCaPemFromPlatform)();
+    Uint8List? effectiveBytes;
+    if (platformBytes != null) {
+      effectiveBytes = platformBytes.isNotEmpty ? platformBytes : null;
+      if (cacheFile != null) {
+        try {
+          if (effectiveBytes != null) {
+            await cacheFile.writeAsBytes(effectiveBytes, flush: true);
+          } else if (cacheFile.existsSync()) {
+            cacheFile.deleteSync();
+          }
+        } on FileSystemException {
+          // Caching is best-effort for WorkManager isolates.
+        }
+      }
+    } else if (cacheFile != null) {
+      try {
+        if (cacheFile.existsSync()) {
+          final Uint8List cachedBytes = await cacheFile.readAsBytes();
+          if (cachedBytes.isNotEmpty) {
+            effectiveBytes = cachedBytes;
+          }
+        }
+      } on FileSystemException {
+        effectiveBytes = null;
+      }
+    }
+
+    if (effectiveBytes == null) {
+      _userCaPemBytes = null;
+      _userCaSecurityContext = null;
+      return;
+    }
+
+    try {
+      final SecurityContext context = SecurityContext(withTrustedRoots: true);
+      context.setTrustedCertificatesBytes(effectiveBytes);
+      _userCaPemBytes = effectiveBytes;
+      _userCaSecurityContext = context;
+    } on TlsException {
+      _userCaPemBytes = null;
+      _userCaSecurityContext = null;
+    }
   }
 
   final Duration responseTimeout;
@@ -108,11 +217,25 @@ class HttpService {
               data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
         ));
     securityContext.setTrustedCertificatesBytes(cert);
+    if (defaultUseAndroidCertStore && _userCaPemBytes != null) {
+      try {
+        securityContext.setTrustedCertificatesBytes(_userCaPemBytes!);
+      } on TlsException {
+        // Ignore unparseable user CAs so RuStore still connects.
+      }
+    }
     return securityContext;
   }
 
   HttpClient createHttpClient(bool insecure) {
-    final client = HttpClient()..connectionTimeout = sourceConnectionTimeout;
+    final SecurityContext? activeContext = defaultUseAndroidCertStore
+        ? _userCaSecurityContext
+        : null;
+    final client =
+        (activeContext != null
+              ? HttpClient(context: activeContext)
+              : HttpClient())
+          ..connectionTimeout = sourceConnectionTimeout;
     if (insecure) {
       client.badCertificateCallback = (
         X509Certificate cert,
@@ -434,9 +557,8 @@ class HttpService {
             'challenge';
     if (isCloudflareChallenge) {
       final String host = finalUri.host;
-      return BotVerificationError(
-        host.isNotEmpty ? host : 'Cloudflare',
-      ).withUrlContext(contextUrl);
+      return BotVerificationError(host.isNotEmpty ? host : 'Cloudflare')
+          .withUrlContext(contextUrl);
     }
     return ObtainiumError(
       response.reasonPhrase.isNotEmpty

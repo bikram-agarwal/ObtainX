@@ -25,6 +25,7 @@ import 'package:obtainium/http/obtainx_user_agent.dart';
 import 'package:obtainium/http/response_bytes.dart';
 import 'package:obtainium/services/app_check_store.dart';
 import 'package:obtainium/providers/logs_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:path_provider/path_provider.dart';
@@ -1520,6 +1521,7 @@ class AppsProvider with ChangeNotifier {
   /// Stops the running update check, if any. See [updateCheckCancellation].
   void cancelUpdateCheck() => updateCheckCancellation?.cancel();
   LogsProvider logs = LogsProvider();
+  late final UpdateHistoryProvider updateHistory;
 
   int _cachedPendingUpdateCount = 0;
   bool _pendingUpdateCountDirty = true;
@@ -1829,6 +1831,7 @@ class AppsProvider with ChangeNotifier {
     bool isBg = false,
     SettingsProvider? settingsProvider,
     LogsProvider? logsProvider,
+    UpdateHistoryProvider? updateHistoryProvider,
   }) {
     _isBg = isBg;
     this.settingsProvider = settingsProvider ?? SettingsProvider();
@@ -1836,6 +1839,7 @@ class AppsProvider with ChangeNotifier {
         this.settingsProvider.treatNewAssetSameVersionAsUpdate;
     this.settingsProvider.addListener(_onSettingsProviderChanged);
     logs = logsProvider ?? LogsProvider();
+    updateHistory = updateHistoryProvider ?? UpdateHistoryProvider();
     // Subscribe to changes in the app foreground status
     foregroundStream = FGBGEvents.instance.stream.asBroadcastStream();
     foregroundSubscription = foregroundStream?.listen((event) async {
@@ -2606,6 +2610,7 @@ Future<void> _bgUpdateCheckBody(
   // each engine has a connection of its own (see [AppCheckStore]): a shared
   // one closed the UI isolate's too (#317).
   await appsProvider.appCheckStore?.close();
+  await appsProvider.updateHistory.close();
   unawaited(bgLogs.add('BG task completed $taskId.'));
   AppsProvider._eventsController.add(null);
 }
@@ -3080,16 +3085,22 @@ class NativeFeatures {
 
   // The SAF calls below run off the Android main thread through
   // [_storageChannel], which is attached to both MainActivity's engine and the
-  // foreground-service engine via `SafStorageChannel`. Engines without it
-  // (e.g. WorkManager or unit tests) must NOT fall back to `saf.delete`, which
-  // runs `DocumentsContract.deleteDocument` synchronously on the Android main
-  // thread and triggers input-dispatch ANRs (#379, #446).
+  // foreground-service engine via `SafStorageChannel`. Foreground callers must
+  // NOT fall back to `saf.delete`, which runs `DocumentsContract.deleteDocument`
+  // synchronously on the Android main thread and triggers input-dispatch ANRs
+  // (#379, #446). WorkManager's background engine doesn't have
+  // `SafStorageChannel` attached, so background callers (`isBg`) opt into
+  // [allowPluginFallback] so auto-export still replaces its file instead of
+  // creating `(1)`/`(2)` duplicates (#465).
 
   /// Deletes a SAF document off the Android main thread.
   ///
-  /// Returns `false` if the storage channel is unavailable (never falls back
-  /// to `shared_storage`'s synchronous main-thread `saf.delete`).
-  static Future<bool> deleteDocument(Uri uri) async {
+  /// Returns `false` if the storage channel is unavailable unless
+  /// [allowPluginFallback] is `true` (used by WorkManager background tasks).
+  static Future<bool> deleteDocument(
+    Uri uri, {
+    bool allowPluginFallback = false,
+  }) async {
     try {
       return await _storageChannel.invokeMethod<bool>(
             'deleteDocument',
@@ -3099,7 +3110,12 @@ class NativeFeatures {
     } on PlatformException {
       return false;
     } on MissingPluginException {
-      return false;
+      if (!allowPluginFallback) return false;
+      try {
+        return await saf.delete(uri) ?? false;
+      } catch (_) {
+        return false;
+      }
     }
   }
 

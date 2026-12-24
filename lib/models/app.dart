@@ -523,6 +523,27 @@ class App {
       );
     }
     try {
+      final dynamic rawApkUrls = json['apkUrls'];
+      final List<dynamic> decodedApkUrls = rawApkUrls == null
+          ? const [
+              ['placeholder', 'placeholder'],
+            ]
+          : rawApkUrls is String
+          ? jsonDecode(rawApkUrls) as List<dynamic>
+          : rawApkUrls as List<dynamic>;
+      final dynamic rawAdditionalSettings = json['additionalSettings'];
+      final Map<String, dynamic> parsedAdditionalSettings =
+          rawAdditionalSettings == null
+          ? <String, dynamic>{}
+          : rawAdditionalSettings is String
+          ? Map<String, dynamic>.from(jsonDecode(rawAdditionalSettings) as Map)
+          : Map<String, dynamic>.from(rawAdditionalSettings as Map);
+      final dynamic rawOtherAssetUrls = json['otherAssetUrls'];
+      final List<dynamic> decodedOtherAssetUrls = rawOtherAssetUrls == null
+          ? const []
+          : rawOtherAssetUrls is String
+          ? jsonDecode(rawOtherAssetUrls) as List<dynamic>
+          : rawOtherAssetUrls as List<dynamic>;
       return App(
         id: json['id']?.toString() ?? '',
         listingId: listingIdFromJsonValue(
@@ -534,12 +555,9 @@ class App {
         name: json['name']?.toString() ?? '',
         installedVersion: json['installedVersion']?.toString(),
         latestVersion: json['latestVersion']?.toString() ?? tr('unknown'),
-        apkUrls: assumed2DlistToStringMapList(
-          jsonDecode((json['apkUrls'] ?? '[["placeholder", "placeholder"]]')),
-        ),
+        apkUrls: assumed2DlistToStringMapList(decodedApkUrls),
         preferredApkIndex: (json['preferredApkIndex'] ?? -1) as int,
-        additionalSettings:
-            jsonDecode(json['additionalSettings']) as Map<String, dynamic>,
+        additionalSettings: parsedAdditionalSettings,
         lastUpdateCheck: dateTimeFromJsonValue(json['lastUpdateCheck']),
         pinned: json['pinned'] ?? false,
         categories: json['categories'] != null
@@ -553,9 +571,7 @@ class App {
         changeLog: json['changeLog']?.toString(),
         overrideSource: json['overrideSource']?.toString(),
         allowIdChange: json['allowIdChange'] ?? false,
-        otherAssetUrls: assumed2DlistToStringMapList(
-          jsonDecode((json['otherAssetUrls'] ?? '[]')),
-        ),
+        otherAssetUrls: assumed2DlistToStringMapList(decodedOtherAssetUrls),
         pendingRepoRenameUrl: json['pendingRepoRenameUrl']?.toString(),
         iconUrl: json['iconUrl']?.toString(),
         apkSizeBytes: json['apkSizeBytes'] as int?,

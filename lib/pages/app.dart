@@ -21,6 +21,7 @@ import 'package:obtainium/components/category_action_chip.dart';
 import 'package:obtainium/components/ui_widgets.dart' show ExplainedWhenOff;
 import 'package:obtainium/pages/additional_options_page.dart';
 import 'package:obtainium/pages/page_route_slide_up.dart';
+import 'package:obtainium/pages/update_history.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
 import 'package:obtainium/theme/app_page_icon_colors.dart';
@@ -38,6 +39,7 @@ import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/logs_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/store_source_icons.dart';
 import 'package:obtainium/services/bulk_import_service.dart';
 import 'package:obtainium/services/bulk_scan_cache.dart';
@@ -2335,6 +2337,25 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     }
   }
 
+  bool _hasUpdateHistory = false;
+  int _lastUpdateHistoryRevision = -1;
+  String? _lastUpdateHistoryAppKey;
+
+  Future<void> _refreshUpdateHistoryAvailability(
+    UpdateHistoryProvider historyProvider,
+    String listingKey,
+    String packageId,
+  ) async {
+    final bool hasAny = await historyProvider.hasEntries(
+      listingKey: listingKey,
+      packageId: packageId,
+    );
+    if (!mounted || _lastUpdateHistoryAppKey != listingKey) return;
+    if (_hasUpdateHistory != hasAny) {
+      setState(() => _hasUpdateHistory = hasAny);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -3170,6 +3191,11 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       (AppsProvider provider) =>
           appPageAppsRebuildToken(provider, widget.appId),
     );
+    final int historyRevision = context.select<UpdateHistoryProvider, int>(
+      (UpdateHistoryProvider provider) => provider.revision,
+    );
+    final UpdateHistoryProvider historyProvider =
+        Provider.of<UpdateHistoryProvider>(context, listen: false);
     final ({String? title, String message})? persistentPageError = context
         .select<AppsProvider, ({String? title, String message})?>(
           (AppsProvider provider) => provider.appPageErrors[widget.appId],
@@ -4072,10 +4098,18 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       Future<void> markTrackOnlyDowngradedByHand() async {
         if (app == null) return;
         hapticSelection();
+        final App before = app.app;
+        final App after = markTrackOnlyDowngraded(before);
         await appsProvider.saveApps(
-          [markTrackOnlyDowngraded(app.app)],
+          [after],
           attemptToCorrectInstallStatus: false,
           updateInstalledInfo: false,
+        );
+        unawaited(
+          appsProvider.recordTrackOnlyHistoryEntry(
+            appBefore: before,
+            appAfter: after,
+          ),
         );
       }
 
@@ -5846,6 +5880,45 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                     ),
                   );
                 }
+                if (app != null && !_editMode) {
+                  if (historyRevision != _lastUpdateHistoryRevision ||
+                      app.listingKey != _lastUpdateHistoryAppKey) {
+                    _lastUpdateHistoryRevision = historyRevision;
+                    _lastUpdateHistoryAppKey = app.listingKey;
+                    unawaited(
+                      _refreshUpdateHistoryAvailability(
+                        historyProvider,
+                        app.listingKey,
+                        app.app.id,
+                      ),
+                    );
+                  }
+                }
+                if (app != null && !_editMode && _hasUpdateHistory) {
+                  bottomBarActions.add(
+                    IconButton(
+                      color: Theme.of(themeContext).colorScheme.primary,
+                      iconSize: 24,
+                      onPressed: () {
+                        Navigator.push(
+                          themeContext,
+                          slideUpPageRoute(
+                            (_) => UpdateHistoryPage(
+                              filterListingKey: app.listingKey,
+                              filterPackageId: app.app.id,
+                              filterAppName: app.name,
+                              appPageTheme: useIconPageColors
+                                  ? pageThemeForPage
+                                  : null,
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.history_rounded),
+                      tooltip: actionBarTooltip(tr('updateHistory')),
+                    ),
+                  );
+                }
                 if (app != null && !_editMode && app.downloadProgress == null) {
                   bottomBarActions.add(
                     IconButton(
@@ -5891,7 +5964,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                                   ),
                                 ], attemptToCorrectInstallStatus: false);
                               },
-                        icon: const Icon(Icons.restore_rounded),
+                        icon: const Icon(Icons.undo_rounded),
                         tooltip: actionBarTooltip(tr('resetInstallStatus')),
                       ),
                     );

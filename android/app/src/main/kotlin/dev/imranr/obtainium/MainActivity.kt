@@ -787,6 +787,7 @@ class MainActivity : FlutterActivity() {
             flutterEngine = flutterEngine,
             openPersistedDocumentTree = ::openPersistedDocumentTree,
         )
+        UserCaStoreChannel.attach(flutterEngine)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             NOTIFICATIONS_CHANNEL,
@@ -1629,6 +1630,38 @@ class MainActivity : FlutterActivity() {
             flags = installFlag or Intent.FLAG_ACTIVITY_NEW_TASK
             if (!targetPackage.isNullOrEmpty() && !targetActivity.isNullOrEmpty()) {
                 component = ComponentName(targetPackage, targetActivity)
+            } else if (!targetPackage.isNullOrEmpty()) {
+                setPackage(targetPackage)
+            }
+        }
+
+        // If a saved external installer activity was renamed or removed after the
+        // installer app updated, fall back to package-only resolution so Android
+        // picks the package's current install activity instead of crashing with
+        // ActivityNotFoundException.
+        if (!targetPackage.isNullOrEmpty()) {
+            val resolvedExplicit = packageManager.resolveActivity(intent, 0)
+            if (resolvedExplicit == null) {
+                intent.component = null
+                intent.setPackage(targetPackage)
+                var resolvedFallback = packageManager.resolveActivity(intent, 0)
+                if (resolvedFallback == null &&
+                    contentUris.size == 1 &&
+                    primaryMime == APK_MIME
+                ) {
+                    intent.action = Intent.ACTION_INSTALL_PACKAGE
+                    resolvedFallback = packageManager.resolveActivity(intent, 0)
+                    if (resolvedFallback == null) {
+                        intent.action = Intent.ACTION_VIEW
+                    }
+                }
+                if (resolvedFallback == null) {
+                    for (releaseFile in releaseFiles) {
+                        try { releaseFile.delete() } catch (_: Exception) { }
+                    }
+                    methodResult.error("EXTERNAL_INSTALLER_NOT_FOUND", targetPackage, null)
+                    return
+                }
             }
         }
 
@@ -1737,6 +1770,27 @@ class MainActivity : FlutterActivity() {
         handler.post {
             try {
                 startActivity(intent)
+            } catch (ex: ActivityNotFoundException) {
+                if (installWatcher === sessionWatcher && !sessionWatcher.responded) {
+                    val code = if (!targetPackage.isNullOrEmpty()) {
+                        "EXTERNAL_INSTALLER_NOT_FOUND"
+                    } else {
+                        "INSTALL_ERROR"
+                    }
+                    val message = if (!targetPackage.isNullOrEmpty()) {
+                        targetPackage
+                    } else {
+                        ex.message
+                    }
+                    completeThirdPartyInstallSession(
+                        sessionWatcher,
+                        InstallSessionOutcome.Error(code, message),
+                    )
+                } else {
+                    for (releaseFile in releaseFiles) {
+                        try { releaseFile.delete() } catch (_: Exception) { }
+                    }
+                }
             } catch (ex: Exception) {
                 if (installWatcher === sessionWatcher && !sessionWatcher.responded) {
                     completeThirdPartyInstallSession(

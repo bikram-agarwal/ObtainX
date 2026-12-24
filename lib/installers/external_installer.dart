@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/installers/installer.dart';
@@ -68,12 +69,22 @@ class ExternalInstaller extends Installer {
     // Hand off to the chosen installer via the existing, working native
     // `launchInstallIntent` path. The comma-joined convention lets split /
     // bundle installs be handed off whole (matches fork main).
-    final bool ok = await installApkViaThirdParty(
-      apkFilePaths.join(','),
-      targetPackage: targetPackage,
-      targetActivity: targetActivity,
-      expectedPackageName: appId,
-    );
+    final bool ok;
+    try {
+      ok = await installApkViaThirdParty(
+        apkFilePaths.join(','),
+        targetPackage: targetPackage,
+        targetActivity: targetActivity,
+        expectedPackageName: appId,
+      );
+    } on PlatformException catch (e) {
+      if (e.code == 'EXTERNAL_INSTALLER_NOT_FOUND') {
+        throw ObtainiumError(
+          tr('externalInstallerNotFound', args: [targetPackage]),
+        );
+      }
+      rethrow;
+    }
     // A false here only means "not confirmed yet" - the installer never reports
     // its own result, and it may still be installing in the background. Treating
     // that as cancelled would drop the pending receipt the package broadcast

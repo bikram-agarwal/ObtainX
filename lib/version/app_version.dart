@@ -381,6 +381,9 @@ class InstallReleaseSnapshot {
   final String? versionName;
   final int? versionCode;
   final String versionSettings;
+  final String? previousVersion;
+  final int? previousVersionCode;
+  final bool isBackground;
 
   const InstallReleaseSnapshot({
     required this.appId,
@@ -394,13 +397,21 @@ class InstallReleaseSnapshot {
     this.versionName,
     this.versionCode,
     required this.versionSettings,
+    this.previousVersion,
+    this.previousVersionCode,
+    this.isBackground = false,
   });
 
-  factory InstallReleaseSnapshot.fromApp(App app) {
+  factory InstallReleaseSnapshot.fromApp(
+    App app, {
+    bool isBackground = false,
+    int? previousVersionCode,
+  }) {
     final index = app.apkUrls.isEmpty
         ? 0
         : app.preferredApkIndex.clamp(0, app.apkUrls.length - 1);
     final asset = app.apkUrls.isEmpty ? null : app.apkUrls[index];
+    final Object? observedCode = app.additionalSettings[observedVersionCodeKey];
     return InstallReleaseSnapshot(
       appId: app.id,
       sourceUrl: app.url,
@@ -411,6 +422,10 @@ class InstallReleaseSnapshot {
       assetDigest: selectedSourceAssetDigest(app),
       assetUploadedAt: selectedSourceAssetUploadedAt(app),
       versionSettings: _versionSettingsIdentity(app),
+      previousVersion: app.installedVersion,
+      previousVersionCode:
+          previousVersionCode ?? (observedCode is int ? observedCode : null),
+      isBackground: isBackground,
     );
   }
 
@@ -427,6 +442,32 @@ class InstallReleaseSnapshot {
       versionName: info.versionName,
       versionCode: info.versionCode,
       versionSettings: versionSettings,
+      previousVersion: previousVersion,
+      previousVersionCode: previousVersionCode,
+      isBackground: isBackground,
+    );
+  }
+
+  InstallReleaseSnapshot withInstallContext({
+    String? previousVersion,
+    int? previousVersionCode,
+    bool? isBackground,
+  }) {
+    return InstallReleaseSnapshot(
+      appId: appId,
+      sourceUrl: sourceUrl,
+      overrideSource: overrideSource,
+      version: version,
+      assetName: assetName,
+      assetUrl: assetUrl,
+      assetDigest: assetDigest,
+      assetUploadedAt: assetUploadedAt,
+      versionName: versionName,
+      versionCode: versionCode,
+      versionSettings: versionSettings,
+      previousVersion: previousVersion ?? this.previousVersion,
+      previousVersionCode: previousVersionCode ?? this.previousVersionCode,
+      isBackground: isBackground ?? this.isBackground,
     );
   }
 
@@ -465,6 +506,10 @@ class InstallReleaseSnapshot {
       'versionName': versionName,
       'versionCode': versionCode,
       'versionSettings': versionSettings,
+      if (previousVersion != null) 'previousVersion': previousVersion,
+      if (previousVersionCode != null)
+        'previousVersionCode': previousVersionCode,
+      if (isBackground) 'isBackground': true,
     };
   }
 
@@ -481,7 +526,9 @@ class InstallReleaseSnapshot {
         (value['assetDigest'] != null && value['assetDigest'] is! String) ||
         (value['assetUploadedAt'] != null &&
             value['assetUploadedAt'] is! String) ||
-        (value['versionName'] != null && value['versionName'] is! String)) {
+        (value['versionName'] != null && value['versionName'] is! String) ||
+        (value['previousVersion'] != null &&
+            value['previousVersion'] is! String)) {
       return null;
     }
     return InstallReleaseSnapshot(
@@ -496,6 +543,11 @@ class InstallReleaseSnapshot {
       versionName: value['versionName'] as String?,
       versionCode: int.tryParse(value['versionCode']?.toString() ?? ''),
       versionSettings: value['versionSettings'],
+      previousVersion: value['previousVersion'] as String?,
+      previousVersionCode: int.tryParse(
+        value['previousVersionCode']?.toString() ?? '',
+      ),
+      isBackground: value['isBackground'] == true,
     );
   }
 }
