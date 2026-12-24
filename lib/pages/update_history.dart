@@ -786,7 +786,11 @@ class _UpdateHistoryRow extends StatelessWidget {
       color: color,
       shape: shape,
       clipBehavior: Clip.antiAlias,
-      child: InkWell(onTap: onTap, child: content),
+      // A TV remote scrolls by moving focus, so rows without a tap take it too.
+      child: Focus(
+        canRequestFocus: onTap == null && context.read<SettingsProvider>().isTV,
+        child: InkWell(onTap: onTap, child: content),
+      ),
     );
   }
 }

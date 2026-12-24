@@ -7,6 +7,7 @@ import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/app_sources/githubstars.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
 import 'package:obtainium/components/legacy_material_bridge.dart';
+import 'package:obtainium/components/ui_widgets.dart' show unfocusTextInput;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/pages/import_export.dart';
 import 'package:obtainium/providers/apps_provider.dart';
@@ -296,7 +297,7 @@ class _ImportGitHubStarsContentState extends State<ImportGitHubStarsContent> {
                 onTap: _isLoading
                     ? null
                     : () {
-                        FocusScope.of(context).unfocus();
+                        unfocusTextInput();
                         hapticSelection();
                         unawaited(
                           _importStarredRepositories(
@@ -420,7 +421,7 @@ class _GitHubStarsSelectionSheetState extends State<GitHubStarsSelectionSheet> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      FocusManager.instance.primaryFocus?.unfocus();
+      unfocusTextInput();
     });
   }
 

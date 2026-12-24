@@ -40,8 +40,9 @@ import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/empty_state_illustration.dart';
 import 'package:obtainium/components/rippling_wavy_progress/circular.dart';
 import 'package:obtainium/components/rippling_wavy_progress/linear.dart';
+import 'package:obtainium/components/tv_focus.dart' show TvFocusRing;
 import 'package:obtainium/components/ui_widgets.dart'
-    show ActionListTile, AppSwitch, AppSwitchListTile, TvFocusRing;
+    show ActionListTile, AppSwitch, AppSwitchListTile, unfocusTextInput;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/date_time_format.dart';
 import 'package:obtainium/main.dart';
@@ -888,12 +889,14 @@ class _AppListItem extends StatelessWidget {
     this.sourceHost,
     this.itemBorderRadius,
     this.isSplitPaneActive = false,
+    this.autofocus = false,
   });
 
   final String appId;
   final bool isSelected;
   final bool areDownloadsRunning;
   final Widget iconWidget;
+  final bool autofocus;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
   final bool highlightTouchTargets;
@@ -1426,6 +1429,7 @@ class _AppListItem extends StatelessWidget {
                   // both states preserves the pinned-fill underneath.
                   selectedTileColor: Colors.transparent,
                   selected: isSelected,
+                  autofocus: autofocus,
                   onLongPress: onLongPress,
                   contentPadding: EdgeInsetsDirectional.only(
                     start: isLargeScreen ? 12 : 16,
@@ -5377,6 +5381,13 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         appsListHeroFolderId: widget.folderId,
         child: _AppListItem(
           appId: listingKey,
+          // TV: the list opens with somewhere for the remote to start. Only
+          // while it's in front: autofocus would take focus from a page over
+          // it.
+          autofocus:
+              index == 0 &&
+              settingsProvider.isTV &&
+              (ModalRoute.isCurrentOf(context) ?? true),
           isSelected: selectedAppIds.contains(listingKey),
           isSplitPaneActive:
               isLargeScreen &&
@@ -8545,7 +8556,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
             final becameSmart =
                 existing != null && !existing.isSmart && savedFolder.isSmart;
             settingsProvider.appFolders = updatedFolders;
-            FocusScope.of(sheetCtx).unfocus();
+            unfocusTextInput();
             setSheetState(() {
               creatingFolder = false;
               newFolderInitialCriteria = null;
@@ -8635,7 +8646,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                                 tooltip: tr('editFolder'),
                                 onPressed: () {
                                   hapticSelection();
-                                  FocusScope.of(sheetCtx).unfocus();
+                                  unfocusTextInput();
                                   setSheetState(() {
                                     editingFolder = isEditing ? null : folder;
                                     creatingFolder = false;
@@ -8656,7 +8667,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                                 tooltip: tr('deleteFolder'),
                                 onPressed: () {
                                   hapticSelection();
-                                  FocusScope.of(sheetCtx).unfocus();
+                                  unfocusTextInput();
                                   setSheetState(() {
                                     folderPendingDelete = isPendingDelete
                                         ? null
@@ -8695,7 +8706,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                                       folderRuleMatchLabel:
                                           _folderRuleMatchLabel,
                                       onCancel: () {
-                                        FocusScope.of(sheetCtx).unfocus();
+                                        unfocusTextInput();
                                         setSheetState(() {
                                           editingFolder = null;
                                         });
@@ -8768,7 +8779,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                   onPressed: () {
                     hapticSelection();
                     final shouldExpand = !creatingFolder;
-                    FocusScope.of(sheetCtx).unfocus();
+                    unfocusTextInput();
                     setSheetState(() {
                       creatingFolder = shouldExpand;
                       newFolderInitialCriteria = null;
@@ -8801,7 +8812,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                             countCriteriaMatches: countCriteriaMatches,
                             folderRuleMatchLabel: _folderRuleMatchLabel,
                             onCancel: () {
-                              FocusScope.of(sheetCtx).unfocus();
+                              unfocusTextInput();
                               setSheetState(() {
                                 creatingFolder = false;
                                 newFolderInitialCriteria = null;

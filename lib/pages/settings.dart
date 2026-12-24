@@ -25,7 +25,12 @@ import 'package:obtainium/components/themes_settings_section.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
 import 'package:obtainium/components/tv_slider_wrapper.dart';
 import 'package:obtainium/components/ui_widgets.dart'
-    show AppSwitch, AppSwitchListTile, ExplainedWhenOff, copyToClipboard;
+    show
+        AppSwitch,
+        AppSwitchListTile,
+        ExplainedWhenOff,
+        copyToClipboard,
+        unfocusTextInput;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/installers/shizuku_plugin.dart';
 import 'package:obtainium/main.dart';
@@ -3392,8 +3397,7 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
                                     icon: const Icon(Icons.save_rounded),
                                     onPressed: buttonIsEnabled
                                         ? () async {
-                                            FocusManager.instance.primaryFocus
-                                                ?.unfocus();
+                                            unfocusTextInput();
                                             if (enteredText.isEmpty) {
                                               sp.setSettingString(
                                                 virusTotalApiKeyKey,

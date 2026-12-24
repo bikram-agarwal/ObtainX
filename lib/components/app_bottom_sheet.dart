@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show FlutterView;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:obtainium/components/ui_widgets.dart' show TvInitialFocus;
+import 'package:obtainium/components/tv_focus.dart' show TvInitialFocus;
 
 /// Presents [builder] as a modal bottom sheet with the app's standard chrome:
 /// the themed M3 Expressive shape, the framework drag handle, and (optionally)
