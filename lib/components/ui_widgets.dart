@@ -63,7 +63,8 @@ class AppPageFab extends StatelessWidget {
       child: shape is RoundedSuperellipseBorder
           ? Ink(
               decoration: ShapeDecoration(
-                color: backgroundColor ??
+                color:
+                    backgroundColor ??
                     fabTheme.backgroundColor ??
                     (theme.useMaterial3
                         ? theme.colorScheme.primaryContainer
@@ -76,7 +77,9 @@ class AppPageFab extends StatelessWidget {
     );
     if (!includeBottomClearance) return fab;
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 16),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).padding.bottom + 16,
+      ),
       child: fab,
     );
   }

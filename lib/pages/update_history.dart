@@ -5,6 +5,7 @@ import 'dart:ui' show FlutterView;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/components/app_details_container.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/empty_state_illustration.dart';
 import 'package:obtainium/components/ui_widgets.dart' show AppIcon, AppPageFab;
@@ -17,7 +18,6 @@ import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
-import 'package:obtainium/theme/app_form_field_styles.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
 import 'package:obtainium/theme/m3e_expressive_list.dart';
 import 'package:provider/provider.dart';
@@ -184,7 +184,9 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
             filteredToApp
                 ? tr(
                     'clearUpdateHistoryForAppConfirm',
-                    args: [_activeAppNameFilter ?? _activePackageIdFilter ?? ''],
+                    args: [
+                      _activeAppNameFilter ?? _activePackageIdFilter ?? '',
+                    ],
                   )
                 : tr('clearUpdateHistoryConfirm'),
           ),
@@ -354,9 +356,11 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
         s.useGradientBackground,
         s.alwaysUsePhoneLayout,
         s.matchAppPageToIconColors,
+        s.reduceVisualEffects,
       ),
     );
     final SettingsProvider settingsProvider = context.read<SettingsProvider>();
+    final bool reduceVisualEffects = settingsProvider.reduceVisualEffects;
     final ThemeData globalTheme = Theme.of(context);
     final ThemeData effectiveTheme =
         (_hasAppFilter &&
@@ -378,72 +382,51 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
       child: Builder(
         builder: (BuildContext themedContext) {
           final ColorScheme scheme = Theme.of(themedContext).colorScheme;
-          final Widget searchWidget = _searchExpanded
-              ? Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 12),
-                  child: TextField(
-                    controller: _searchController,
-                    focusNode: _searchFocusNode,
-                    autofocus: true,
-                    textInputAction: TextInputAction.search,
-                    onTapOutside: (_) {
-                      if (_searchFocusNode.hasFocus) {
-                        _dismissedKeyboardByTapOutside = true;
-                        _searchFocusNode.unfocus();
-                      }
-                    },
-                    decoration:
-                        appPageOutlinedInputDecoration(
-                          themedContext,
-                          labelText: null,
-                          hintText: tr('searchUpdateHistory'),
-                          isDense: true,
-                          borderRadius: 30,
-                        ).copyWith(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          suffixIconConstraints: const BoxConstraints(
-                            minWidth: 0,
-                            minHeight: 0,
-                          ),
-                          suffixIcon: IconButton(
-                            icon: const Icon(Icons.close, size: 18),
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            constraints: const BoxConstraints(
-                              minWidth: 32,
-                              minHeight: 32,
-                            ),
-                            tooltip: tr('clear'),
-                            onPressed: _clearSearch,
-                          ),
-                        ),
-                    onChanged: (String value) {
-                      setState(() => _searchQuery = value);
-                      unawaited(_loadEntries());
-                    },
-                  ),
-                )
-              : const SizedBox.shrink();
+          final Widget searchWidget = SearchBar(
+            controller: _searchController,
+            focusNode: _searchFocusNode,
+            hintText: tr('searchUpdateHistory'),
+            textInputAction: TextInputAction.search,
+            onTapOutside: (_) {
+              if (_searchFocusNode.hasFocus) {
+                _dismissedKeyboardByTapOutside = true;
+                _searchFocusNode.unfocus();
+              }
+            },
+            trailing: [
+              IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: tr('clear'),
+                onPressed: _clearSearch,
+              ),
+            ],
+            onChanged: (String value) {
+              setState(() => _searchQuery = value);
+              unawaited(_loadEntries());
+            },
+          );
           final List<Widget> historyListContent = <Widget>[
             for (final group in groups) ...[
               _buildSectionTitle(
                 formatUpdateHistoryDayHeader(group.day),
                 scheme,
               ),
-              M3eExpressiveSettingsCard(
+              M3eExpressiveSettingsCard.builder(
                 colorScheme: scheme,
-                items: [
-                  for (final UpdateHistoryEntry entry in group.entries)
-                    _UpdateHistoryRow(
-                      key: ValueKey<String>(
-                        'history-${entry.id ?? entry.dedupeKey}',
-                      ),
-                      entry: entry,
-                      canNavigateToApp: !_hasAppFilter,
+                itemCount: group.entries.length,
+                itemBuilder: (index, shape, color) {
+                  final UpdateHistoryEntry entry = group.entries[index];
+                  return _UpdateHistoryRow(
+                    key: ValueKey<String>(
+                      'history-${entry.id ?? entry.dedupeKey}',
                     ),
-                ],
+                    entry: entry,
+                    shape: shape,
+                    color: color,
+                    canNavigateToApp: !_hasAppFilter,
+                    reduceVisualEffects: reduceVisualEffects,
+                  );
+                },
               ),
             ],
           ];
@@ -459,123 +442,124 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
             child: Scaffold(
               resizeToAvoidBottomInset: false,
               backgroundColor: scheme.surface,
-            floatingActionButton: _entries.isNotEmpty
-                ? AppPageFab(
-                    heroTag: 'update_history_clear',
-                    tooltip: tr('clearUpdateHistory'),
-                    onPressed: _confirmAndClearHistory,
-                    child: const Icon(Icons.delete_sweep_outlined),
-                  )
-                : null,
-            floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-            floatingActionButtonAnimator:
-                FloatingActionButtonAnimator.noAnimation,
-            body: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (settingsProvider.useGradientBackground)
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: scheme.schemePageBackgroundGradient,
-                      ),
-                    ),
-                  ),
-                if (_loading)
-                  const IgnorePointer(
-                    child: Center(child: ExpressiveLoadingIndicator()),
-                  )
-                else if (groups.isEmpty)
-                  IgnorePointer(
-                    child: Center(
-                      child: AppEmptyState(
-                        illustration: _hasActiveFilters
-                            ? const AppFilterEmptyIllustration()
-                            : const AppUpdateHistoryEmptyIllustration(),
-                        title: _hasActiveFilters
-                            ? tr('updateHistoryNoMatchingEntries')
-                            : tr('updateHistoryEmpty'),
-                      ),
-                    ),
-                  ),
-                CustomScrollView(
-                  slivers: [
-                    CustomAppBar(
-                      title: _searchExpanded ? '' : tr('updateHistory'),
-                      compact: true,
-                      searchWidget: searchWidget,
-                      matchGradientBackground:
-                          settingsProvider.useGradientBackground,
-                      leading: IconButton(
-                        icon: const Icon(Icons.arrow_back),
-                        tooltip: MaterialLocalizations.of(
-                          themedContext,
-                        ).backButtonTooltip,
-                        onPressed: () {
-                          if (_searchExpanded) {
-                            _clearSearch();
-                          } else {
-                            Navigator.of(themedContext).maybePop();
-                          }
-                        },
-                      ),
-                      actions: [
-                        if (!_searchExpanded)
-                          IconButton(
-                            icon: const Icon(Icons.search),
-                            tooltip: tr('search'),
-                            onPressed: () {
-                              setState(() => _searchExpanded = true);
-                              _searchFocusNode.requestFocus();
-                            },
-                          ),
-                      ],
-                    ),
-                    SliverSafeArea(
-                      top: false,
-                      bottom: false,
-                      sliver: SliverPadding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        sliver: SliverToBoxAdapter(
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: isLargeScreen ? 840 : double.infinity,
-                              ),
-                              child: _buildFilterRow(scheme),
-                            ),
-                          ),
+              floatingActionButton: _entries.isNotEmpty
+                  ? AppPageFab(
+                      heroTag: 'update_history_clear',
+                      tooltip: tr('clearUpdateHistory'),
+                      onPressed: _confirmAndClearHistory,
+                      child: const Icon(Icons.delete_sweep_outlined),
+                    )
+                  : null,
+              floatingActionButtonLocation:
+                  FloatingActionButtonLocation.endFloat,
+              floatingActionButtonAnimator:
+                  FloatingActionButtonAnimator.noAnimation,
+              body: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (settingsProvider.useGradientBackground)
+                    Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: scheme.schemePageBackgroundGradient,
                         ),
                       ),
                     ),
-                    if (!_loading && groups.isNotEmpty)
+                  if (_loading)
+                    const IgnorePointer(
+                      child: Center(child: ExpressiveLoadingIndicator()),
+                    )
+                  else if (groups.isEmpty)
+                    IgnorePointer(
+                      child: Center(
+                        child: AppEmptyState(
+                          illustration: _hasActiveFilters
+                              ? const AppFilterEmptyIllustration()
+                              : const AppUpdateHistoryEmptyIllustration(),
+                          title: _hasActiveFilters
+                              ? tr('updateHistoryNoMatchingEntries')
+                              : tr('updateHistoryEmpty'),
+                        ),
+                      ),
+                    ),
+                  CustomScrollView(
+                    slivers: [
+                      CustomAppBar(
+                        title: tr('updateHistory'),
+                        compact: true,
+                        searchWidget: searchWidget,
+                        searchExpanded: _searchExpanded,
+                        onSearchOpened: _searchFocusNode.requestFocus,
+                        searchButton: IconButton(
+                          icon: const Icon(Icons.search),
+                          tooltip: tr('search'),
+                          onPressed: () {
+                            setState(() => _searchExpanded = true);
+                          },
+                        ),
+                        matchGradientBackground:
+                            settingsProvider.useGradientBackground,
+                        leading: IconButton(
+                          icon: const Icon(Icons.arrow_back),
+                          tooltip: MaterialLocalizations.of(themedContext)
+                              .backButtonTooltip,
+                          onPressed: () {
+                            if (_searchExpanded) {
+                              _clearSearch();
+                            } else {
+                              Navigator.of(themedContext).maybePop();
+                            }
+                          },
+                        ),
+                      ),
                       SliverSafeArea(
                         top: false,
+                        bottom: false,
                         sliver: SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
                           sliver: SliverToBoxAdapter(
                             child: Center(
                               child: ConstrainedBox(
                                 constraints: BoxConstraints(
-                                  maxWidth:
-                                      isLargeScreen ? 840 : double.infinity,
+                                  maxWidth: isLargeScreen
+                                      ? 840
+                                      : double.infinity,
                                 ),
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: historyListContent,
-                                ),
+                                child: _buildFilterRow(scheme),
                               ),
                             ),
                           ),
                         ),
                       ),
-                  ],
-                ),
-              ],
+                      if (!_loading && groups.isNotEmpty)
+                        SliverSafeArea(
+                          top: false,
+                          sliver: SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+                            sliver: SliverToBoxAdapter(
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: isLargeScreen
+                                        ? 840
+                                        : double.infinity,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: historyListContent,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-        );
+          );
         },
       ),
     );
@@ -586,11 +570,17 @@ class _UpdateHistoryRow extends StatelessWidget {
   const _UpdateHistoryRow({
     super.key,
     required this.entry,
+    required this.shape,
+    required this.color,
     required this.canNavigateToApp,
+    required this.reduceVisualEffects,
   });
 
   final UpdateHistoryEntry entry;
+  final RoundedRectangleBorder shape;
+  final Color color;
   final bool canNavigateToApp;
+  final bool reduceVisualEffects;
 
   String _eventTypeLabel(UpdateHistoryEventType type) {
     return switch (type) {
@@ -684,100 +674,119 @@ class _UpdateHistoryRow extends StatelessWidget {
         ? tr('updateHistoryAutomatic')
         : tr('updateHistoryManual');
 
-    return InkWell(
-      onTap: canNavigateToApp && liveListing != null
-          ? () => unawaited(
-              Navigator.push(
-                context,
-                slideUpPageRoute(
-                  (_) => AppPage(appId: liveListing.listingKey),
+    final Widget content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        children: [
+          _UpdateHistoryAppIcon(
+            listingKey: liveListing?.listingKey ?? entry.listingKey,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      formattedTime,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            )
-          : null,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
-          children: [
-            _UpdateHistoryAppIcon(
-              listingKey: liveListing?.listingKey ?? entry.listingKey,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        formattedTime,
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        versionSummary,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 12,
                           color: scheme.onSurfaceVariant,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                          fontSize: 12.5,
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          versionSummary,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: scheme.onSurfaceVariant,
-                            fontSize: 12.5,
-                          ),
+                    ),
+                    const SizedBox(width: 8),
+                    _badge(
+                      _eventTypeLabel(entry.eventType),
+                      background: eventBg,
+                      foreground: eventFg,
+                    ),
+                    const SizedBox(width: 4),
+                    Tooltip(
+                      message: triggerLabel,
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          isBackground
+                              ? Icons.sync_rounded
+                              : Icons.touch_app_rounded,
+                          size: 12,
+                          color: scheme.onSurfaceVariant,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      _badge(
-                        _eventTypeLabel(entry.eventType),
-                        background: eventBg,
-                        foreground: eventFg,
-                      ),
-                      const SizedBox(width: 4),
-                      Tooltip(
-                        message: triggerLabel,
-                        child: Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: scheme.surfaceContainerHighest,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            isBackground
-                                ? Icons.sync_rounded
-                                : Icons.touch_app_rounded,
-                            size: 12,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
+    );
+
+    final VoidCallback? onTap;
+    if (canNavigateToApp && liveListing != null) {
+      Widget buildAppPage(BuildContext _) {
+        return AppPage(appId: liveListing.listingKey);
+      }
+
+      if (!reduceVisualEffects) {
+        return AppDetailsContainer(
+          closedShape: shape,
+          closedColor: color,
+          closedBuilder: (_, openContainer) =>
+              InkWell(onTap: openContainer, child: content),
+          openBuilder: buildAppPage,
+        );
+      }
+
+      onTap = () => unawaited(
+        Navigator.of(context)
+            .push(heroFriendlyAppPageRoute<void>(buildAppPage)),
+      );
+    } else {
+      onTap = null;
+    }
+
+    return Material(
+      color: color,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(onTap: onTap, child: content),
     );
   }
 }

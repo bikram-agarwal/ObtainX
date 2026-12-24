@@ -2515,14 +2515,13 @@ extension AppsProviderInstall on AppsProvider {
           final App before = apps[e]!.app;
           var a = acknowledgeSourceRelease(before);
           a = a.copyWith(
-            additionalSettings:
-                Map<String, dynamic>.from(a.additionalSettings)
-                  ..[trackOnlyUserMarkedInstalledKey] = true
-                  ..['trackOnlyUndeterminedInstalledVersion'] = false
-                  // Retire the legacy 2.9.7 reset sentinel, as the mass-mark action
-                  // does: its migration restores the device version (null here) and
-                  // would undo this mark on the next reconcile.
-                  ..remove(installStatusResetKey),
+            additionalSettings: Map<String, dynamic>.from(a.additionalSettings)
+              ..[trackOnlyUserMarkedInstalledKey] = true
+              ..['trackOnlyUndeterminedInstalledVersion'] = false
+              // Retire the legacy 2.9.7 reset sentinel, as the mass-mark action
+              // does: its migration restores the device version (null here) and
+              // would undo this mark on the next reconcile.
+              ..remove(installStatusResetKey),
           );
           trackOnlyPairs.add((before: before, after: a));
           return a;

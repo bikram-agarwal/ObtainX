@@ -123,8 +123,8 @@ class HttpService {
       return;
     }
 
-    final Uint8List? platformBytes = await (loadUserCaPem ??
-        _loadUserCaPemFromPlatform)();
+    final Uint8List? platformBytes =
+        await (loadUserCaPem ?? _loadUserCaPemFromPlatform)();
     Uint8List? effectiveBytes;
     if (platformBytes != null) {
       effectiveBytes = platformBytes.isNotEmpty ? platformBytes : null;
@@ -231,10 +231,11 @@ class HttpService {
     final SecurityContext? activeContext = defaultUseAndroidCertStore
         ? _userCaSecurityContext
         : null;
-    final client = (activeContext != null
-        ? HttpClient(context: activeContext)
-        : HttpClient())
-      ..connectionTimeout = sourceConnectionTimeout;
+    final client =
+        (activeContext != null
+              ? HttpClient(context: activeContext)
+              : HttpClient())
+          ..connectionTimeout = sourceConnectionTimeout;
     if (insecure) {
       client.badCertificateCallback = (
         X509Certificate cert,
@@ -556,9 +557,8 @@ class HttpService {
             'challenge';
     if (isCloudflareChallenge) {
       final String host = finalUri.host;
-      return BotVerificationError(
-        host.isNotEmpty ? host : 'Cloudflare',
-      ).withUrlContext(contextUrl);
+      return BotVerificationError(host.isNotEmpty ? host : 'Cloudflare')
+          .withUrlContext(contextUrl);
     }
     return ObtainiumError(
       response.reasonPhrase.isNotEmpty

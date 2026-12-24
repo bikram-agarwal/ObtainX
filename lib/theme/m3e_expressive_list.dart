@@ -252,6 +252,12 @@ Widget m3eCompactDropdownScope({
   return Theme(data: m3eCompactDropdownTheme(Theme.of(context)), child: child);
 }
 
+typedef M3eSettingsCardItemBuilder = Widget Function(
+  int index,
+  RoundedRectangleBorder shape,
+  Color color,
+);
+
 /// Central Material 3 expressive row stack for settings-style grouped lists.
 class M3eExpressiveSettingsCard extends StatelessWidget {
   const M3eExpressiveSettingsCard({
@@ -259,11 +265,23 @@ class M3eExpressiveSettingsCard extends StatelessWidget {
     required this.items,
     this.colorScheme,
     this.itemGap = kM3eItemGap,
-  });
+  }) : _itemCount = null,
+       _itemBuilder = null;
+
+  /// Lets each item own its surface, using the stack's shape and fill color.
+  const M3eExpressiveSettingsCard.builder({
+    super.key,
+    required int this._itemCount,
+    required M3eSettingsCardItemBuilder this._itemBuilder,
+    this.colorScheme,
+    this.itemGap = kM3eItemGap,
+  }) : items = const [];
 
   final List<Widget> items;
   final ColorScheme? colorScheme;
   final double itemGap;
+  final int? _itemCount;
+  final M3eSettingsCardItemBuilder? _itemBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -284,29 +302,41 @@ class M3eExpressiveSettingsCard extends StatelessWidget {
       effectiveColorScheme,
       alpha: 0.22,
     );
+    final Color itemColor = m3eGroupedListRowFill(effectiveColorScheme);
+    final int itemCount = _itemCount ?? items.length;
+
+    Widget buildItem(int index) {
+      final RoundedRectangleBorder shape = RoundedRectangleBorder(
+        borderRadius: m3eListGroupItemRadius(
+          m3eFlatStackSlotPosition(index, itemCount),
+          flatListBody: true,
+          outerRadius: itemOuterRadius,
+          innerRadius: itemInnerRadius,
+        ),
+        side: blackThemeOutlineSide,
+      );
+      final itemBuilder = _itemBuilder;
+      if (itemBuilder != null) return itemBuilder(index, shape, itemColor);
+
+      final Widget item = items[index];
+      return Material(
+        key: item.key,
+        color: itemColor,
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: item,
+      );
+    }
+
     return Theme(
       data: theme.copyWith(dividerColor: Colors.transparent),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (int itemIndex = 0; itemIndex < items.length; itemIndex++) ...[
+          for (int itemIndex = 0; itemIndex < itemCount; itemIndex++) ...[
             if (itemIndex > 0) SizedBox(height: itemGap),
-            Material(
-              key: items[itemIndex].key,
-              color: m3eGroupedListRowFill(effectiveColorScheme),
-              shape: RoundedRectangleBorder(
-                borderRadius: m3eListGroupItemRadius(
-                  m3eFlatStackSlotPosition(itemIndex, items.length),
-                  flatListBody: true,
-                  outerRadius: itemOuterRadius,
-                  innerRadius: itemInnerRadius,
-                ),
-                side: blackThemeOutlineSide,
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: items[itemIndex],
-            ),
+            buildItem(itemIndex),
           ],
         ],
       ),

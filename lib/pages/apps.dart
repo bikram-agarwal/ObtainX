@@ -3799,10 +3799,14 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
       settingsProvider,
     );
 
-    return TextField(
+    final Color labelColor = anyFilterActive
+        ? colorScheme.onPrimaryContainer
+        : colorScheme.onSurfaceVariant;
+
+    return SearchBar(
       controller: _searchController,
       focusNode: focusNode,
-      autofocus: true,
+      hintText: tr('search'),
       // Any tap outside the field drops focus (the default on touch platforms
       // keeps it, so the field held focus and the keyboard kept popping back up
       // after tapping a result, header, or anywhere else). onTapOutside fires on
@@ -3814,69 +3818,24 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
           focusNode.unfocus();
         }
       },
-      decoration:
-          appPageOutlinedInputDecoration(
-            context,
-            labelText: null,
-            hintText: tr('search'),
-            isDense: true,
-            borderRadius: 30,
-          ).copyWith(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 8,
-            ),
-            suffixIconConstraints: const BoxConstraints(
-              minWidth: 0,
-              minHeight: 0,
-            ),
-            suffixIcon: Padding(
-              padding: const EdgeInsetsDirectional.only(end: 10),
-              child: Align(
-                alignment: Alignment.center,
-                widthFactor: 1,
-                child: GestureDetector(
-                  onTap: showFilterSheet,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: anyFilterActive
-                          ? colorScheme.primaryContainer
-                          : colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          tr('appName'),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            color: anyFilterActive
-                                ? colorScheme.onPrimaryContainer
-                                : colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(width: 2),
-                        Icon(
-                          Icons.arrow_drop_down,
-                          size: 14,
-                          color: anyFilterActive
-                              ? colorScheme.onPrimaryContainer
-                              : colorScheme.onSurfaceVariant,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
+      trailing: [
+        ActionChip(
+          onPressed: showFilterSheet,
+          backgroundColor: anyFilterActive
+              ? colorScheme.primaryContainer
+              : colorScheme.surfaceContainerHighest,
+          side: BorderSide.none,
+          visualDensity: VisualDensity.compact,
+          labelStyle: TextStyle(color: labelColor),
+          label: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(tr('appName')),
+              Icon(Icons.arrow_drop_down, size: 16, color: labelColor),
+            ],
           ),
+        ),
+      ],
     );
   }
 
@@ -7013,12 +6972,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                                           .backButtonTooltip,
                                     )
                                   : null,
-                              title: _searchExpanded
-                                  ? ''
-                                  : (widget.onDemandOnlyList
-                                        ? tr('onDemandOnlyAppsTitle')
-                                        : currentFolderName ??
-                                              tr('appsString')),
+                              title: widget.onDemandOnlyList
+                                  ? tr('onDemandOnlyAppsTitle')
+                                  : currentFolderName ?? tr('appsString'),
                               // Not on TV: its app bar has Refresh, and a
                               // title button would be one more D-pad stop (D23).
                               onTitleTap: settingsProvider.isTV
@@ -7031,30 +6987,32 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                                   ? Theme.of(context).colorScheme.surface
                                         .withValues(alpha: 0.72)
                                   : null,
-                              actions: [
-                                if (settingsProvider.isTV && !_searchExpanded)
+                              searchExpanded: _searchExpanded,
+                              onSearchOpened: _searchFocusNode.requestFocus,
+                              searchButton: IconButton(
+                                icon: const Icon(Icons.search),
+                                tooltip: tr('search'),
+                                onPressed: () {
+                                  setState(() => _searchExpanded = true);
+                                },
+                              ),
+                              collapsedSearchActions: [
+                                if (settingsProvider.isTV)
                                   ..._tvAppBarActions(),
-                                if (!_searchExpanded)
-                                  IconButton(
-                                    icon: const Icon(Icons.history_rounded),
-                                    tooltip: tr('updateHistory'),
-                                    onPressed: () {
-                                      Navigator.push(
-                                        context,
-                                        slideUpPageRoute(
-                                          (_) => const UpdateHistoryPage(),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                if (!_searchExpanded)
-                                  IconButton(
-                                    icon: const Icon(Icons.search),
-                                    onPressed: () {
-                                      setState(() => _searchExpanded = true);
-                                      _searchFocusNode.requestFocus();
-                                    },
-                                  ),
+                                IconButton(
+                                  icon: const Icon(Icons.history_rounded),
+                                  tooltip: tr('updateHistory'),
+                                  onPressed: () {
+                                    Navigator.push(
+                                      context,
+                                      slideUpPageRoute(
+                                        (_) => const UpdateHistoryPage(),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
+                              actions: [
                                 if (effectiveGroupBy != AppsListGroupBy.none ||
                                     showUpdatesGroupSection ||
                                     showNeedsAttentionGroupSection) ...[
@@ -7091,16 +7049,13 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                               ],
                               // Always use the compact layout so the action icon
                               // and "Apps" title are always on the same toolbar row.
-                              searchWidget: _searchExpanded
-                                  ? _buildSearchBar(
-                                      colorScheme: Theme.of(context)
-                                          .colorScheme,
-                                      showFilterSheet: showFilterSheet,
-                                      neutralFilter: neutralFilter,
-                                      settingsProvider: settingsProvider,
-                                      focusNode: _searchFocusNode,
-                                    )
-                                  : const SizedBox.shrink(),
+                              searchWidget: _buildSearchBar(
+                                colorScheme: Theme.of(context).colorScheme,
+                                showFilterSheet: showFilterSheet,
+                                neutralFilter: neutralFilter,
+                                settingsProvider: settingsProvider,
+                                focusNode: _searchFocusNode,
+                              ),
                               bottom: filterChipsBar,
                             ),
                             ...getLoadingWidgets(),

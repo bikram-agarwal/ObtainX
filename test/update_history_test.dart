@@ -322,7 +322,10 @@ void main() {
         apps: const [],
       );
       expect(schemaWithout.toJson().containsKey('updateHistory'), isFalse);
-      expect(ExportSchema.fromJson(schemaWithout.toJson()).updateHistory, isNull);
+      expect(
+        ExportSchema.fromJson(schemaWithout.toJson()).updateHistory,
+        isNull,
+      );
     });
   });
 

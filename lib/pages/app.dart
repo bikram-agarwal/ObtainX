@@ -3178,9 +3178,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     final int historyRevision = context.select<UpdateHistoryProvider, int>(
       (UpdateHistoryProvider provider) => provider.revision,
     );
-    final UpdateHistoryProvider historyProvider = Provider.of<
-      UpdateHistoryProvider
-    >(context, listen: false);
+    final UpdateHistoryProvider historyProvider =
+        Provider.of<UpdateHistoryProvider>(context, listen: false);
     final ({String? title, String message})? persistentPageError = context
         .select<AppsProvider, ({String? title, String message})?>(
           (AppsProvider provider) => provider.appPageErrors[widget.appId],

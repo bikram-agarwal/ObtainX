@@ -536,9 +536,7 @@ class App {
           rawAdditionalSettings == null
           ? <String, dynamic>{}
           : rawAdditionalSettings is String
-          ? Map<String, dynamic>.from(
-              jsonDecode(rawAdditionalSettings) as Map,
-            )
+          ? Map<String, dynamic>.from(jsonDecode(rawAdditionalSettings) as Map)
           : Map<String, dynamic>.from(rawAdditionalSettings as Map);
       final dynamic rawOtherAssetUrls = json['otherAssetUrls'];
       final List<dynamic> decodedOtherAssetUrls = rawOtherAssetUrls == null

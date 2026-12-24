@@ -217,67 +217,76 @@ void main() {
   group('parseBackupContent accepts unencoded nested JSON fields', () {
     final provider = _ImportProvider();
 
-    test('imports third-party backups with additionalSettings as a JSON map', () {
-      final String komiStoreBackup = jsonEncode({
-        'apps': [
-          {
-            'id': 'com.android.vending',
-            'url': 'https://github.com/microg/GmsCore',
-            'author': 'microg',
-            'name': 'GmsCore',
-            'installedVersion': '1.0.0',
-            'latestVersion': 'v0.3.18.252432',
-            'preferredApkIndex': 0,
-            'pinned': false,
-            'categories': <String>[],
-            'additionalSettings': {
-              'apkFilterRegEx': r'com\.android\.vending-[A-Za-z0-9]+\.apk',
-              'invertAPKFilter': false,
-              'fallbackToOlderReleases': true,
-              'trackOnly': false,
-              'dontSortReleasesList': false,
+    test(
+      'imports third-party backups with additionalSettings as a JSON map',
+      () {
+        final String komiStoreBackup = jsonEncode({
+          'apps': [
+            {
+              'id': 'com.android.vending',
+              'url': 'https://github.com/microg/GmsCore',
+              'author': 'microg',
+              'name': 'GmsCore',
+              'installedVersion': '1.0.0',
+              'latestVersion': 'v0.3.18.252432',
+              'preferredApkIndex': 0,
+              'pinned': false,
+              'categories': <String>[],
+              'additionalSettings': {
+                'apkFilterRegEx': r'com\.android\.vending-[A-Za-z0-9]+\.apk',
+                'invertAPKFilter': false,
+                'fallbackToOlderReleases': true,
+                'trackOnly': false,
+                'dontSortReleasesList': false,
+              },
+              'overrideSource': 'GitHub',
             },
-            'overrideSource': 'GitHub',
-          },
-        ],
-        'overrideExportFormatVersion': 1,
-      });
+          ],
+          'overrideExportFormatVersion': 1,
+        });
 
-      final BackupContent content = provider.parseBackupContent(
-        komiStoreBackup,
-      );
-      expect(content.apps, hasLength(1));
-      final App imported = content.apps.single;
-      expect(imported.id, 'com.android.vending');
-      expect(
-        imported.additionalSettings['apkFilterRegEx'],
-        r'com\.android\.vending-[A-Za-z0-9]+\.apk',
-      );
-      expect(imported.additionalSettings['fallbackToOlderReleases'], isTrue);
-      expect(imported.additionalSettings['invertAPKFilter'], isFalse);
-      expect(imported.overrideSource, 'GitHub');
-    });
+        final BackupContent content = provider.parseBackupContent(
+          komiStoreBackup,
+        );
+        expect(content.apps, hasLength(1));
+        final App imported = content.apps.single;
+        expect(imported.id, 'com.android.vending');
+        expect(
+          imported.additionalSettings['apkFilterRegEx'],
+          r'com\.android\.vending-[A-Za-z0-9]+\.apk',
+        );
+        expect(imported.additionalSettings['fallbackToOlderReleases'], isTrue);
+        expect(imported.additionalSettings['invertAPKFilter'], isFalse);
+        expect(imported.overrideSource, 'GitHub');
+      },
+    );
 
-    test('round-trips App.toJson(encodeNested: false) through App.fromJson', () {
-      final App original = _app(
-        installedVersion: '1.0.0',
-        additionalSettings: const {
-          'apkFilterRegEx': 'arm64',
-          'fallbackToOlderReleases': true,
-        },
-      ).copyWith(
-        apkUrls: const [MapEntry('app-arm64.apk', 'https://example.com/a.apk')],
-        otherAssetUrls: const [
-          MapEntry('checksums.txt', 'https://example.com/c.txt'),
-        ],
-      );
+    test(
+      'round-trips App.toJson(encodeNested: false) through App.fromJson',
+      () {
+        final App original =
+            _app(
+              installedVersion: '1.0.0',
+              additionalSettings: const {
+                'apkFilterRegEx': 'arm64',
+                'fallbackToOlderReleases': true,
+              },
+            ).copyWith(
+              apkUrls: const [
+                MapEntry('app-arm64.apk', 'https://example.com/a.apk'),
+              ],
+              otherAssetUrls: const [
+                MapEntry('checksums.txt', 'https://example.com/c.txt'),
+              ],
+            );
 
-      final App restored = App.fromJson(original.toJson(encodeNested: false));
-      expect(restored.id, original.id);
-      expect(restored.additionalSettings['apkFilterRegEx'], 'arm64');
-      expect(restored.additionalSettings['fallbackToOlderReleases'], isTrue);
-      expect(restored.apkUrls.single.key, 'app-arm64.apk');
-      expect(restored.otherAssetUrls.single.key, 'checksums.txt');
-    });
+        final App restored = App.fromJson(original.toJson(encodeNested: false));
+        expect(restored.id, original.id);
+        expect(restored.additionalSettings['apkFilterRegEx'], 'arm64');
+        expect(restored.additionalSettings['fallbackToOlderReleases'], isTrue);
+        expect(restored.apkUrls.single.key, 'app-arm64.apk');
+        expect(restored.otherAssetUrls.single.key, 'checksums.txt');
+      },
+    );
   });
 }

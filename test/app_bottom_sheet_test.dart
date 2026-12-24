@@ -412,7 +412,9 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(
           sheet.bottom - lastItem.bottom,
-          greaterThanOrEqualTo(toLogical(threeButtonNavBarPhysical) + 20 - epsilon),
+          greaterThanOrEqualTo(
+            toLogical(threeButtonNavBarPhysical) + 20 - epsilon,
+          ),
         );
       });
     }

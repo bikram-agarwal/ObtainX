@@ -141,9 +141,7 @@ class UpdateHistoryEntry {
       id: map['_id'] as int?,
       packageId: map['package_id']?.toString() ?? '',
       listingKey:
-          map['listing_key']?.toString() ??
-          map['package_id']?.toString() ??
-          '',
+          map['listing_key']?.toString() ?? map['package_id']?.toString() ?? '',
       appName: map['app_name']?.toString() ?? '',
       previousVersion: map['previous_version'] as String?,
       newVersion: map['new_version']?.toString() ?? '',
@@ -199,7 +197,8 @@ class UpdateHistoryEntry {
     final String rawAppName = raw['appName'] is String
         ? (raw['appName'] as String).trim()
         : '';
-    final String? prevVersion = raw['previousVersion'] is String &&
+    final String? prevVersion =
+        raw['previousVersion'] is String &&
             (raw['previousVersion'] as String).trim().isNotEmpty
         ? (raw['previousVersion'] as String).trim()
         : null;
@@ -234,10 +233,7 @@ class UpdateHistoryProvider extends ChangeNotifier {
   Future<Database>? _dbFuture;
   int _revision = 0;
 
-  UpdateHistoryProvider({
-    this.dbPath = updateHistoryDbName,
-    this.factory,
-  });
+  UpdateHistoryProvider({this.dbPath = updateHistoryDbName, this.factory});
 
   /// Increments whenever entries are added, imported, or cleared.
   int get revision => _revision;
