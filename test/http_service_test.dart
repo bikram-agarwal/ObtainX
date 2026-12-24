@@ -9,6 +9,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -400,5 +401,85 @@ void main() {
       isFalse,
     );
     HttpService.setDefaultCertificatePinning(false);
+  });
+
+  group('HttpService user CA store', () {
+    late Directory tempDir;
+    late Uint8List samplePem;
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp('obtainx_user_ca_test_');
+      samplePem = await File('assets/ca-certs/isrg-root-x1.crt').readAsBytes();
+    });
+
+    tearDown(() async {
+      await HttpService.configureUserCaStore(
+        enabled: false,
+        cacheDirPath: tempDir.path,
+      );
+      if (tempDir.existsSync()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    test('loads user CAs, caches them, and clears cleanly on disable', () async {
+      await HttpService.configureUserCaStore(
+        enabled: true,
+        cacheDirPath: tempDir.path,
+        loadUserCaPem: () async => samplePem,
+      );
+      final File cacheFile = File(
+        '${tempDir.path}/${HttpService.userCaCacheFileName}',
+      );
+      expect(HttpService.defaultUseAndroidCertStore, isTrue);
+      expect(HttpService.hasLoadedUserCaContext, isTrue);
+      expect(cacheFile.existsSync(), isTrue);
+      expect(await cacheFile.readAsBytes(), samplePem);
+
+      await HttpService.configureUserCaStore(
+        enabled: false,
+        cacheDirPath: tempDir.path,
+      );
+      expect(HttpService.defaultUseAndroidCertStore, isFalse);
+      expect(HttpService.hasLoadedUserCaContext, isFalse);
+      expect(cacheFile.existsSync(), isFalse);
+    });
+
+    test('falls back to cached PEM when platform channel is unavailable', () async {
+      final File cacheFile = File(
+        '${tempDir.path}/${HttpService.userCaCacheFileName}',
+      );
+      await cacheFile.writeAsBytes(samplePem, flush: true);
+
+      await HttpService.configureUserCaStore(
+        enabled: true,
+        cacheDirPath: tempDir.path,
+        loadUserCaPem: () async => null,
+      );
+      expect(HttpService.defaultUseAndroidCertStore, isTrue);
+      expect(HttpService.hasLoadedUserCaContext, isTrue);
+    });
+
+    test('handles empty store and malformed PEM gracefully', () async {
+      final File cacheFile = File(
+        '${tempDir.path}/${HttpService.userCaCacheFileName}',
+      );
+      await cacheFile.writeAsBytes(samplePem, flush: true);
+
+      await HttpService.configureUserCaStore(
+        enabled: true,
+        cacheDirPath: tempDir.path,
+        loadUserCaPem: () async => Uint8List(0),
+      );
+      expect(HttpService.hasLoadedUserCaContext, isFalse);
+      expect(cacheFile.existsSync(), isFalse);
+
+      await HttpService.configureUserCaStore(
+        enabled: true,
+        cacheDirPath: tempDir.path,
+        loadUserCaPem: () async => Uint8List.fromList(utf8.encode('not a pem')),
+      );
+      expect(HttpService.hasLoadedUserCaContext, isFalse);
+    });
   });
 }
