@@ -60,12 +60,14 @@ class BackupContent {
   /// The category colors the backup carries, from either place it can hold
   /// them ([categoryColorsFromBackup]).
   final Map<String, int>? categoryColors;
+  final List<Map<String, dynamic>>? updateHistory;
   final ExportSchema? schema;
 
   const BackupContent({
     required this.apps,
     this.settingsMap,
     this.categoryColors,
+    this.updateHistory,
     this.schema,
   });
 }
@@ -375,6 +377,7 @@ extension AppsProviderImportExport on AppsProvider {
     List<String>? appIds,
     int? overrideExportSettings,
     SettingsProvider? sp,
+    List<Map<String, dynamic>>? updateHistory,
   }) {
     // Build from the caller-provided provider (the UI's instance) rather than
     // the extension getter, so the export reflects the intended settings
@@ -459,6 +462,7 @@ extension AppsProviderImportExport on AppsProvider {
         colors: settingsProvider.categories,
         appJsons: appList,
       ),
+      updateHistory: updateHistory,
     );
     return schema.toJson();
   }
@@ -546,8 +550,11 @@ extension AppsProviderImportExport on AppsProvider {
     }
     String? returnPath;
     if (!pickOnly) {
+      final List<Map<String, dynamic>> historyJson = await updateHistory
+          .exportToJson();
       final Map<String, dynamic> finalExport = generateExportJSON(
         sp: settingsProvider,
+        updateHistory: historyJson,
       );
       final bytes = await encodeJsonBytesOffIsolate(
         finalExport,
@@ -640,6 +647,14 @@ extension AppsProviderImportExport on AppsProvider {
       sharedSettings,
       settingsObtainXOverlay,
     );
+    final List<Map<String, dynamic>>? updateHistoryEntries = hasSchemaVersion
+        ? schema!.updateHistory
+        : (decodedJSON is Map && decodedJSON['updateHistory'] is List
+              ? (decodedJSON['updateHistory'] as List)
+                    .whereType<Map>()
+                    .map((Map e) => Map<String, dynamic>.from(e))
+                    .toList()
+              : null);
     return BackupContent(
       apps: appsWithImportedShizukuBackend(importedApps, settingsMap),
       settingsMap: settingsMap,
@@ -647,6 +662,7 @@ extension AppsProviderImportExport on AppsProvider {
         hexColors: schema?.categoryColors,
         settingsMap: settingsMap,
       ),
+      updateHistory: updateHistoryEntries,
       schema: schema,
     );
   }
@@ -739,6 +755,24 @@ extension AppsProviderImportExport on AppsProvider {
     );
     if (!mapEquals(importedCategories, currentCategories)) {
       settingsProvider.setCategories(importedCategories, appsProvider: this);
+    }
+    if (replaceExisting) {
+      await updateHistory.clear();
+    }
+    final List<Map<String, dynamic>>? backupHistory =
+        backupContent.updateHistory;
+    if (backupHistory != null && backupHistory.isNotEmpty) {
+      final List<Map<String, dynamic>> filteredHistory = selectedAppIds == null
+          ? backupHistory
+          : backupHistory
+                .where(
+                  (Map<String, dynamic> entry) =>
+                      selectedAppIds.contains(entry['packageId']?.toString()),
+                )
+                .toList();
+      if (filteredHistory.isNotEmpty) {
+        await updateHistory.importFromJson(filteredHistory);
+      }
     }
     return MapEntry<List<App>, bool>(importedApps, hasSettings);
   }
@@ -1145,6 +1179,7 @@ class ExportSchema {
   final Map<String, dynamic>? settings;
   final Map<String, dynamic>? settingsObtainX;
   final Map<String, String>? categoryColors;
+  final List<Map<String, dynamic>>? updateHistory;
 
   ExportSchema({
     required this.schemaVersion,
@@ -1154,6 +1189,7 @@ class ExportSchema {
     this.settings,
     this.settingsObtainX,
     this.categoryColors,
+    this.updateHistory,
   });
 
   factory ExportSchema.fromJson(Map<String, dynamic> json) {
@@ -1183,6 +1219,10 @@ class ExportSchema {
       categoryColors: (json['categoryColors'] as Map?)?.map(
         (k, v) => MapEntry(k.toString(), v.toString()),
       ),
+      updateHistory: (json['updateHistory'] as List<dynamic>?)
+          ?.whereType<Map>()
+          .map((Map e) => Map<String, dynamic>.from(e))
+          .toList(),
     );
   }
 
@@ -1199,6 +1239,9 @@ class ExportSchema {
     }
     if (categoryColors != null && categoryColors!.isNotEmpty) {
       json['categoryColors'] = categoryColors;
+    }
+    if (updateHistory != null && updateHistory!.isNotEmpty) {
+      json['updateHistory'] = updateHistory;
     }
     return json;
   }

@@ -34,6 +34,7 @@ import 'package:obtainium/providers/logs_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/providers/virustotal_provider.dart';
 import 'package:obtainium/services/app_update_coordinator.dart';
 import 'package:obtainium/services/artifact_file_work.dart';
@@ -590,6 +591,83 @@ extension AppsProviderInstall on AppsProvider {
     return updated;
   }
 
+  /// Records a confirmed APK installation/update/downgrade in update history.
+  Future<void> recordInstallHistoryEntry({
+    required App appBeforeInstall,
+    required App appAfterInstall,
+    required PackageInfo packageInfo,
+    InstallReleaseSnapshot? release,
+    bool? isBackgroundOverride,
+    int? previousVersionCodeOverride,
+  }) async {
+    final String? previousVersion =
+        release?.previousVersion ?? appBeforeInstall.installedVersion;
+    final Object? observedPrevCode =
+        appBeforeInstall.additionalSettings[observedVersionCodeKey];
+    final int? previousVersionCode =
+        previousVersionCodeOverride ??
+        release?.previousVersionCode ??
+        (observedPrevCode is int ? observedPrevCode : null);
+    final String newVersion =
+        appAfterInstall.installedVersion ??
+        release?.version ??
+        packageInfo.versionName ??
+        packageInfo.versionCode?.toString() ??
+        '';
+    if (newVersion.isEmpty) return;
+    final int? newVersionCode = packageInfo.versionCode ?? release?.versionCode;
+    final bool isBackground =
+        isBackgroundOverride ?? release?.isBackground ?? false;
+    final UpdateHistoryEventType eventType = classifyUpdateHistoryEventType(
+      isTrackOnly: false,
+      previousVersion: previousVersion,
+      newVersion: newVersion,
+      previousVersionCode: previousVersionCode,
+      newVersionCode: newVersionCode,
+    );
+    await updateHistory.record(
+      UpdateHistoryEntry(
+        packageId: appAfterInstall.id,
+        listingKey: appAfterInstall.listingKey,
+        appName: appAfterInstall.finalName,
+        previousVersion: previousVersion,
+        newVersion: newVersion,
+        previousVersionCode: previousVersionCode,
+        newVersionCode: newVersionCode,
+        eventType: eventType,
+        trigger: isBackground
+            ? UpdateHistoryTrigger.background
+            : UpdateHistoryTrigger.manual,
+        installedAt: resolveInstallTimestamp(packageInfo.lastUpdateTime),
+      ),
+    );
+  }
+
+  /// Records a user/background track-only mark in update history.
+  Future<void> recordTrackOnlyHistoryEntry({
+    required App appBefore,
+    required App appAfter,
+    bool isBackground = false,
+  }) async {
+    final String newVersion =
+        appAfter.installedVersion ?? appAfter.latestVersion;
+    if (newVersion.isEmpty) return;
+    await updateHistory.record(
+      UpdateHistoryEntry(
+        packageId: appAfter.id,
+        listingKey: appAfter.listingKey,
+        appName: appAfter.finalName,
+        previousVersion: appBefore.installedVersion,
+        newVersion: newVersion,
+        eventType: UpdateHistoryEventType.trackOnly,
+        trigger: isBackground
+            ? UpdateHistoryTrigger.background
+            : UpdateHistoryTrigger.manual,
+        installedAt: DateTime.now(),
+      ),
+    );
+  }
+
   /// See [listenForThirdPartyInstallResults].
   Future<void> recordThirdPartyInstallBroadcast(String packageName) async {
     // Checked before the platform query: this now runs for every package change
@@ -606,15 +684,33 @@ extension AppsProviderInstall on AppsProvider {
       if (entry.downloadProgress == _awaitingThirdPartyInstallSentinel) {
         entry.downloadProgress = null;
       }
-      final pending =
+      final App appBefore = entry.app;
+      final InstallReleaseSnapshot? pendingFromKey =
           InstallReleaseSnapshot.fromJson(
             entry.app.additionalSettings[pendingInstallReleaseKey],
-          ) ??
+          );
+      final pending =
+          pendingFromKey ??
           InstallReleaseSnapshot.fromJson(
             entry.app.additionalSettings[confirmedInstallReleaseKey],
           );
       entry.app = recordConfirmedInstall(entry.app, pending, installedInfo);
       updatedApps.add(entry.app);
+      // Only record history for listings with an ObtainX-initiated pending
+      // install that matches the package that actually landed (ignores
+      // external Play Store / sideload updates).
+      if (pendingFromKey != null &&
+          pendingFromKey.belongsTo(appBefore) &&
+          pendingFromKey.matchesPackage(installedInfo)) {
+        unawaited(
+          recordInstallHistoryEntry(
+            appBeforeInstall: appBefore,
+            appAfterInstall: entry.app,
+            packageInfo: installedInfo,
+            release: pendingFromKey,
+          ),
+        );
+      }
     }
     await saveApps(updatedApps, attemptToCorrectInstallStatus: false);
   }
@@ -1029,7 +1125,10 @@ extension AppsProviderInstall on AppsProvider {
         app = app.copyWith(preferredApkIndex: app.apkUrls.length - 1);
       }
       if (app.preferredApkIndex < 0) app = app.copyWith(preferredApkIndex: 0);
-      final downloadRelease = InstallReleaseSnapshot.fromApp(app);
+      final downloadRelease = InstallReleaseSnapshot.fromApp(
+        app,
+        isBackground: !allowUserInteraction,
+      );
       if (apps[app.listingKey] != null) apps[app.listingKey]!.app = app;
       final AppSource source = SourceProvider().getSource(
         app.url,
@@ -1687,6 +1786,7 @@ extension AppsProviderInstall on AppsProvider {
           }
           if (result.isSuccess) {
             somethingInstalled = true;
+            final App? appBefore = apps[dir.appId]?.app;
             final List<App> appsToSave =
                 recordConfirmedInstallForPackageListings(
                   installedListingKey: dir.appId,
@@ -1694,6 +1794,18 @@ extension AppsProviderInstall on AppsProvider {
                   packageInfo: packageInfo,
                 );
             await saveApps(appsToSave, attemptToCorrectInstallStatus: false);
+            if (appBefore != null && appsToSave.isNotEmpty) {
+              final PackageInfo liveInfo =
+                  await getInstalledInfo(packageId) ?? packageInfo;
+              unawaited(
+                recordInstallHistoryEntry(
+                  appBeforeInstall: appBefore,
+                  appAfterInstall: appsToSave.first,
+                  packageInfo: liveInfo,
+                  release: release,
+                ),
+              );
+            }
           }
           unawaited(_disposeDownloadedBundle(dir, somethingInstalled));
         } catch (e) {
@@ -1955,6 +2067,7 @@ extension AppsProviderInstall on AppsProvider {
     if (result.isHandedOff) {
       _awaitThirdPartyInstallConfirmation(file.appId);
     }
+    final App? appBeforeInstall = apps[file.appId]?.app;
     if (installed) {
       apps[file.appId]!.app = recordConfirmedInstall(
         apps[file.appId]!.app,
@@ -2007,6 +2120,19 @@ extension AppsProviderInstall on AppsProvider {
         packageInfo: newInfo,
       );
       await saveApps(appsToSave, attemptToCorrectInstallStatus: false);
+      if (appBeforeInstall != null && appsToSave.isNotEmpty) {
+        final PackageInfo liveInfo =
+            await getInstalledInfo(packageId) ?? newInfo;
+        unawaited(
+          recordInstallHistoryEntry(
+            appBeforeInstall: appBeforeInstall,
+            appAfterInstall: appsToSave.first,
+            packageInfo: liveInfo,
+            release: installedRelease,
+            previousVersionCodeOverride: oldVersionCode,
+          ),
+        );
+      }
     } else {
       await saveApps([
         apps[file.appId]!.app,
@@ -2383,23 +2509,37 @@ extension AppsProviderInstall on AppsProvider {
       // and correction would otherwise wipe the version right back out within this
       // same save for any track-only app whose package is absent from the device.
       if (trackOnlyAppsToUpdate.isNotEmpty) {
+        final List<({App before, App after})> trackOnlyPairs =
+            <({App before, App after})>[];
+        final List<App> updatedTrackOnlyApps = trackOnlyAppsToUpdate.map((e) {
+          final App before = apps[e]!.app;
+          var a = acknowledgeSourceRelease(before);
+          a = a.copyWith(
+            additionalSettings:
+                Map<String, dynamic>.from(a.additionalSettings)
+                  ..[trackOnlyUserMarkedInstalledKey] = true
+                  ..['trackOnlyUndeterminedInstalledVersion'] = false
+                  // Retire the legacy 2.9.7 reset sentinel, as the mass-mark action
+                  // does: its migration restores the device version (null here) and
+                  // would undo this mark on the next reconcile.
+                  ..remove(installStatusResetKey),
+          );
+          trackOnlyPairs.add((before: before, after: a));
+          return a;
+        }).toList();
         await saveApps(
-          trackOnlyAppsToUpdate.map((e) {
-            var a = acknowledgeSourceRelease(apps[e]!.app);
-            a = a.copyWith(
-              additionalSettings:
-                  Map<String, dynamic>.from(a.additionalSettings)
-                    ..[trackOnlyUserMarkedInstalledKey] = true
-                    ..['trackOnlyUndeterminedInstalledVersion'] = false
-                    // Retire the legacy 2.9.7 reset sentinel, as the mass-mark action
-                    // does: its migration restores the device version (null here) and
-                    // would undo this mark on the next reconcile.
-                    ..remove(installStatusResetKey),
-            );
-            return a;
-          }).toList(),
+          updatedTrackOnlyApps,
           attemptToCorrectInstallStatus: false,
         );
+        for (final pair in trackOnlyPairs) {
+          unawaited(
+            recordTrackOnlyHistoryEntry(
+              appBefore: pair.before,
+              appAfter: pair.after,
+              isBackground: !allowUserInteraction,
+            ),
+          );
+        }
         updateCoordinator.releaseApps(trackOnlyAppsToUpdate);
         notify();
       }

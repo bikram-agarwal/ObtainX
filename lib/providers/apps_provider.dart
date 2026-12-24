@@ -25,6 +25,7 @@ import 'package:obtainium/http/obtainx_user_agent.dart';
 import 'package:obtainium/http/response_bytes.dart';
 import 'package:obtainium/services/app_check_store.dart';
 import 'package:obtainium/providers/logs_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:path_provider/path_provider.dart';
@@ -1520,6 +1521,7 @@ class AppsProvider with ChangeNotifier {
   /// Stops the running update check, if any. See [updateCheckCancellation].
   void cancelUpdateCheck() => updateCheckCancellation?.cancel();
   LogsProvider logs = LogsProvider();
+  late final UpdateHistoryProvider updateHistory;
 
   int _cachedPendingUpdateCount = 0;
   bool _pendingUpdateCountDirty = true;
@@ -1829,6 +1831,7 @@ class AppsProvider with ChangeNotifier {
     bool isBg = false,
     SettingsProvider? settingsProvider,
     LogsProvider? logsProvider,
+    UpdateHistoryProvider? updateHistoryProvider,
   }) {
     _isBg = isBg;
     this.settingsProvider = settingsProvider ?? SettingsProvider();
@@ -1836,6 +1839,7 @@ class AppsProvider with ChangeNotifier {
         this.settingsProvider.treatNewAssetSameVersionAsUpdate;
     this.settingsProvider.addListener(_onSettingsProviderChanged);
     logs = logsProvider ?? LogsProvider();
+    updateHistory = updateHistoryProvider ?? UpdateHistoryProvider();
     // Subscribe to changes in the app foreground status
     foregroundStream = FGBGEvents.instance.stream.asBroadcastStream();
     foregroundSubscription = foregroundStream?.listen((event) async {
@@ -2606,6 +2610,7 @@ Future<void> _bgUpdateCheckBody(
   // each engine has a connection of its own (see [AppCheckStore]): a shared
   // one closed the UI isolate's too (#317).
   await appsProvider.appCheckStore?.close();
+  await appsProvider.updateHistory.close();
   unawaited(bgLogs.add('BG task completed $taskId.'));
   AppsProvider._eventsController.add(null);
 }

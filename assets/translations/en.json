@@ -1065,5 +1065,22 @@
     "version_selected_apk_code_older_detail": "A newer versionCode is available for this version",
     "version_selected_apk_code_newer_detail": "The installed build has a newer versionCode",
     "githubUserNotFound": "GitHub user \"{}\" not found",
-    "githubStarListsPatHint": "Add a GitHub PAT in Settings to filter by Star Lists:\n• Any user: Loads their public Star Lists.\n• Your username: Also includes private lists (if token permissions allow)."
+    "githubStarListsPatHint": "Add a GitHub PAT in Settings to filter by Star Lists:\n• Any user: Loads their public Star Lists.\n• Your username: Also includes private lists (if token permissions allow).",
+    "clear": "Clear",
+    "updateHistory": "Update history",
+    "updateHistoryToday": "Today",
+    "updateHistoryYesterday": "Yesterday",
+    "updateHistoryManual": "Manual",
+    "updateHistoryAutomatic": "Automatic",
+    "updateHistoryTypeInstall": "Install",
+    "updateHistoryTypeUpdate": "Update",
+    "updateHistoryTypeDowngrade": "Downgrade",
+    "updateHistoryTypeTrackOnly": "Track-only",
+    "searchUpdateHistory": "Search update history",
+    "updateHistoryEmpty": "No update history yet",
+    "updateHistoryNoMatchingEntries": "No matching history entries",
+    "clearUpdateHistory": "Clear update history",
+    "clearUpdateHistoryConfirm": "Clear all recorded update history? This cannot be undone.",
+    "clearUpdateHistoryForAppConfirm": "Clear all recorded update history for {}? This cannot be undone.",
+    "updateHistoryCleared": "Update history cleared"
 }

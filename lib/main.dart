@@ -23,6 +23,7 @@ import 'package:obtainium/theme/app_switch_theme.dart';
 import 'package:obtainium/theme.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/logs_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
@@ -340,12 +341,17 @@ void main() async {
   // frame and left the home list stuck behind a spinner). Settings are already
   // initialized above, so the ctor's initializeSettings() call hits its fast
   // path (no duplicate migrations / native lookups).
-  final appsProvider = AppsProvider(settingsProvider: settingsProvider);
+  final updateHistoryProvider = UpdateHistoryProvider();
+  final appsProvider = AppsProvider(
+    settingsProvider: settingsProvider,
+    updateHistoryProvider: updateHistoryProvider,
+  );
   runApp(
     MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: appsProvider),
         ChangeNotifierProvider.value(value: settingsProvider),
+        ChangeNotifierProvider.value(value: updateHistoryProvider),
         Provider(create: (context) => np),
         Provider(create: (context) => LogsProvider()),
       ],

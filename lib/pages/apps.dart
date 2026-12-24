@@ -1,6 +1,7 @@
 import 'dart:async' show Timer, unawaited;
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' show FlutterView;
 
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
@@ -51,6 +52,7 @@ import 'package:obtainium/pages/app.dart';
 import 'package:obtainium/pages/home.dart';
 import 'package:obtainium/pages/settings.dart';
 import 'package:obtainium/pages/update_health.dart';
+import 'package:obtainium/pages/update_history.dart';
 import 'package:obtainium/folders/app_folder.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/logs_provider.dart';
@@ -3093,7 +3095,7 @@ class _ScrollLinkedAppFooterState extends State<_ScrollLinkedAppFooter> {
 // Reserved settings key for the On-Demand Only page's per-view options.
 const String _onDemandViewSettingsId = '__on_demand_only__';
 
-class AppsPageState extends State<AppsPage> {
+class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
   GlobalKey<NavigatorState>? detailsNavKey;
   String? _detailsNavKeyAppId;
   bool _openSelectedInEditMode = false;
@@ -3598,6 +3600,8 @@ class AppsPageState extends State<AppsPage> {
 
   /// Whether the search bar is currently expanded.
   bool _searchExpanded = false;
+  bool _keyboardVisibleDuringSearch = false;
+  bool _dismissedKeyboardByTapOutside = false;
 
   /// The currently selected app's ID for split-pane layout.
   String? selectedAppId;
@@ -3730,18 +3734,47 @@ class AppsPageState extends State<AppsPage> {
       }
     });
     _searchFocusNode.addListener(() {
-      if (!_searchFocusNode.hasFocus &&
-          _searchController.text.isEmpty &&
-          _searchExpanded) {
+      if (_searchFocusNode.hasFocus) {
+        _dismissedKeyboardByTapOutside = false;
+      } else if (_searchController.text.isEmpty && _searchExpanded) {
         setState(() {
           _searchExpanded = false;
+          _keyboardVisibleDuringSearch = false;
+          _dismissedKeyboardByTapOutside = false;
         });
       }
     });
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (!mounted || !_searchExpanded) return;
+    final FlutterView? view =
+        WidgetsBinding.instance.platformDispatcher.implicitView;
+    final double bottomInset = view?.viewInsets.bottom ?? 0;
+    if (bottomInset > 0) {
+      _keyboardVisibleDuringSearch = true;
+    } else if (_keyboardVisibleDuringSearch) {
+      _keyboardVisibleDuringSearch = false;
+      // When the keyboard is dismissed via system back (not by tapping outside
+      // to browse results), close the search bar in the same single swipe.
+      if (!_dismissedKeyboardByTapOutside ||
+          _searchController.text.trim().isEmpty) {
+        _searchFocusNode.unfocus();
+        setState(() {
+          _searchExpanded = false;
+          _searchController.clear();
+          _dismissedKeyboardByTapOutside = false;
+        });
+      }
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _deferredStoreScanTimer?.cancel();
     _storeScanGeneration++;
     scrollController.dispose();
@@ -3776,7 +3809,10 @@ class AppsPageState extends State<AppsPage> {
       // raw pointer-down regardless of whether a child consumes the tap, so it
       // covers list rows, folder headers, filter chips — every interaction.
       onTapOutside: (_) {
-        if (focusNode.hasFocus) focusNode.unfocus();
+        if (focusNode.hasFocus) {
+          _dismissedKeyboardByTapOutside = true;
+          focusNode.unfocus();
+        }
       },
       decoration:
           appPageOutlinedInputDecoration(
@@ -5950,6 +5986,14 @@ class AppsPageState extends State<AppsPage> {
                           )..remove(installStatusResetKey),
                         );
                       }
+                      if (isTrackOnly) {
+                        unawaited(
+                          appsProvider.recordTrackOnlyHistoryEntry(
+                            appBefore: appToUpdate,
+                            appAfter: appToMark,
+                          ),
+                        );
+                      }
                       return appToMark;
                     }).toList(),
                     attemptToCorrectInstallStatus: false,
@@ -6990,6 +7034,19 @@ class AppsPageState extends State<AppsPage> {
                               actions: [
                                 if (settingsProvider.isTV && !_searchExpanded)
                                   ..._tvAppBarActions(),
+                                if (!_searchExpanded)
+                                  IconButton(
+                                    icon: const Icon(Icons.history_rounded),
+                                    tooltip: tr('updateHistory'),
+                                    onPressed: () {
+                                      Navigator.push(
+                                        context,
+                                        slideUpPageRoute(
+                                          (_) => const UpdateHistoryPage(),
+                                        ),
+                                      );
+                                    },
+                                  ),
                                 if (!_searchExpanded)
                                   IconButton(
                                     icon: const Icon(Icons.search),

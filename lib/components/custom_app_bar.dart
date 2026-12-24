@@ -13,6 +13,7 @@ class CustomAppBar extends StatefulWidget {
     this.actions,
     this.bottom,
     this.searchWidget,
+    this.compact = false,
     this.titleStyle,
     this.matchGradientBackground = false,
     this.progressiveBlurOverlayColor,
@@ -34,6 +35,10 @@ class CustomAppBar extends StatefulWidget {
   /// row. The title and search field use the same bounded slot, with the caller
   /// showing one at a time, while [actions] remain fixed at the end.
   final Widget? searchWidget;
+
+  /// Uses the compact inline toolbar layout (title aligned with [leading] and
+  /// [actions]) even when [searchWidget] is null.
+  final bool compact;
 
   /// Optional style override for the compact layout title.
   final TextStyle? titleStyle;
@@ -189,7 +194,7 @@ class _CustomAppBarState extends State<CustomAppBar> {
     final bool transparentAppBar =
         blurEnabled || widget.matchGradientBackground;
 
-    if (widget.searchWidget != null) {
+    if (widget.compact || widget.searchWidget != null) {
       // Compact layout - draw the header background as flexibleSpace so the
       // toolbar title/actions render on top of it, not behind it.
       return SliverAppBar(
@@ -229,7 +234,7 @@ class _CustomAppBarState extends State<CustomAppBar> {
                   ),
                 ),
                 const SizedBox(width: 10),
-              ] else
+              ] else if (widget.searchWidget != null)
                 Expanded(child: widget.searchWidget!),
             ],
           ),

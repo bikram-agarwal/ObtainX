@@ -7,6 +7,7 @@ import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/utils/update_health.dart' show updateHealthSectionKey;
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
+import 'package:obtainium/components/ui_widgets.dart' show AppPageFab;
 import 'package:obtainium/components/version_regex_assist_dialog.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/providers/apps_provider.dart';
@@ -745,7 +746,7 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
                   child: const Icon(Icons.close),
                 ),
                 const SizedBox(height: 12),
-                FloatingActionButton(
+                AppPageFab(
                   heroTag: 'additional_options_save',
                   tooltip: tr('continue'),
                   backgroundColor: canSave ? null : disabledSaveFabColor,
@@ -753,6 +754,7 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
                       ? null
                       : colorScheme.onSurface.withValues(alpha: 0.48),
                   elevation: canSave ? null : 0,
+                  includeBottomClearance: false,
                   onPressed: canSave ? _onSave : null,
                   child: _saving
                       ? Builder(
