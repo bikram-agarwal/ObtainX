@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:obtainium/app_distribution.dart';
 import 'package:obtainium/app_ui_scaling.dart';
 import 'package:obtainium/components/legacy_material_bridge.dart';
-import 'package:obtainium/components/ui_widgets.dart'
+import 'package:obtainium/components/tv_focus.dart'
     show TvFocusHighlight, TvPopupFocusObserver;
 import 'package:obtainium/pages/home.dart';
 import 'package:obtainium/custom_errors.dart' show setAppLocale;

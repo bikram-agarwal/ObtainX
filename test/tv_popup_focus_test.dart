@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:obtainium/components/ui_widgets.dart' show TvPopupFocusObserver;
+import 'package:obtainium/components/tv_focus.dart' show TvPopupFocusObserver;
 
 /// D23: on TV a dialog that opens with nothing focused gets its first control
 /// focused, which for a confirmation is the safe option (Cancel comes first).

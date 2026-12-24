@@ -1,20 +1,10 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:obtainium/components/generated_form_renderer.dart'
-    show TvTextFieldFocus;
-import 'package:obtainium/components/ui_widgets.dart';
+import 'package:obtainium/components/tv_focus.dart';
+import 'package:obtainium/components/ui_widgets.dart' show unfocusTextInput;
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:provider/provider.dart';
-
-class _FakeSettings extends SettingsProvider {
-  _FakeSettings(this._isTV);
-
-  final bool _isTV;
-
-  @override
-  bool get isTV => _isTV;
-}
 
 /// The ring painter's current target, or null when no ring is drawn.
 Rect? _ring(WidgetTester tester) {
@@ -40,13 +30,15 @@ void main() {
     required bool isTV,
     required Widget body,
     Widget? floatingActionButton,
+    TextDirection textDirection = TextDirection.ltr,
   }) async {
     await tester.pumpWidget(
       ChangeNotifierProvider<SettingsProvider>.value(
-        value: _FakeSettings(isTV),
+        value: SettingsProvider()..isTV = isTV,
         child: MaterialApp(
-          builder: (BuildContext context, Widget? child) =>
-              TvFocusHighlight(child: child!),
+          builder: (BuildContext context, Widget? child) => TvFocusHighlight(
+            child: Directionality(textDirection: textDirection, child: child!),
+          ),
           home: Scaffold(
             body: body,
             floatingActionButton: floatingActionButton,
@@ -279,6 +271,301 @@ void main() {
     expect(save.hasFocus, isTrue);
   });
 
+  testWidgets('right skips floating buttons when something is on the row', (
+    tester,
+  ) async {
+    final FocusNode save = FocusNode();
+    final FocusNode start = FocusNode();
+    final FocusNode end = FocusNode();
+    addTearDown(save.dispose);
+    addTearDown(start.dispose);
+    addTearDown(end.dispose);
+    await pumpPage(
+      tester,
+      isTV: true,
+      body: Row(
+        children: [
+          TextButton(
+            focusNode: start,
+            onPressed: () {},
+            child: const Text('start'),
+          ),
+          TextButton(
+            focusNode: end,
+            onPressed: () {},
+            child: const Text('end'),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        focusNode: save,
+        onPressed: () {},
+        child: const Icon(Icons.save_rounded),
+      ),
+    );
+    start.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(end.hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(save.hasFocus, isTrue);
+  });
+
+  testWidgets('right ignores a floating button at the other side', (
+    tester,
+  ) async {
+    final FocusNode updateAll = FocusNode();
+    final FocusNode options = FocusNode();
+    addTearDown(updateAll.dispose);
+    addTearDown(options.dispose);
+    await pumpPage(
+      tester,
+      isTV: true,
+      body: Stack(
+        children: [
+          buttons(),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                FloatingActionButton.small(
+                  heroTag: 'all',
+                  focusNode: updateAll,
+                  onPressed: () {},
+                ),
+                FloatingActionButton.small(
+                  heroTag: 'options',
+                  focusNode: options,
+                  onPressed: () {},
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(updateAll.hasFocus, isFalse);
+    expect(options.hasFocus, isTrue);
+  });
+
+  testWidgets('left goes to the floating button in right-to-left', (
+    tester,
+  ) async {
+    final FocusNode save = FocusNode();
+    addTearDown(save.dispose);
+    await pumpPage(
+      tester,
+      isTV: true,
+      textDirection: TextDirection.rtl,
+      body: buttons(),
+      floatingActionButton: FloatingActionButton(
+        focusNode: save,
+        onPressed: () {},
+        child: const Icon(Icons.save_rounded),
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(save.hasFocus, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(save.hasFocus, isTrue);
+  });
+
+  testWidgets('right from beside the page enters it before the button', (
+    tester,
+  ) async {
+    final FocusNode rail = FocusNode();
+    final FocusNode content = FocusNode();
+    final FocusNode save = FocusNode();
+    addTearDown(rail.dispose);
+    addTearDown(content.dispose);
+    addTearDown(save.dispose);
+    await pumpPage(
+      tester,
+      isTV: true,
+      body: Row(
+        children: [
+          // On a row where the page has nothing.
+          Align(
+            alignment: Alignment.topLeft,
+            child: TextButton(
+              focusNode: rail,
+              onPressed: () {},
+              child: const Text('rail'),
+            ),
+          ),
+          Expanded(
+            child: Scaffold(
+              body: Padding(
+                padding: const EdgeInsets.only(top: 150),
+                child: TextButton(
+                  focusNode: content,
+                  onPressed: () {},
+                  child: const Text('content'),
+                ),
+              ),
+              floatingActionButton: FloatingActionButton(
+                focusNode: save,
+                onPressed: () {},
+                child: const Icon(Icons.save_rounded),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    rail.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(content.hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(save.hasFocus, isTrue);
+  });
+
+  testWidgets('Enter opens the keyboard again unless one is being typed on', (
+    tester,
+  ) async {
+    final FocusNode field = FocusNode();
+    final FocusNode button = FocusNode();
+    addTearDown(field.dispose);
+    addTearDown(button.dispose);
+    await pumpPage(
+      tester,
+      isTV: true,
+      body: Row(
+        children: [
+          Expanded(child: TextField(focusNode: field)),
+          TextButton(
+            focusNode: button,
+            onPressed: () {},
+            child: const Text('ok'),
+          ),
+        ],
+      ),
+    );
+    button.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(field.hasFocus, isTrue);
+    expect(tester.testTextInput.isVisible, isFalse);
+    // On release: the keyboard would take that for its own Enter.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    expect(tester.testTextInput.isVisible, isTrue);
+
+    // A physical keyboard keeps Enter to submit.
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    tester.testTextInput.hide();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
+
+  for (final TextDirection text in TextDirection.values) {
+    testWidgets('left and right leave a field from the ends, ${text.name}', (
+      tester,
+    ) async {
+      final FocusNode field = FocusNode();
+      final FocusNode left = FocusNode();
+      final FocusNode right = FocusNode();
+      final TextEditingController controller = TextEditingController(
+        text: 'ab',
+      );
+      addTearDown(field.dispose);
+      addTearDown(left.dispose);
+      addTearDown(right.dispose);
+      addTearDown(controller.dispose);
+      await pumpPage(
+        tester,
+        isTV: true,
+        body: Row(
+          textDirection: TextDirection.ltr,
+          children: [
+            IconButton(
+              focusNode: left,
+              onPressed: () {},
+              icon: const Icon(Icons.add),
+            ),
+            Expanded(
+              child: TextField(
+                focusNode: field,
+                controller: controller,
+                textDirection: text,
+              ),
+            ),
+            IconButton(
+              focusNode: right,
+              onPressed: () {},
+              icon: const Icon(Icons.add),
+            ),
+          ],
+        ),
+      );
+      Future<void> press(LogicalKeyboardKey key) async {
+        await tester.sendKeyEvent(key);
+        await tester.pumpAndSettle();
+      }
+
+      // From the middle, one letter each way.
+      field.requestFocus();
+      await tester.pumpAndSettle();
+      controller.selection = const TextSelection.collapsed(offset: 1);
+      await press(LogicalKeyboardKey.arrowLeft);
+      expect(field.hasFocus, isTrue);
+      expect(controller.selection.extentOffset, 0);
+      await press(LogicalKeyboardKey.arrowLeft);
+      expect(left.hasFocus, isTrue);
+
+      field.requestFocus();
+      await tester.pumpAndSettle();
+      controller.selection = const TextSelection.collapsed(offset: 1);
+      await press(LogicalKeyboardKey.arrowRight);
+      expect(field.hasFocus, isTrue);
+      await press(LogicalKeyboardKey.arrowRight);
+      expect(right.hasFocus, isTrue);
+    });
+  }
+
+  testWidgets('a field that Enter opens waits for its release', (tester) async {
+    final FocusNode button = FocusNode();
+    addTearDown(button.dispose);
+    await pumpPage(
+      tester,
+      isTV: true,
+      body: Builder(
+        builder: (BuildContext context) => TextButton(
+          focusNode: button,
+          onPressed: () => showDialog<void>(
+            context: context,
+            builder: (_) =>
+                const AlertDialog(content: TextField(autofocus: true)),
+          ),
+          child: const Text('open'),
+        ),
+      ),
+    );
+    button.requestFocus();
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    expect(tester.testTextInput.isVisible, isTrue);
+  });
+
   testWidgets('focus left on a covered page moves to the one in front', (
     tester,
   ) async {
@@ -302,12 +589,20 @@ void main() {
       ),
     );
     await tester.tap(find.text('open'));
+    await tester.pump();
+    // Before the new page has had focus.
     behind.requestFocus();
-    for (int i = 0; i < 30; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-      if (i == 5) behind.requestFocus();
+    // Well under two waits: it goes straight to the control, not to the page
+    // first.
+    for (int i = 0; i < 9; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
     }
     expect(behind.hasFocus, isFalse);
+    expect(
+      Focus.of(tester.element(find.text('front'))).hasPrimaryFocus,
+      isTrue,
+    );
+    await tester.pumpAndSettle();
     expect(_ring(tester)?.center, tester.getCenter(find.text('front')));
   });
 

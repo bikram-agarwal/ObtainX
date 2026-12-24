@@ -6299,8 +6299,11 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                                         )
                                       else
                                         SizedBox(
-                                          // On TV the body ends above the bar.
-                                          height: settingsProvider.isTV
+                                          // On TV the body ends above the bar,
+                                          // unless it floats (embedded).
+                                          height:
+                                              settingsProvider.isTV &&
+                                                  !widget.isEmbedded
                                               ? 12
                                               : _bottomActionBarHeight > 0
                                               ? _bottomActionBarHeight

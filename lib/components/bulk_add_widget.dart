@@ -1033,7 +1033,7 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
         ),
         // FAB — replaces the full-width button row.
         Align(
-          alignment: Alignment.bottomRight,
+          alignment: AlignmentDirectional.bottomEnd,
           child: Padding(
             padding: EdgeInsets.fromLTRB(
               _bulkBottomActionHorizontalPadding,

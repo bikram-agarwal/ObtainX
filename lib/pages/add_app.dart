@@ -11,6 +11,7 @@ import 'package:obtainium/components/bulk_add_widget.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
 import 'package:obtainium/components/rippling_wavy_progress/linear.dart';
+import 'package:obtainium/components/tv_focus.dart' show TvTextFieldFocus;
 import 'package:obtainium/components/ui_widgets.dart'
     show showConfirmDialog, unfocusTextInput;
 import 'package:obtainium/components/version_regex_assist_dialog.dart';
@@ -2223,7 +2224,7 @@ class AddAppPageState extends State<AddAppPage> {
     // Bottom-right submit FAB for URL and batch-search flows.
     Widget buildBottomActionFabOverlay() {
       return Align(
-        alignment: Alignment.bottomRight,
+        alignment: AlignmentDirectional.bottomEnd,
         child: Padding(
           padding: EdgeInsets.fromLTRB(
             _fabHorizontalMargin,

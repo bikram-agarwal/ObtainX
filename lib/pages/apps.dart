@@ -40,13 +40,9 @@ import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/empty_state_illustration.dart';
 import 'package:obtainium/components/rippling_wavy_progress/circular.dart';
 import 'package:obtainium/components/rippling_wavy_progress/linear.dart';
+import 'package:obtainium/components/tv_focus.dart' show TvFocusRing;
 import 'package:obtainium/components/ui_widgets.dart'
-    show
-        ActionListTile,
-        AppSwitch,
-        AppSwitchListTile,
-        TvFocusRing,
-        unfocusTextInput;
+    show ActionListTile, AppSwitch, AppSwitchListTile, unfocusTextInput;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/date_time_format.dart';
 import 'package:obtainium/main.dart';
