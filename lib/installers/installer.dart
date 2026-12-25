@@ -107,7 +107,8 @@ abstract class Installer {
   String get modeKey;
 
   /// Whether directory/bundle installs should hand off the original container
-  /// file (XAPK/ZIP/tarball) rather than extracted split APKs.
+  /// file (XAPK/ZIP/APKM/APKS) rather than extracted split APKs. Tarballs and
+  /// split-APK sets always hand over their extracted APKs instead.
   bool get wantsContainerHandoff => false;
 
   /// The installer-specific portion of the silent-install decision. Shared

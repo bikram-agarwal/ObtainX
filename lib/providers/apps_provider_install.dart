@@ -1753,8 +1753,10 @@ extension AppsProviderInstall on AppsProvider {
       }
 
       if (installer.wantsContainerHandoff) {
-        // Hand off the original bundle file (XAPK/ZIP/tarball) to the
-        // third-party installer rather than the extracted split APKs.
+        // Hand off the original bundle file (XAPK/ZIP) to the third-party
+        // installer rather than the extracted split APKs. Split sets have no
+        // outer container, and most third-party installers cannot open raw
+        // tarballs (.tar.gz/.tar.bz2/.tar.xz), so both hand over their APKs.
         InstallReleaseSnapshot? release;
         try {
           // A split set is read from its base. The one-match preference would
@@ -1772,9 +1774,13 @@ extension AppsProviderInstall on AppsProvider {
           await _recordPendingInstall(dir.appId, release);
           // A split set has no container, so it goes over as its APKs, base
           // first (the native handoff passes several files as ClipData).
+          // Tarballs likewise hand over the extracted APK(s) rather than the
+          // raw archive.
           final List<String> handoffPaths =
               dir.type == DownloadedDirType.splitApks
               ? _splitSetBaseFirst(dir, apkFiles).map((f) => f.path).toList()
+              : dir.type == DownloadedDirType.tarball
+              ? candidates.map((f) => f.path).toList()
               : [dir.file.path];
           final result = await installer.installApk(
             handoffPaths,
