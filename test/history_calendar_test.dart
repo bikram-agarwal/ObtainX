@@ -186,12 +186,14 @@ void main() {
   });
 
   DateTimeRange? selection;
+  bool draft = false;
   Future<void> mount(
     WidgetTester tester, {
     double scale = 1,
     bool reduced = false,
   }) async {
     selection = null;
+    draft = false;
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData.dark(),
@@ -205,6 +207,7 @@ void main() {
                   builder: (context, setState) {
                     return HistoryCalendar(
                       range: selection,
+                      onDraftChanged: (value) => draft = value,
                       counts: {april: 6, march: 127},
                       reduceMotion: reduced,
                       onChanged: (range) => setState(() => selection = range),
@@ -270,6 +273,30 @@ void main() {
     expect(find.text('127'), findsNothing);
     expect(selection, historySelection(march, april));
     await tap(tester, find.byIcon(Icons.clear_rounded));
+    expect(selection, isNull);
+  });
+
+  testWidgets('a partial range is never a confirmed single day', (
+    tester,
+  ) async {
+    await mount(tester);
+    final toggle = find.byIcon(Icons.expand_more_rounded);
+    await tap(tester, toggle);
+    await tap(tester, modes.last);
+    await tap(tester, find.text('2'));
+    expect(draft, isTrue);
+    await tap(tester, toggle);
+    expect(selection, isNull);
+    expect(draft, isFalse);
+    await tap(tester, toggle);
+    await tap(tester, find.text('2'));
+    await tap(tester, find.text('2'));
+    expect(draft, isFalse);
+    expect(selection, historySelection(null, april));
+    await tester.enterText(find.byType(TextField).last, '020420');
+    await tester.pumpAndSettle();
+    expect(draft, isTrue);
+    await tap(tester, toggle);
     expect(selection, isNull);
   });
 

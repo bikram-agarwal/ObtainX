@@ -211,19 +211,28 @@ class HistoryCalendar extends StatefulWidget {
     required this.range,
     required this.reduceMotion,
     required this.onChanged,
+    this.onExpandedChanged,
+    this.onDraftChanged,
   });
 
   final Map<DateTime, int> counts;
   final DateTimeRange? range;
   final bool reduceMotion;
   final ValueChanged<DateTimeRange?> onChanged;
+  final ValueChanged<bool>? onExpandedChanged;
+  final ValueChanged<bool>? onDraftChanged;
 
   @override
-  State<HistoryCalendar> createState() => _HistoryCalendarState();
+  State<HistoryCalendar> createState() => HistoryCalendarState();
 }
 
-class _HistoryCalendarState extends State<HistoryCalendar>
-    with WidgetsBindingObserver {
+class HistoryCalendarState extends State<HistoryCalendar>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+  late final AnimationController _expansion;
+  late final CurvedAnimation _height;
+  bool get _reduce =>
+      widget.reduceMotion || MediaQuery.disableAnimationsOf(context);
+
   Timer? _midnight;
   late DateTime _today;
 
@@ -260,6 +269,15 @@ class _HistoryCalendarState extends State<HistoryCalendar>
   @override
   void initState() {
     super.initState();
+    _expansion = AnimationController(
+      vsync: this,
+      duration: kM3eGroupExpandDuration,
+      reverseDuration: kM3eGroupCollapseDuration,
+    );
+    _height = CurvedAnimation(
+      parent: _expansion,
+      curve: kM3eGroupTransitionCurve,
+    );
     _startFocus.addListener(_focusChanged);
     _endFocus.addListener(_focusChanged);
     _rangeMode = widget.range?.start != widget.range?.end;
@@ -292,6 +310,8 @@ class _HistoryCalendarState extends State<HistoryCalendar>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _midnight?.cancel();
+    _height.dispose();
+    _expansion.dispose();
     _startFocus.dispose();
     _start.dispose();
     _end.dispose();
@@ -314,10 +334,12 @@ class _HistoryCalendarState extends State<HistoryCalendar>
       _anchor = anchor;
       _syncFields(range);
     });
+    widget.onDraftChanged?.call(anchor != null);
     widget.onChanged(range);
   }
 
   void _showError(TextEditingController controller, HistoryDateError error) {
+    widget.onDraftChanged?.call(true);
     setState(() {
       _error = error;
       _invalidField = controller;
@@ -420,9 +442,11 @@ class _HistoryCalendarState extends State<HistoryCalendar>
           _anchor = null;
         });
         if (_start.text.isEmpty && _end.text.isEmpty) {
+          widget.onDraftChanged?.call(false);
           widget.onChanged(null);
           return;
         }
+        widget.onDraftChanged?.call(true);
         final date = HistoryDateFormatter.parse(value);
         if (date == null) return;
         if (from && _end.text.isEmpty) {
@@ -498,8 +522,7 @@ class _HistoryCalendarState extends State<HistoryCalendar>
   Widget build(BuildContext context) {
     final locale = _locale!;
     final theme = Theme.of(context);
-    final reduce =
-        widget.reduceMotion || MediaQuery.disableAnimationsOf(context);
+    final reduce = _reduce;
     final duration = reduce
         ? Duration.zero
         : _expanded
@@ -592,78 +615,109 @@ class _HistoryCalendarState extends State<HistoryCalendar>
               expandButton,
             ],
           ),
-          if (_expanded) ...[
-            const SizedBox(height: 16),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final start = _field(
-                  _start,
-                  _rangeMode
-                      ? locale.dateRangeStartLabel
-                      : locale.dateInputLabel,
-                );
-                final end = _field(_end, locale.dateRangeEndLabel);
-                final stack =
-                    constraints.maxWidth <
-                    kMinInteractiveDimension +
-                        MediaQuery.textScalerOf(context).scale(232);
-                return Row(
-                  children: [
-                    Expanded(
-                      child: !_rangeMode
-                          ? start
-                          : stack
-                          ? Column(spacing: 8, children: [start, end])
-                          : Row(
-                              spacing: 8,
+          SizeTransition(
+            sizeFactor: _height,
+            alignment: Alignment.topCenter,
+            child: !_expanded && _expansion.isDismissed
+                ? const SizedBox(width: double.infinity)
+                : IgnorePointer(
+                    ignoring: !_expanded,
+                    child: Column(
+                      children: [
+                        const SizedBox(height: 16),
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final start = _field(
+                              _start,
+                              _rangeMode
+                                  ? locale.dateRangeStartLabel
+                                  : locale.dateInputLabel,
+                            );
+                            final end = _field(_end, locale.dateRangeEndLabel);
+                            final stack =
+                                constraints.maxWidth <
+                                kMinInteractiveDimension +
+                                    MediaQuery.textScalerOf(context).scale(232);
+                            return Row(
                               children: [
-                                Expanded(child: start),
-                                Expanded(child: end),
+                                Expanded(
+                                  child: !_rangeMode
+                                      ? start
+                                      : stack
+                                      ? Column(
+                                          spacing: 8,
+                                          children: [start, end],
+                                        )
+                                      : Row(
+                                          spacing: 8,
+                                          children: [
+                                            Expanded(child: start),
+                                            Expanded(child: end),
+                                          ],
+                                        ),
+                                ),
+                                if (_editing ||
+                                    (range == null &&
+                                        (_startFocus.hasFocus ||
+                                            _endFocus.hasFocus)))
+                                  IconButton(
+                                    tooltip: locale.okButtonLabel,
+                                    icon: const Icon(Icons.check_rounded),
+                                    onPressed: _canApply ? _submit : null,
+                                  )
+                                else if (range != null)
+                                  IconButton(
+                                    tooltip: locale.clearButtonTooltip,
+                                    icon: const Icon(Icons.clear_rounded),
+                                    onPressed: () => _select(null),
+                                  ),
                               ],
-                            ),
+                            );
+                          },
+                        ),
+                        _feedback(theme, locale, reduce),
+                        _calendar(locale),
+                      ],
                     ),
-                    if (_editing ||
-                        (range == null &&
-                            (_startFocus.hasFocus || _endFocus.hasFocus)))
-                      IconButton(
-                        tooltip: locale.okButtonLabel,
-                        icon: const Icon(Icons.check_rounded),
-                        onPressed: _canApply ? _submit : null,
-                      )
-                    else if (range != null)
-                      IconButton(
-                        tooltip: locale.clearButtonTooltip,
-                        icon: const Icon(Icons.clear_rounded),
-                        onPressed: () => _select(null),
-                      ),
-                  ],
-                );
-              },
-            ),
-          ],
-          if (_expanded) _feedback(theme, locale, reduce),
-          if (reduce) ...[
-            if (_expanded) _calendar(locale),
-          ] else
-            AnimatedSize(
-              duration: duration,
-              curve: kM3eGroupTransitionCurve,
-              alignment: Alignment.topCenter,
-              child: _expanded
-                  ? _calendar(locale)
-                  : const SizedBox(width: double.infinity),
-            ),
+                  ),
+          ),
         ],
       ),
     );
   }
 
   void _toggle() {
+    if (_expanded) {
+      unawaited(collapse());
+      return;
+    }
     FocusScope.of(context).unfocus();
-    setState(() {
-      if (_expanded) _syncFields(widget.range);
-      _expanded = !_expanded;
-    });
+    setState(() => _expanded = true);
+    widget.onExpandedChanged?.call(true);
+    if (_reduce) {
+      _expansion.value = 1;
+    } else {
+      unawaited(_expansion.forward());
+    }
+  }
+
+  /// Finish closing before the parent starts deleting or animating rows.
+  Future<void> collapse() async {
+    if (!_expanded) return;
+    FocusScope.of(context).unfocus();
+    if (_anchor != null || _editing || _error != null) _select(null);
+    setState(() => _expanded = false);
+    widget.onExpandedChanged?.call(false);
+    if (_reduce) {
+      _expansion.value = 0;
+    } else {
+      try {
+        await _expansion.reverse().orCancel;
+      } on TickerCanceled {
+        return;
+      }
+    }
+    if (mounted) setState(() {});
   }
 
   void _moveMonth(int delta) {

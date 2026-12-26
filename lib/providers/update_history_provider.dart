@@ -546,6 +546,46 @@ CREATE TABLE IF NOT EXISTS $updateHistoryTable (
     }
   }
 
+  /// Deletes only the records the user confirmed. AUTOINCREMENT ids keep
+  /// later arrivals out of the selection, even on the same calendar day.
+  Future<int> deleteEntries(Set<int> ids) async {
+    if (ids.isEmpty) return 0;
+    final selected = ids.toList(growable: false);
+    try {
+      final deleted = await _runWithReconnect((db) {
+        return db.transaction<int>((txn) async {
+          var total = 0;
+          // Stay below SQLite's bind parameter limit, in one transaction.
+          const batchSize = 500;
+          for (var i = 0; i < selected.length; i += batchSize) {
+            final end = i + batchSize;
+            final batch = selected.sublist(
+              i,
+              end < selected.length ? end : null,
+            );
+            final marks = List.filled(batch.length, '?').join(',');
+            total += await txn.delete(
+              updateHistoryTable,
+              where: '_id IN ($marks)',
+              whereArgs: batch,
+            );
+          }
+          return total;
+        });
+      });
+      if (deleted > 0) {
+        _revision++;
+        notifyListeners();
+      }
+      return deleted;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Failed to delete selected history: $e');
+      }
+      return 0;
+    }
+  }
+
   /// Clears all history rows, or only those matching [listingKey]/[packageId].
   Future<int> clear({String? packageId, String? listingKey}) async {
     final List<String> where = <String>[];
