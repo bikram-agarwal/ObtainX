@@ -68,6 +68,7 @@
     "historyDayLimit": "01 മുതൽ 31 വരെ ദിവസം നൽകുക",
     "historyMonthLimit": "01 മുതൽ 12 വരെ മാസം നൽകുക",
     "historyEndOrder": "അവസാന തീയതി തുടക്കത്തിന് മുമ്പാകരുത്",
+    "historyChooseDate": "തീയതിയോ കാലയളവോ തിരഞ്ഞെടുക്കുക",
     "historySingleDate": "ഒരു തീയതി",
     "historyDateRange": "തീയതി പരിധി",
     "historyListView": "പട്ടിക",

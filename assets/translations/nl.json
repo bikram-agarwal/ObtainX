@@ -68,6 +68,7 @@
     "historyDayLimit": "Voer een dag van 01 t/m 31 in",
     "historyMonthLimit": "Voer een maand van 01 t/m 12 in",
     "historyEndOrder": "De einddatum mag niet vóór de begindatum liggen",
+    "historyChooseDate": "Kies een datum of periode",
     "historySingleDate": "Eén datum",
     "historyDateRange": "Periode",
     "historyListView": "Lijst",

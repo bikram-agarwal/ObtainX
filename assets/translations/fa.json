@@ -68,6 +68,7 @@
     "historyDayLimit": "روز را از 01 تا 31 وارد کنید",
     "historyMonthLimit": "ماه را از 01 تا 12 وارد کنید",
     "historyEndOrder": "پایان نباید قبل از شروع باشد",
+    "historyChooseDate": "تاریخ یا بازه‌ای انتخاب کنید",
     "historySingleDate": "یک تاریخ",
     "historyDateRange": "بازهٔ زمانی",
     "historyListView": "فهرست",

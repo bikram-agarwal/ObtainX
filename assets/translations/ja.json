@@ -68,6 +68,7 @@
     "historyDayLimit": "日を01～31で入力してください",
     "historyMonthLimit": "月を01～12で入力してください",
     "historyEndOrder": "終了日は開始日以降にしてください",
+    "historyChooseDate": "日付または期間を選択",
     "historySingleDate": "日付",
     "historyDateRange": "期間",
     "historyListView": "リスト",

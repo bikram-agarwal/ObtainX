@@ -68,6 +68,7 @@
     "historyDayLimit": "일은 01~31로 입력하세요",
     "historyMonthLimit": "월은 01~12로 입력하세요",
     "historyEndOrder": "종료일은 시작일보다 빠를 수 없습니다",
+    "historyChooseDate": "날짜 또는 기간을 선택하세요",
     "historySingleDate": "하루",
     "historyDateRange": "기간",
     "historyListView": "목록",

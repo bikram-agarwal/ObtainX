@@ -364,6 +364,7 @@
     "historyDayLimit": "01 থেকে 31 এর মধ্যে দিন লিখুন",
     "historyMonthLimit": "01 থেকে 12 এর মধ্যে মাস লিখুন",
     "historyEndOrder": "শেষ তারিখ শুরুর তারিখের আগে হতে পারে না",
+    "historyChooseDate": "তারিখ বা সময়সীমা বেছে নিন",
     "historySingleDate": "একটি তারিখ",
     "historyDateRange": "তারিখের পরিসর",
     "historyListView": "তালিকা",

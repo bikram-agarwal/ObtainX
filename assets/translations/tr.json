@@ -68,6 +68,7 @@
     "historyDayLimit": "01 ile 31 arasında bir gün girin",
     "historyMonthLimit": "01 ile 12 arasında bir ay girin",
     "historyEndOrder": "Bitiş tarihi başlangıçtan önce olamaz",
+    "historyChooseDate": "Tarih veya aralık seçin",
     "historySingleDate": "Tek gün",
     "historyDateRange": "Tarih aralığı",
     "historyListView": "Liste",

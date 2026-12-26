@@ -68,6 +68,7 @@
     "historyDayLimit": "Zadejte den od 01 do 31",
     "historyMonthLimit": "Zadejte měsíc od 01 do 12",
     "historyEndOrder": "Konec nesmí být před začátkem",
+    "historyChooseDate": "Vyberte datum nebo období",
     "historySingleDate": "Jeden den",
     "historyDateRange": "Období",
     "historyListView": "Seznam",

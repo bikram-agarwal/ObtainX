@@ -283,6 +283,7 @@ class _HistoryCalendarState extends State<HistoryCalendar>
   void didUpdateWidget(HistoryCalendar oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.range != oldWidget.range && !_editing) {
+      if (widget.range == null) _anchor = null;
       _syncFields(widget.range);
     }
   }
@@ -682,9 +683,6 @@ class _HistoryCalendarState extends State<HistoryCalendar>
     final theme = Theme.of(context);
     final today = _today;
     final start = locale.firstDayOfWeekIndex;
-    final hasCounts = widget.counts.keys.any(
-      (date) => date.month == _month.month && date.year == _month.year,
-    );
     return Column(
       children: [
         Row(
@@ -736,11 +734,7 @@ class _HistoryCalendarState extends State<HistoryCalendar>
                     if (day < 1 || day > days)
                       const SizedBox.shrink()
                     else
-                      _day(
-                        DateTime(_month.year, _month.month, day),
-                        today,
-                        hasCounts,
-                      ),
+                      _day(DateTime(_month.year, _month.month, day), today),
                 ],
               ),
           ],
@@ -749,7 +743,7 @@ class _HistoryCalendarState extends State<HistoryCalendar>
     );
   }
 
-  Widget _day(DateTime day, DateTime today, bool hasCounts) {
+  Widget _day(DateTime day, DateTime today) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final locale = _locale!;
@@ -845,25 +839,27 @@ class _HistoryCalendarState extends State<HistoryCalendar>
                     ),
                   ],
                 ),
-                if (hasCounts)
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Visibility(
-                      visible: number != null,
-                      maintainSize: true,
-                      maintainState: true,
-                      maintainAnimation: true,
-                      child: Badge(
-                        backgroundColor: edge
-                            ? scheme.primary
-                            : scheme.tertiaryContainer,
-                        textColor: edge
-                            ? scheme.onPrimary
-                            : scheme.onTertiaryContainer,
-                        label: Text(number ?? ''),
-                      ),
+                // Reserve the badge slot so clearing history never shifts the grid.
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Visibility(
+                    visible: number != null,
+                    maintainSize: true,
+                    maintainState: true,
+                    maintainAnimation: true,
+                    child: Badge(
+                      backgroundColor: edge
+                          ? scheme.primary
+                          : scheme.tertiaryContainer,
+                      textColor: edge
+                          ? scheme.onPrimary
+                          : scheme.onTertiaryContainer,
+                      label: Text(number ?? ''),
                     ),
                   ),
+                ),
+                const SizedBox(height: 4),
               ],
             ),
           ),

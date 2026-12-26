@@ -68,6 +68,7 @@
     "historyDayLimit": "Angiv en dag fra 01 til 31",
     "historyMonthLimit": "Angiv en måned fra 01 til 12",
     "historyEndOrder": "Slutdatoen må ikke være før startdatoen",
+    "historyChooseDate": "Vælg en dato eller periode",
     "historySingleDate": "Enkelt dato",
     "historyDateRange": "Datointerval",
     "historyListView": "Liste",

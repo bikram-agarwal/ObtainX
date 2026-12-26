@@ -68,6 +68,7 @@
     "historyDayLimit": "Adj meg egy napot 01 és 31 között",
     "historyMonthLimit": "Adj meg egy hónapot 01 és 12 között",
     "historyEndOrder": "A záródátum nem előzheti meg a kezdődátumot",
+    "historyChooseDate": "Válassz dátumot vagy időszakot",
     "historySingleDate": "Egy nap",
     "historyDateRange": "Időszak",
     "historyListView": "Lista",

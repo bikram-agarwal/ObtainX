@@ -242,6 +242,17 @@ void main() {
     await tap(tester, find.text('3'));
     await tap(tester, find.text('2'));
     expect(selection, historySelection(null, april));
+    final circle = find
+        .ancestor(of: find.text('2'), matching: find.byType(Container))
+        .first;
+    final count = find.ancestor(
+      of: find.text('6'),
+      matching: find.byType(Badge),
+    );
+    expect(
+      tester.getTopLeft(count).dy - tester.getBottomLeft(circle).dy,
+      greaterThanOrEqualTo(4),
+    );
     await tap(tester, modes.last);
     expect(find.byType(TextField), findsNWidgets(2));
     expect(selection, isNull);

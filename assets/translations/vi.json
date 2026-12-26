@@ -68,6 +68,7 @@
     "historyDayLimit": "Nhập ngày từ 01 đến 31",
     "historyMonthLimit": "Nhập tháng từ 01 đến 12",
     "historyEndOrder": "Ngày kết thúc không được trước ngày bắt đầu",
+    "historyChooseDate": "Chọn ngày hoặc khoảng thời gian",
     "historySingleDate": "Một ngày",
     "historyDateRange": "Khoảng ngày",
     "historyListView": "Danh sách",

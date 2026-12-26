@@ -68,6 +68,7 @@
     "historyDayLimit": "Inserisci un giorno da 01 a 31",
     "historyMonthLimit": "Inserisci un mese da 01 a 12",
     "historyEndOrder": "La fine non può precedere l’inizio",
+    "historyChooseDate": "Scegli una data o un intervallo",
     "historySingleDate": "Data singola",
     "historyDateRange": "Intervallo",
     "historyListView": "Elenco",

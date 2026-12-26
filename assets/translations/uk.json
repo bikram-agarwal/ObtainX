@@ -68,6 +68,7 @@
     "historyDayLimit": "Введіть день від 01 до 31",
     "historyMonthLimit": "Введіть місяць від 01 до 12",
     "historyEndOrder": "Дата завершення не може бути раніше дати початку",
+    "historyChooseDate": "Виберіть дату або період",
     "historySingleDate": "Один день",
     "historyDateRange": "Період",
     "historyListView": "Список",

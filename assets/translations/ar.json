@@ -68,6 +68,7 @@
     "historyDayLimit": "أدخل يوماً من 01 إلى 31",
     "historyMonthLimit": "أدخل شهراً من 01 إلى 12",
     "historyEndOrder": "لا يمكن أن يسبق تاريخ النهاية تاريخ البداية",
+    "historyChooseDate": "اختر تاريخًا أو نطاقًا زمنيًا",
     "historySingleDate": "تاريخ واحد",
     "historyDateRange": "نطاق زمني",
     "historyListView": "قائمة",

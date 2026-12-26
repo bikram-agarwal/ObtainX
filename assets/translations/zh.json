@@ -68,6 +68,7 @@
     "historyDayLimit": "请输入 01 至 31 之间的日期",
     "historyMonthLimit": "请输入 01 至 12 之间的月份",
     "historyEndOrder": "结束日期不能早于开始日期",
+    "historyChooseDate": "选择日期或日期范围",
     "historySingleDate": "单个日期",
     "historyDateRange": "日期范围",
     "historyListView": "列表",

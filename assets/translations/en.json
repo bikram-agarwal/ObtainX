@@ -68,6 +68,7 @@
     "historyDayLimit": "Enter a day from 01 to 31",
     "historyMonthLimit": "Enter a month from 01 to 12",
     "historyEndOrder": "End date must be on or after start date",
+    "historyChooseDate": "Select a date or range",
     "historySingleDate": "Single date",
     "historyDateRange": "Date range",
     "historyListView": "List",
