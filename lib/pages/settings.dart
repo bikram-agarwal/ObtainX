@@ -1478,8 +1478,8 @@ class _UpdatesSection extends StatelessWidget {
 /// Manual trigger for the background update check, shown as the first item in
 /// the Updates section (intentionally outside the settings card). Unlike
 /// pull-to-refresh — a foreground check of the currently visible list — this
-/// runs the actual background worker: check → download → install (when
-/// enabled) → notifications, across all eligible apps ([forceAll]).
+/// runs the background worker's check and notification pass across all
+/// eligible apps ([forceAll]). Manual runs only check and never install.
 class _RunBgUpdateCheckNowButton extends StatefulWidget {
   const _RunBgUpdateCheckNowButton();
 
