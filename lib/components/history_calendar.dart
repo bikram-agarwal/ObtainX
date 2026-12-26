@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:easy_localization/easy_localization.dart' show tr;
 import 'package:flutter/services.dart' show TextInputFormatter;
 import 'package:obtainium/theme/app_segmented_button_theme.dart';
@@ -5,10 +7,41 @@ import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
 import 'package:obtainium/theme/m3e_expressive_list.dart';
 
+/// Local calendar boundaries for the history filter only. Keep all records
+/// in storage, including imported entries outside the selectable window.
+final firstHistoryDay = DateTime(2026, 3, 6);
+
+bool selectableHistoryDay(DateTime day, DateTime today) =>
+    !day.isBefore(firstHistoryDay) && !day.isAfter(today);
+
 /// Fixed numeric input for this page only. Keep the cursor anchored to digits
 /// when the separators are inserted, including after paste or selection edits.
 class HistoryDateFormatter extends TextInputFormatter {
-  const HistoryDateFormatter();
+  const HistoryDateFormatter({required this.today, this.onInvalid});
+
+  final DateTime today;
+  final VoidCallback? onInvalid;
+
+  // Only allow a year prefix if the entered day and month could still
+  // produce a real date within the selectable window.
+  bool _hasValidYear(String digits) {
+    final day = int.parse(digits.substring(0, 2));
+    final month = int.parse(digits.substring(2, 4));
+    final prefix = digits.substring(4);
+    final low = int.parse(prefix.padRight(4, '0'));
+    final high = int.parse(prefix.padRight(4, '9'));
+    for (
+      int year = low < firstHistoryDay.year ? firstHistoryDay.year : low;
+      year <= high && year <= today.year;
+      year++
+    ) {
+      if (day <= DateUtils.getDaysInMonth(year, month) &&
+          selectableHistoryDay(DateTime(year, month, day), today)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   static String format(DateTime date) =>
       '${date.day.toString().padLeft(2, '0')}/'
@@ -37,11 +70,16 @@ class HistoryDateFormatter extends TextInputFormatter {
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
+    TextEditingValue reject() {
+      onInvalid?.call();
+      return oldValue;
+    }
+
     final raw = newValue.text;
     var digits = raw.replaceAll(_nonDigits, '');
     final deleting =
         digits.length < oldValue.text.replaceAll(_nonDigits, '').length;
-    if (digits.length > 8) return oldValue;
+    if (digits.length > 8) return reject();
     if (digits.isEmpty) return TextEditingValue.empty;
 
     // Backspace after an automatic slash must also delete the preceding digit.
@@ -49,7 +87,7 @@ class HistoryDateFormatter extends TextInputFormatter {
         raw == oldValue.text.substring(0, oldValue.text.length - 1)) {
       digits = digits.substring(0, digits.length - 1);
     }
-    if (!deleting) {
+    if (!deleting || digits.length == 8) {
       if (digits.startsWith(RegExp('[4-9]'))) return oldValue;
       if (digits.length >= 2) {
         final day = int.parse(digits.substring(0, 2));
@@ -59,8 +97,9 @@ class HistoryDateFormatter extends TextInputFormatter {
           final month = int.parse(digits.substring(2, 4));
           if (month < 1 ||
               month > 12 ||
-              day > DateUtils.getDaysInMonth(2000, month)) {
-            return oldValue;
+              day > DateUtils.getDaysInMonth(2000, month) ||
+              (digits.length > 4 && !_hasValidYear(digits))) {
+            return reject();
           }
         }
       }
@@ -71,7 +110,6 @@ class HistoryDateFormatter extends TextInputFormatter {
       if (i == 1 || i == 3) buffer.write('/');
     }
     final text = buffer.toString();
-    if (digits.length == 8 && parse(text) == null) return oldValue;
     int offset(int value) {
       if (value < 0 || value >= raw.length) return text.length;
       final n = raw.substring(0, value).replaceAll(_nonDigits, '').length;
@@ -118,7 +156,28 @@ class HistoryCalendar extends StatefulWidget {
   State<HistoryCalendar> createState() => _HistoryCalendarState();
 }
 
-class _HistoryCalendarState extends State<HistoryCalendar> {
+class _HistoryCalendarState extends State<HistoryCalendar>
+    with WidgetsBindingObserver {
+  Timer? _midnight;
+  late DateTime _today;
+
+  void _refreshBounds() {
+    final now = DateTime.now();
+    _today = DateUtils.dateOnly(now);
+    _midnight?.cancel();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(tomorrow.difference(now), () {
+      if (mounted) setState(_refreshBounds);
+    });
+    if (_month.isAfter(_today)) _month = _today;
+    if (_month.isBefore(firstHistoryDay)) _month = firstHistoryDay;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) setState(_refreshBounds);
+  }
+
   final _start = TextEditingController();
   final _end = TextEditingController();
   final _endFocus = FocusNode();
@@ -136,6 +195,8 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
     _rangeMode = widget.range?.start != widget.range?.end;
     _month =
         widget.range?.start ?? widget.counts.keys.firstOrNull ?? DateTime.now();
+    WidgetsBinding.instance.addObserver(this);
+    _refreshBounds();
   }
 
   @override
@@ -158,6 +219,8 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _midnight?.cancel();
     _start.dispose();
     _end.dispose();
     _endFocus.dispose();
@@ -194,6 +257,9 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
     final end = _rangeMode ? HistoryDateFormatter.parse(to) : start;
     if (start == null || end == null) {
       setState(() => _error = locale.invalidDateFormatLabel);
+    } else if (!selectableHistoryDay(start, _today) ||
+        !selectableHistoryDay(end, _today)) {
+      _showBounds();
     } else if (end.isBefore(start)) {
       setState(() => _error = locale.invalidDateRangeLabel);
     } else {
@@ -202,13 +268,21 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
     }
   }
 
+  void _showBounds() {
+    final bounds =
+        '${HistoryDateFormatter.format(firstHistoryDay)} – ${HistoryDateFormatter.format(_today)}';
+    if (_error != bounds) setState(() => _error = bounds);
+  }
+
   Widget _field(TextEditingController controller, String label) {
     final from = _rangeMode && controller == _start;
     return TextField(
       controller: controller,
       focusNode: controller == _end ? _endFocus : null,
       keyboardType: TextInputType.number,
-      inputFormatters: const [HistoryDateFormatter()],
+      inputFormatters: [
+        HistoryDateFormatter(today: _today, onInvalid: _showBounds),
+      ],
       textDirection: TextDirection.ltr,
       onTapOutside: (_) => FocusScope.of(context).unfocus(),
       textInputAction: from ? TextInputAction.next : TextInputAction.done,
@@ -221,7 +295,12 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
       ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.always),
       onChanged: (value) {
         if (from && value.length == 10 && _end.text.isEmpty) {
-          _month = HistoryDateFormatter.parse(value)!;
+          final date = HistoryDateFormatter.parse(value);
+          if (date == null || !selectableHistoryDay(date, _today)) {
+            _showBounds();
+            return;
+          }
+          _month = date;
           _endFocus.requestFocus();
           setState(() {
             _editing = true;
@@ -422,20 +501,27 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
   void _toggle() {
     FocusScope.of(context).unfocus();
     setState(() {
-      if (_expanded && _editing) _syncFields(widget.range);
+      if (_expanded) _syncFields(widget.range);
       _expanded = !_expanded;
     });
   }
 
   void _moveMonth(int delta) {
-    setState(() => _month = DateUtils.addMonthsToMonthDate(_month, delta));
+    final target = DateUtils.addMonthsToMonthDate(_month, delta);
+    if (target.isAfter(_today) ||
+        target.isBefore(
+          DateTime(firstHistoryDay.year, firstHistoryDay.month),
+        )) {
+      return;
+    }
+    setState(() => _month = target);
   }
 
   Widget _calendar(MaterialLocalizations locale) {
     final first = DateUtils.firstDayOffset(_month.year, _month.month, locale);
     final days = DateUtils.getDaysInMonth(_month.year, _month.month);
     final theme = Theme.of(context);
-    final today = DateUtils.dateOnly(DateTime.now());
+    final today = _today;
     final start = locale.firstDayOfWeekIndex;
     final hasCounts = widget.counts.keys.any(
       (date) => date.month == _month.month && date.year == _month.year,
@@ -446,7 +532,7 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
           children: [
             IconButton(
               tooltip: locale.previousMonthTooltip,
-              onPressed: _month.year == 1 && _month.month == 1
+              onPressed: DateUtils.isSameMonth(_month, firstHistoryDay)
                   ? null
                   : () => _moveMonth(-1),
               icon: const Icon(Icons.chevron_left_rounded),
@@ -464,7 +550,7 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
             ),
             IconButton(
               tooltip: locale.nextMonthTooltip,
-              onPressed: _month.year == 9999 && _month.month == 12
+              onPressed: DateUtils.isSameMonth(_month, today)
                   ? null
                   : () => _moveMonth(1),
               icon: const Icon(Icons.chevron_right_rounded),
@@ -509,12 +595,15 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
     final scheme = theme.colorScheme;
     final locale = _locale!;
     final range = widget.range;
-    final selected = historyDayInRange(day, range);
-    final edge = day == range?.start || day == range?.end;
-    final count = widget.counts[day];
+    final enabled = selectableHistoryDay(day, today);
+    final selected = enabled && historyDayInRange(day, range);
+    final edge = enabled && (day == range?.start || day == range?.end);
+    final count = enabled ? widget.counts[day] : null;
     final label = locale.formatFullDate(day);
     final number = count == null ? null : locale.formatDecimal(count);
-    final color = edge
+    final color = !enabled
+        ? theme.disabledColor
+        : edge
         ? scheme.onPrimary
         : selected
         ? scheme.onSecondaryContainer
@@ -523,14 +612,15 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
         : scheme.onSurface;
     return Semantics(
       button: true,
+      enabled: enabled,
       selected: selected,
       label: number == null ? label : '$label, $number',
       excludeSemantics: true,
-      onTap: () => _pick(day),
+      onTap: enabled ? () => _pick(day) : null,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
-          onTap: () => _pick(day),
+          onTap: enabled ? () => _pick(day) : null,
           customBorder: const StadiumBorder(),
           child: ConstrainedBox(
             constraints: const BoxConstraints(
@@ -624,6 +714,7 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
   }
 
   void _pick(DateTime day) {
+    if (!selectableHistoryDay(day, _today)) return;
     _select(
       historySelection(_rangeMode ? _anchor : null, day),
       anchor: _rangeMode && _anchor == null ? day : null,

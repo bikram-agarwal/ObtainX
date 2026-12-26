@@ -440,13 +440,11 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
         : _groups;
 
     final filtered = _hasActiveFilters || (calendar && _range != null);
-    final emptyState = AppEmptyState(
-      illustration: filtered
-          ? const AppFilterEmptyIllustration()
-          : const AppUpdateHistoryEmptyIllustration(),
+    final emptyState = _HistoryEmptyState(
       title: tr(
         filtered ? 'updateHistoryNoMatchingEntries' : 'updateHistoryEmpty',
       ),
+      reduceMotion: reduceVisualEffects,
     );
 
     return AnimatedTheme(
@@ -637,7 +635,10 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                           sliver: SliverFillRemaining(
                             hasScrollBody: false,
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 24),
+                              padding: EdgeInsets.only(
+                                top: 20,
+                                bottom: _groups.isNotEmpty ? 96 : 32,
+                              ),
                               child: Center(child: emptyState),
                             ),
                           ),
@@ -660,6 +661,49 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+/// Keep the history message on one line without shrinking the illustration
+/// or changing the shared empty states on other pages.
+class _HistoryEmptyState extends StatelessWidget {
+  const _HistoryEmptyState({required this.title, required this.reduceMotion});
+
+  final String title;
+  final bool reduceMotion;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const AppUpdateHistoryEmptyIllustration(),
+          const SizedBox(height: 24),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              title,
+              maxLines: 1,
+              softWrap: false,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+          ),
+        ],
+      ),
+    );
+    if (reduceMotion || MediaQuery.disableAnimationsOf(context)) return content;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 420),
+      curve: kM3eGroupTransitionCurve,
+      child: content,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.scale(scale: 0.85 + 0.15 * value, child: child),
       ),
     );
   }
