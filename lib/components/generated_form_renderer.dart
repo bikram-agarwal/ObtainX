@@ -4,8 +4,11 @@ import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
+import 'package:obtainium/components/app_page_section_surface.dart';
 import 'package:obtainium/components/app_page_section_title.dart';
 import 'package:obtainium/components/app_dropdown_field.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, showAppDialog;
 import 'package:obtainium/components/category_action_chip.dart';
 import 'package:obtainium/components/generated_form_model.dart';
 import 'package:obtainium/components/m3e_slider_theme.dart';
@@ -85,6 +88,7 @@ class GeneratedForm extends StatefulWidget {
     this.prominentSectionHeaders = false,
     this.outlinedFieldsExternalLabels = false,
     this.wrapFormSectionsInCards = false,
+    this.useGlassSectionCards = false,
     this.outlinedFieldBorderRadius,
     this.tileMode = false,
   });
@@ -106,6 +110,9 @@ class GeneratedForm extends StatefulWidget {
 
   /// Group each [GeneratedFormSectionHeader] block in an app-page style card.
   final bool wrapFormSectionsInCards;
+
+  /// Uses the app-page surface for section cards, including in Liquid Glass mode.
+  final bool useGlassSectionCards;
 
   /// Upstream compatibility flag (settings-tile styled forms). The fork renders
   /// its own styled fields, so this is accepted for API parity but does not
@@ -1345,9 +1352,8 @@ class _GeneratedFormState extends State<GeneratedForm> {
           // (final-iteration) values by the time the closures are invoked.
           final tagInput = widget.items[r][e] as GeneratedFormTagInput;
           Future<void> onAddPressed() async {
-            final NavigatorState navigator = Navigator.of(context);
             final result = await showCategorySheet(
-              navigator.context,
+              context,
               initialColor: generateRandomLightColor(),
               initialName: '',
             );
@@ -1467,11 +1473,8 @@ class _GeneratedFormState extends State<GeneratedForm> {
                                 final oldEntry = temp.entries.firstWhere(
                                   (e) => e.value.value,
                                 );
-                                final NavigatorState navigator = Navigator.of(
-                                  context,
-                                );
                                 final result = await showCategorySheet(
-                                  navigator.context,
+                                  context,
                                   initialColor: Color(oldEntry.value.key),
                                   initialName: oldEntry.key,
                                 );
@@ -1527,7 +1530,7 @@ class _GeneratedFormState extends State<GeneratedForm> {
                                     null) {
                                   final message =
                                       tagInput.deleteConfirmationMessage!;
-                                  showDialog<Map<String, dynamic>?>(
+                                  showAppDialog<Map<String, dynamic>?>(
                                     context: context,
                                     builder: (BuildContext ctx) {
                                       return GeneratedFormModal(
@@ -1610,6 +1613,7 @@ class _GeneratedFormState extends State<GeneratedForm> {
                     outlinedFieldsExternalLabels:
                         widget.outlinedFieldsExternalLabels,
                     wrapFormSectionsInCards: widget.wrapFormSectionsInCards,
+                    useGlassSectionCards: widget.useGlassSectionCards,
                     items:
                         cloneFormItems(
                               (widget.items[r][e] as GeneratedFormSubForm)
@@ -1753,18 +1757,26 @@ class _GeneratedFormState extends State<GeneratedForm> {
           }
           sectionChildren.add(rowBars[2 * rowIndex]);
         }
+        final Widget cardBody = Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: sectionChildren,
+          ),
+        );
         sectionCards.add(
-          Container(
-            margin: const EdgeInsets.only(top: 8, bottom: 8),
-            decoration: appPageSectionCardDecoration(context),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: sectionChildren,
-              ),
-            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: widget.useGlassSectionCards
+                ? AppPageSectionSurface(
+                    showStandardBorder: true,
+                    child: cardBody,
+                  )
+                : Container(
+                    decoration: appPageSectionCardDecoration(context),
+                    child: cardBody,
+                  ),
           ),
         );
       }
@@ -1821,7 +1833,7 @@ class _GeneratedFormModalState extends State<GeneratedFormModal> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return AppAlertDialog(
       scrollable: true,
       title: Text(widget.title),
       contentPadding: appDialogContentPadding,

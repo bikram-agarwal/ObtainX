@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/components/app_smooth_surface.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show watchLiquidGlassEnabled;
 
 enum CategoryActionChipState {
   selected,
@@ -42,6 +44,7 @@ class CategoryActionChip extends StatelessWidget {
     required this.label,
     required this.color,
     required this.state,
+    this.isFilter = false,
     this.onPressed,
     this.outerPadding = const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
   });
@@ -49,6 +52,7 @@ class CategoryActionChip extends StatelessWidget {
   final String label;
   final Color color;
   final CategoryActionChipState state;
+  final bool isFilter;
   final VoidCallback? onPressed;
   final EdgeInsetsGeometry outerPadding;
 
@@ -61,15 +65,17 @@ class CategoryActionChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final bool liquidGlass = isFilter && watchLiquidGlassEnabled(context);
     final colorIsLight = _colorIsLightCache[color] ??=
         color.computeLuminance() > 0.35;
     final onColor = colorIsLight ? Colors.black87 : Colors.white;
     final mutedContainerColor = Color.alphaBlend(
       color.withValues(alpha: 0.10),
-      theme.colorScheme.surfaceContainerHighest,
+      scheme.surfaceContainerHighest,
     );
-    final mutedForegroundColor = theme.colorScheme.onSurfaceVariant.withValues(
-      alpha: 0.58,
+    final mutedForegroundColor = scheme.onSurfaceVariant.withValues(
+      alpha: liquidGlass ? 0.78 : 0.58,
     );
 
     Widget? avatar;
@@ -131,20 +137,26 @@ class CategoryActionChip extends StatelessWidget {
         borderSide = BorderSide.none;
         avatar = null;
       case CategoryActionChipState.add:
-        containerColor = color;
-        foregroundColor = onColor;
+        containerColor = liquidGlass
+            ? Color.lerp(scheme.primaryContainer, color, 0.18)!
+            : color;
+        foregroundColor = liquidGlass ? scheme.onPrimaryContainer : onColor;
         decoration = TextDecoration.none;
         fontWeight = FontWeight.w600;
         borderSide = BorderSide.none;
         avatar = Icon(Icons.add, size: 18, color: foregroundColor);
       case CategoryActionChipState.remove:
-        containerColor = theme.colorScheme.surfaceContainerHighest.withValues(
-          alpha: 0.3,
-        );
-        foregroundColor = theme.colorScheme.onSurface.withValues(alpha: 0.55);
+        containerColor = isFilter
+            ? Color.lerp(scheme.secondaryContainer, color, 0.18)!
+            : scheme.surfaceContainerHighest.withValues(alpha: 0.3);
+        foregroundColor = isFilter
+            ? scheme.onSecondaryContainer
+            : scheme.onSurface.withValues(alpha: 0.55);
         decoration = TextDecoration.lineThrough;
-        fontWeight = FontWeight.w500;
-        borderSide = BorderSide(color: color.withValues(alpha: 0.55));
+        fontWeight = isFilter ? FontWeight.w600 : FontWeight.w500;
+        borderSide = isFilter
+            ? BorderSide.none
+            : BorderSide(color: color.withValues(alpha: 0.55));
         avatar = Icon(Icons.close, size: 18, color: foregroundColor);
     }
 
@@ -155,8 +167,9 @@ class CategoryActionChip extends StatelessWidget {
         borderColor: borderSide.style == BorderStyle.none
             ? null
             : borderSide.color,
-        borderWidth: borderSide.width,
+        borderWidth: liquidGlass ? 1 : borderSide.width,
         borderRadius: 999,
+        liquidGlass: liquidGlass,
         padding: EdgeInsetsDirectional.fromSTEB(
           avatar == null ? 12 : 9,
           6,

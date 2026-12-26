@@ -948,6 +948,18 @@ class SettingsProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  // Defaults to off; forced off when [reduceVisualEffects] is enabled while
+  // preserving the user's saved preference for when reduced effects is off.
+  bool get liquidGlassEnabled {
+    if (reduceVisualEffects) return false;
+    return prefs?.getBool('liquidGlassEnabled') ?? false;
+  }
+
+  set liquidGlassEnabled(bool value) {
+    prefs?.setBool('liquidGlassEnabled', value);
+    notifyListeners();
+  }
+
   // Master "low-fidelity mode" toggle. When on:
   //   - Forces [progressiveBlurEnabled] off regardless of its own setting,
   //     so all BackdropFilter passes are skipped.

@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:obtainium/app_distribution.dart';
 import 'package:obtainium/app_ui_scaling.dart';
 import 'package:obtainium/components/legacy_material_bridge.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, liquidGlassFallbackColor, showAppDialog;
 import 'package:obtainium/components/tv_focus.dart'
     show TvFocusHighlight, TvPopupFocusObserver;
 import 'package:obtainium/pages/home.dart';
@@ -598,10 +600,10 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
     }
     final BuildContext? dialogContext = globalNavigatorKey.currentContext;
     if (dialogContext == null || !dialogContext.mounted) return;
-    final bool? openSettings = await showDialog<bool>(
+    final bool? openSettings = await showAppDialog<bool>(
       context: dialogContext,
       builder: (BuildContext alertContext) {
-        return AlertDialog(
+        return AppAlertDialog(
           title: Text(tr('batteryOptimizationWarningTitle')),
           contentPadding: appDialogContentPadding,
           content: Text(tr('batteryOptimizationWarningBody')),
@@ -785,17 +787,32 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
   // cached, so the map lookup hits by identity and stays bounded to the live
   // light/dark pair (see the clear() above).
   String? _appThemeCacheFont;
+  bool? _appThemeCacheLiquidGlass;
   final Map<ColorScheme, ThemeData> _appThemeCache = {};
 
-  ThemeData _resolveAppThemeData(ColorScheme scheme, String? fontFamily) {
-    if (_appThemeCacheFont != fontFamily) {
+  ThemeData _resolveAppThemeData(
+    ColorScheme scheme,
+    String? fontFamily, {
+    required bool liquidGlassEnabled,
+  }) {
+    if (_appThemeCacheFont != fontFamily ||
+        _appThemeCacheLiquidGlass != liquidGlassEnabled) {
       _appThemeCache.clear();
       _appThemeCacheFont = fontFamily;
+      _appThemeCacheLiquidGlass = liquidGlassEnabled;
     }
-    return _appThemeCache[scheme] ??= _buildAppThemeData(scheme, fontFamily);
+    return _appThemeCache[scheme] ??= _buildAppThemeData(
+      scheme,
+      fontFamily,
+      liquidGlassEnabled: liquidGlassEnabled,
+    );
   }
 
-  ThemeData _buildAppThemeData(ColorScheme scheme, String? fontFamily) {
+  ThemeData _buildAppThemeData(
+    ColorScheme scheme,
+    String? fontFamily, {
+    required bool liquidGlassEnabled,
+  }) {
     // Best-of-both M3E theme: upstream's shape/motion tokens (RoundedSuperellipse
     // cards/dialogs/fields, stadium buttons/chips, FadeForwards page transitions)
     // via [buildObtainiumTheme], layered with the fork's boosted colour science
@@ -816,9 +833,13 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
       navigationBarTheme: _navigationBarThemeFor(scheme, base.textTheme),
       segmentedButtonTheme: appSegmentedButtonTheme(scheme),
       switchTheme: appSwitchTheme(scheme),
-      tooltipTheme: _tooltipThemeFor(scheme),
+      tooltipTheme: _tooltipThemeFor(
+        scheme,
+        liquidGlassEnabled: liquidGlassEnabled,
+      ),
       // Fork: tighten dialog action padding + text-button tap target (the "dead
       // space under the dialog action row" fix), keeping the M3E shapes.
+      // Dialogs use AppAlertDialog for full Liquid Glass BackdropFilter blur.
       dialogTheme: appDialogTheme().copyWith(shape: base.dialogTheme.shape),
       textButtonTheme: TextButtonThemeData(
         style: appTextButtonTheme().style!.merge(base.textButtonTheme.style),
@@ -842,12 +863,18 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
   // pointer routing used to recreate [RawTooltipState] and spam "multiple
   // tickers" framework errors. Call sites that need visible tooltips (e.g.
   // [HelpHintIcon]) set triggerMode explicitly.
-  TooltipThemeData _tooltipThemeFor(ColorScheme scheme) {
-    final Color background = Color.lerp(
+  TooltipThemeData _tooltipThemeFor(
+    ColorScheme scheme, {
+    required bool liquidGlassEnabled,
+  }) {
+    final Color baseBackground = Color.lerp(
       scheme.surfaceContainerHighest,
       scheme.inverseSurface,
       0.18,
     )!;
+    final Color background = liquidGlassEnabled
+        ? liquidGlassFallbackColor(scheme, baseColor: baseBackground)
+        : baseBackground;
     return TooltipThemeData(
       triggerMode: TooltipTriggerMode.manual,
       decoration: ShapeDecoration(
@@ -929,6 +956,7 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
         s.useBlackTheme,
         s.useGradientBackground,
         s.shadingIntensity,
+        s.liquidGlassEnabled,
         s.theme,
         s.appUiScale,
         s.customFontPath,
@@ -1115,10 +1143,12 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
           final ThemeData lightTheme = _resolveAppThemeData(
             themeColorScheme,
             appFontFamily,
+            liquidGlassEnabled: settingsProvider.liquidGlassEnabled,
           );
           final ThemeData darkTheme = _resolveAppThemeData(
             darkThemeColorScheme,
             appFontFamily,
+            liquidGlassEnabled: settingsProvider.liquidGlassEnabled,
           );
           return MaterialApp(
             title: 'ObtainX',

@@ -18,6 +18,8 @@ import 'package:obtainium/app_sources/fdroidrepo.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/app_sources/izzyondroid.dart';
 import 'package:obtainium/components/app_detail_widgets.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, showAppDialog;
 import 'package:obtainium/core/logging/app_logger.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/installers/dhizuku_installer.dart';
@@ -1168,10 +1170,10 @@ extension AppsProviderInstall on AppsProvider {
           if (navigator == null || !navigator.mounted) {
             throw ObtainiumError(tr('cancelled'));
           }
-          return showDialog<bool>(
+          return showAppDialog<bool>(
             context: navigator.context,
             barrierDismissible: false,
-            builder: (BuildContext dialogContext) => AlertDialog(
+            builder: (BuildContext dialogContext) => AppAlertDialog(
               title: Text(tr('insecureDownloadUrl')),
               contentPadding: appDialogContentPadding,
               content: Text(tr('cleartextDownloadWarningExplanation')),
@@ -2341,7 +2343,7 @@ extension AppsProviderInstall on AppsProvider {
           MapEntry<String, String>? chosen = appFileUrl;
           final NavigatorState? navigator = globalNavigatorKey.currentState;
           if (needsPicker && navigator != null && navigator.mounted) {
-            chosen = await showDialog(
+            chosen = await showAppDialog(
               context: navigator.context,
               builder: (BuildContext ctx) {
                 final Widget picker = AppFilePicker(
@@ -2367,7 +2369,7 @@ extension AppsProviderInstall on AppsProvider {
               navigator != null &&
               navigator.mounted) {
             if (!settingsProvider.hideAPKOriginWarning &&
-                await showDialog(
+                await showAppDialog(
                       context: navigator.context,
                       builder: (BuildContext ctx) {
                         return APKOriginWarningDialog(
@@ -3330,7 +3332,7 @@ extension AppsProviderInstall on AppsProvider {
       }
       final ThemeData dialogTheme = Theme.of(navigator.context);
       final MalwareScanDialogChoice? choice =
-          await showDialog<MalwareScanDialogChoice>(
+          await showAppDialog<MalwareScanDialogChoice>(
             context: navigator.context,
             barrierDismissible: false,
             builder: (BuildContext ctx) => Theme(
@@ -3824,7 +3826,7 @@ extension AppsProviderInstall on AppsProvider {
       final NavigatorState? navigator = globalNavigatorKey.currentState;
       if (navigator == null || !navigator.mounted) return false;
       final ThemeData dialogTheme = Theme.of(navigator.context);
-      return showDialog<bool>(
+      return showAppDialog<bool>(
         context: navigator.context,
         barrierDismissible: false,
         builder: (BuildContext ctx) => Theme(

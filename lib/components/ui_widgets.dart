@@ -3,6 +3,14 @@ import 'dart:ui' as ui show TextDirection;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show
+        AppAlertDialog,
+        LiquidGlassSurface,
+        liquidGlassFabTint,
+        showAppDialog,
+        watchLiquidGlassEnabled;
+import 'package:obtainium/theme.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/components/tv_focus.dart' show focusedTextInput;
 import 'package:obtainium/providers/settings_provider.dart';
@@ -48,34 +56,54 @@ class AppPageFab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final bool liquidGlass = watchLiquidGlassEnabled(context);
     final FloatingActionButtonThemeData fabTheme = FloatingActionButtonTheme.of(
       context,
     );
     final ShapeBorder? shape = fabTheme.shape;
-    final Widget fab = FloatingActionButton(
+    final Color resolvedColor =
+        backgroundColor ??
+        fabTheme.backgroundColor ??
+        (theme.useMaterial3
+            ? theme.colorScheme.primaryContainer
+            : theme.colorScheme.secondary);
+    final Widget rawFab = FloatingActionButton(
       heroTag: heroTag,
       tooltip: tooltip,
-      backgroundColor: shape is RoundedSuperellipseBorder
+      backgroundColor: liquidGlass || shape is RoundedSuperellipseBorder
           ? Colors.transparent
           : backgroundColor,
       foregroundColor: foregroundColor,
-      elevation: elevation,
+      elevation: liquidGlass ? 0 : elevation,
+      focusElevation: liquidGlass ? 0 : null,
+      hoverElevation: liquidGlass ? 0 : null,
+      highlightElevation: liquidGlass ? 0 : null,
       onPressed: onPressed,
-      child: shape is RoundedSuperellipseBorder
-          ? Ink(
-              decoration: ShapeDecoration(
-                color:
-                    backgroundColor ??
-                    fabTheme.backgroundColor ??
-                    (theme.useMaterial3
-                        ? theme.colorScheme.primaryContainer
-                        : theme.colorScheme.secondary),
-                shape: _SmoothFabFill(borderRadius: shape.borderRadius),
-              ),
-              child: Center(child: child),
-            )
-          : child,
+      child: liquidGlass
+          ? child
+          : (shape is RoundedSuperellipseBorder
+                ? Ink(
+                    decoration: ShapeDecoration(
+                      color: resolvedColor,
+                      shape: _SmoothFabFill(borderRadius: shape.borderRadius),
+                    ),
+                    child: Center(child: child),
+                  )
+                : child),
     );
+    final Widget fab = liquidGlass
+        ? LiquidGlassSurface(
+            shape: shape,
+            borderRadius: BorderRadius.circular(AppRadii.fab),
+            tintColor: liquidGlassFabTint(
+              theme.colorScheme,
+              baseColor: resolvedColor,
+            ),
+            blurRadius: 3.0,
+            rimWidth: 1.0,
+            child: rawFab,
+          )
+        : rawFab;
     if (!includeBottomClearance) return fab;
     return Padding(
       padding: EdgeInsets.only(
@@ -249,9 +277,9 @@ Future<bool> showConfirmDialog(
   String? cancelText,
   bool autofocusConfirm = false,
 }) async {
-  final confirmed = await showDialog<bool>(
+  final confirmed = await showAppDialog<bool>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => AppAlertDialog(
       title: Text(title),
       content: content,
       actions: [

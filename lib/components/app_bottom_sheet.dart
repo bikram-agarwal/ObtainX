@@ -2,7 +2,9 @@ import 'dart:math' as math;
 import 'dart:ui' show FlutterView;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart';
 import 'package:obtainium/components/tv_focus.dart' show TvInitialFocus;
+import 'package:obtainium/theme.dart';
 
 /// Presents [builder] as a modal bottom sheet with the app's standard chrome:
 /// the themed M3 Expressive shape, the framework drag handle, and (optionally)
@@ -23,6 +25,7 @@ Future<T?> showAppModalSheet<T>({
   bool enableDrag = true,
   bool useRootNavigator = false,
 }) {
+  final bool liquidGlass = readLiquidGlassEnabled(context);
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
@@ -32,13 +35,39 @@ Future<T?> showAppModalSheet<T>({
     isDismissible: isDismissible,
     enableDrag: enableDrag,
     useRootNavigator: useRootNavigator,
-    backgroundColor: backgroundColor,
+    backgroundColor: liquidGlass ? Colors.transparent : backgroundColor,
+    elevation: liquidGlass ? 0 : null,
     // Full width overrides the M3 default that caps sheet width on wide screens.
     constraints: fullWidth
         ? const BoxConstraints(maxWidth: double.infinity)
         : null,
     builder: (BuildContext sheetContext) {
       final Widget sheet = builder(sheetContext);
+      final Widget chrome = _AppSheetChrome(
+        enableDrag: enableDrag,
+        child: fullWidth
+            ? sheet
+            : MediaQuery.removePadding(
+                context: sheetContext,
+                removeLeft: true,
+                removeRight: true,
+                child: sheet,
+              ),
+      );
+      final Widget wrappedChrome = liquidGlass
+          ? LiquidGlassSurface(
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(AppRadii.xlarge),
+              ),
+              tintColor: liquidGlassSheetTint(
+                Theme.of(sheetContext).colorScheme,
+                baseColor: backgroundColor,
+              ),
+              blurRadius: 12.0,
+              showShadow: false,
+              child: chrome,
+            )
+          : chrome;
       return Padding(
         // Keep the sheet itself above the keyboard. Putting this inset inside
         // the scroll view only adds hidden space below the focused field and
@@ -46,17 +75,7 @@ Future<T?> showAppModalSheet<T>({
         padding: EdgeInsets.only(
           bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
         ),
-        child: _AppSheetChrome(
-          enableDrag: enableDrag,
-          child: fullWidth
-              ? sheet
-              : MediaQuery.removePadding(
-                  context: sheetContext,
-                  removeLeft: true,
-                  removeRight: true,
-                  child: sheet,
-                ),
-        ),
+        child: wrappedChrome,
       );
     },
   );
@@ -229,6 +248,7 @@ class _AppSheetScaffoldState extends State<AppSheetScaffold> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final bool liquidGlass = watchLiquidGlassEnabled(context);
     // padding, not viewPadding: an open keyboard covers the system nav bar, and
     // showAppModalSheet has already lifted the whole sheet above the keyboard,
     // so re-adding the nav-bar inset here would only eat height the body needs.
@@ -254,7 +274,9 @@ class _AppSheetScaffoldState extends State<AppSheetScaffold> {
           final Widget? footerSection = widget.footer == null
               ? null
               : Material(
-                  color: theme.colorScheme.surfaceContainerLow,
+                  color: liquidGlass
+                      ? Colors.transparent
+                      : theme.colorScheme.surfaceContainerLow,
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(
                       widget.footerPadding.left,

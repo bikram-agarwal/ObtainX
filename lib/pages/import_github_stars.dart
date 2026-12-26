@@ -7,6 +7,8 @@ import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/app_sources/githubstars.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
 import 'package:obtainium/components/legacy_material_bridge.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show showAppDialog;
 import 'package:obtainium/components/ui_widgets.dart' show unfocusTextInput;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/pages/import_export.dart';
@@ -134,7 +136,7 @@ class _ImportGitHubStarsContentState extends State<ImportGitHubStarsContent> {
                       ),
                     );
                   } else if (navigator.mounted) {
-                    await showDialog<void>(
+                    await showAppDialog<void>(
                       context: navigator.context,
                       builder: (_) => ImportErrorDialog(
                         urlsLength: selectedUrls.length,

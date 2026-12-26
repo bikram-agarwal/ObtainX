@@ -1,5 +1,7 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
@@ -39,7 +41,7 @@ class _AppFilePickerState extends State<AppFilePicker> {
     fileUrl ??=
         widget.initVal ??
         (urlsToSelectFrom.isNotEmpty ? urlsToSelectFrom.first : null);
-    return AlertDialog(
+    return AppAlertDialog(
       scrollable: true,
       title: Text(
         widget.pickAnyAsset
@@ -149,7 +151,7 @@ class _APKOriginWarningDialogState extends State<APKOriginWarningDialog> {
   @override
   Widget build(BuildContext context) {
     final isTV = context.read<SettingsProvider>().isTV;
-    return AlertDialog(
+    return AppAlertDialog(
       scrollable: true,
       title: Text(tr('warning')),
       content: Column(
@@ -239,7 +241,7 @@ class MalwareScanWarningDialog extends StatelessWidget {
     // a retry (here or later) costs no bandwidth. Neither applies to a real
     // detection, so a flagged APK gets no retry.
     final bool scanFailed = !flagged;
-    return AlertDialog(
+    return AppAlertDialog(
       scrollable: true,
       title: Text(
         tr(flagged ? 'malwareScanFlaggedTitle' : 'malwareScanErrorTitle'),
@@ -321,7 +323,7 @@ class SigningCertMismatchDialog extends StatelessWidget {
       ],
     );
 
-    return AlertDialog(
+    return AppAlertDialog(
       scrollable: true,
       title: Text(tr('signingCertMismatchTitle')),
       contentPadding: appDialogContentPadding,

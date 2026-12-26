@@ -25,6 +25,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:progress_indicator_m3e/progress_indicator_m3e.dart';
 import 'package:obtainium/components/legacy_material_bridge.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, LiquidGlassFab, showAppDialog;
 import 'package:obtainium/app_sources/apkmirror.dart';
 import 'package:obtainium/app_sources/codeberg.dart';
 import 'package:obtainium/app_sources/github.dart';
@@ -32,6 +34,7 @@ import 'package:obtainium/app_sources/gitlab.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
 import 'package:obtainium/components/app_details_container.dart';
 import 'package:obtainium/components/app_dropdown_field.dart';
+import 'package:obtainium/components/app_smooth_surface.dart';
 import 'package:obtainium/components/bulk_category_editor.dart';
 import 'package:obtainium/components/bulk_update_sheet.dart';
 import 'package:obtainium/components/category_action_chip.dart';
@@ -710,6 +713,7 @@ int _appsPageSettingsRebuildToken(SettingsProvider s, String? viewSettingsId) {
     s.highlightTouchTargets,
     s.progressiveBlurEnabled,
     s.reduceVisualEffects,
+    s.liquidGlassEnabled,
     s.useGradientBackground,
     s.cardCornerScale,
     s.leftSwipeAction,
@@ -3312,26 +3316,36 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                   Stack(
                     clipBehavior: Clip.none,
                     children: [
-                      FloatingActionButton.small(
-                        heroTag: '${heroScope}_update_all_fab',
-                        elevation: 6,
-                        highlightElevation: 8,
-                        backgroundColor: Theme.of(context)
-                            .colorScheme
-                            .primaryContainer,
-                        foregroundColor: Theme.of(context)
-                            .colorScheme
-                            .onPrimaryContainer,
-                        onPressed: () {
-                          hapticSelection();
-                          runMassObtain();
-                        },
-                        tooltip: null,
-                        child: Icon(
-                          Icons.file_download_outlined,
-                          size: 20,
-                          semanticLabel: tr('installUpdateApps'),
-                        ),
+                      LiquidGlassFab(
+                        tintBaseColor: Theme.of(
+                          context,
+                        ).colorScheme.primaryContainer,
+                        builder: (BuildContext context, bool liquidGlass) =>
+                            FloatingActionButton.small(
+                              heroTag: '${heroScope}_update_all_fab',
+                              elevation: liquidGlass ? 0 : 6,
+                              focusElevation: liquidGlass ? 0 : null,
+                              hoverElevation: liquidGlass ? 0 : null,
+                              highlightElevation: liquidGlass ? 0 : 8,
+                              backgroundColor: liquidGlass
+                                  ? Colors.transparent
+                                  : Theme.of(
+                                      context,
+                                    ).colorScheme.primaryContainer,
+                              foregroundColor: Theme.of(
+                                context,
+                              ).colorScheme.onPrimaryContainer,
+                              onPressed: () {
+                                hapticSelection();
+                                runMassObtain();
+                              },
+                              tooltip: null,
+                              child: Icon(
+                                Icons.file_download_outlined,
+                                size: 20,
+                                semanticLabel: tr('installUpdateApps'),
+                              ),
+                            ),
                       ),
                       if (pageUpdateCount > 0)
                         Positioned(
@@ -3339,9 +3353,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                           bottom: -4,
                           child: Badge(
                             label: Text(pageUpdateCount.toString()),
-                            backgroundColor: Theme.of(context)
-                                .colorScheme
-                                .error,
+                            backgroundColor: Theme.of(
+                              context,
+                            ).colorScheme.error,
                             textColor: Theme.of(context).colorScheme.onError,
                           ),
                         ),
@@ -3350,44 +3364,64 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                 else
                   const SizedBox.shrink(),
                 if (isSelectionActive)
-                  FloatingActionButton.small(
-                    heroTag: '${heroScope}_actions_fab',
-                    elevation: 6,
-                    highlightElevation: 8,
-                    backgroundColor: Theme.of(context).colorScheme.primary,
-                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                    onPressed: () {
-                      hapticSelection();
-                      openSelectionActionsSheet();
-                    },
-                    tooltip: null,
-                    child: Icon(
-                      Icons.checklist,
-                      size: 20,
-                      semanticLabel: plural('action', 2),
-                    ),
+                  LiquidGlassFab(
+                    tintBaseColor: Theme.of(context).colorScheme.primary,
+                    builder: (BuildContext context, bool liquidGlass) =>
+                        FloatingActionButton.small(
+                          heroTag: '${heroScope}_actions_fab',
+                          elevation: liquidGlass ? 0 : 6,
+                          focusElevation: liquidGlass ? 0 : null,
+                          hoverElevation: liquidGlass ? 0 : null,
+                          highlightElevation: liquidGlass ? 0 : 8,
+                          backgroundColor: liquidGlass
+                              ? Colors.transparent
+                              : Theme.of(context).colorScheme.primary,
+                          foregroundColor: Theme.of(
+                            context,
+                          ).colorScheme.onPrimary,
+                          onPressed: () {
+                            hapticSelection();
+                            openSelectionActionsSheet();
+                          },
+                          tooltip: null,
+                          child: Icon(
+                            Icons.checklist,
+                            size: 20,
+                            semanticLabel: plural('action', 2),
+                          ),
+                        ),
                   )
                 else
-                  FloatingActionButton.small(
-                    heroTag: '${heroScope}_view_options_fab',
-                    elevation: 6,
-                    highlightElevation: 8,
-                    backgroundColor: Theme.of(context)
-                        .colorScheme
-                        .surfaceContainerHighest,
-                    foregroundColor: Theme.of(context)
-                        .colorScheme
-                        .onSurfaceVariant,
-                    onPressed: () {
-                      hapticSelection();
-                      openViewOptionsSheet();
-                    },
-                    tooltip: null,
-                    child: Icon(
-                      Icons.tune,
-                      size: 20,
-                      semanticLabel: tr('appsViewOptions'),
-                    ),
+                  LiquidGlassFab(
+                    tintBaseColor: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    builder: (BuildContext context, bool liquidGlass) =>
+                        FloatingActionButton.small(
+                          heroTag: '${heroScope}_view_options_fab',
+                          elevation: liquidGlass ? 0 : 6,
+                          focusElevation: liquidGlass ? 0 : null,
+                          hoverElevation: liquidGlass ? 0 : null,
+                          highlightElevation: liquidGlass ? 0 : 8,
+                          backgroundColor: liquidGlass
+                              ? Colors.transparent
+                              : Theme.of(
+                                  context,
+                                ).colorScheme.surfaceContainerHighest,
+                          foregroundColor: Theme.of(
+                            context,
+                          ).colorScheme.onSurfaceVariant,
+                          onPressed: () {
+                            hapticSelection();
+                            openViewOptionsSheet();
+                          },
+                          tooltip: null,
+                          child: Icon(
+                            Icons.tune,
+                            size: 20,
+                            semanticLabel: tr('appsViewOptions'),
+                          ),
+                        ),
                   ),
               ],
             ),
@@ -3924,33 +3958,63 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     return sourceKey;
   }
 
-  /// Builds a single dismissible [InputChip] for the filter chips row.
-  Widget _filterChip(String label, VoidCallback onDelete) {
-    return InputChip(
-      label: Text(label, style: const TextStyle(fontSize: 12)),
-      onDeleted: onDelete,
-      deleteIcon: const Icon(Icons.close, size: 16),
-      // The default delete-icon box reserves a large tap target that reads as
-      // oversized horizontal padding around the ✕. Shrink the box to the icon
-      // and drop the label→icon gap so the ✕ sits snug against the text.
-      deleteIconBoxConstraints: const BoxConstraints.tightFor(
-        width: 18,
-        height: 18,
-      ),
-      labelPadding: const EdgeInsets.only(left: 6, right: 2),
-      shape: const StadiumBorder(),
-      clipBehavior: Clip.antiAlias,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      visualDensity: VisualDensity.compact,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-    );
-  }
-
-  /// Builds a pinned row of dismissible filter chips for every active
-  /// non-text filter. Returns [null] when no non-text filters are active
-  /// (which causes [CustomAppBar] to omit the bottom bar entirely).
+  /// Builds a pinned row of dismissible chips for the visible active filters.
   PreferredSizeWidget? _buildFilterChipsRow(VoidCallback onOpenFilterSheet) {
     final chips = <Widget>[];
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final bool liquidGlass = context.read<SettingsProvider>().liquidGlassEnabled;
+
+    Widget filterChip(String label, VoidCallback onDelete) {
+      final Color foregroundColor = scheme.onPrimaryContainer;
+      final Widget chip = InputChip(
+        label: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            color: foregroundColor,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        onDeleted: onDelete,
+        deleteIcon: const Icon(Icons.close, size: 16),
+        deleteIconColor: foregroundColor,
+        // Keep the close icon snug against the label in the pinned row.
+        deleteIconBoxConstraints: const BoxConstraints.tightFor(
+          width: 18,
+          height: 18,
+        ),
+        labelPadding: const EdgeInsets.only(left: 6, right: 2),
+        shape: const StadiumBorder(),
+        side: BorderSide.none,
+        color: WidgetStatePropertyAll(
+          liquidGlass ? Colors.transparent : scheme.primaryContainer,
+        ),
+        elevation: liquidGlass ? 0 : null,
+        surfaceTintColor: liquidGlass ? Colors.transparent : null,
+        clipBehavior: Clip.antiAlias,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      );
+      if (!liquidGlass) return chip;
+
+      return AppSmoothRoundedSurface(
+        backgroundColor: scheme.primaryContainer,
+        borderRadius: 999,
+        liquidGlass: true,
+        boxShadow: [
+          BoxShadow(
+            color: scheme.shadow.withValues(
+              alpha: scheme.brightness == Brightness.dark ? 0.22 : 0.11,
+            ),
+            offset: const Offset(0, 2),
+            blurRadius: 5,
+          ),
+        ],
+        child: chip,
+      );
+    }
 
     // ── Text filters ────────────────────────────────────────────────────────
     // Author and app ID have no other on-page indicator (author is set from
@@ -3962,7 +4026,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     // visible search field.
     if (filter.nameFilter.trim().isNotEmpty && !_searchExpanded) {
       chips.add(
-        _filterChip('${tr('appName')}: ${filter.nameFilter.trim()}', () {
+        filterChip('${tr('appName')}: ${filter.nameFilter.trim()}', () {
           setState(() {
             filter.nameFilter = '';
             _searchController.clear();
@@ -3972,7 +4036,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     }
     if (filter.authorFilter.trim().isNotEmpty) {
       chips.add(
-        _filterChip(
+        filterChip(
           '${tr('author')}: ${filter.authorFilter.trim()}',
           () => setState(() => filter.authorFilter = ''),
         ),
@@ -3980,7 +4044,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     }
     if (filter.packageIdFilter.isNotEmpty) {
       chips.add(
-        _filterChip(
+        filterChip(
           '${tr('appId')}: ${filter.packageIdFilter}',
           () => setState(() => filter.packageIdFilter = ''),
         ),
@@ -3996,7 +4060,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         return;
       }
       chips.add(
-        _filterChip(
+        filterChip(
           visibilityFilterChipLabel(label, intent),
           () => setState(() => onClear(CategoryFilterIntent.neutral)),
         ),
@@ -4021,7 +4085,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
 
     if (filter.sourceFilter.isNotEmpty) {
       chips.add(
-        _filterChip(
+        filterChip(
           '${tr('source')}: ${_getSourceName(filter.sourceFilter)}',
           () => setState(() => filter.sourceFilter = ''),
         ),
@@ -4030,7 +4094,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
 
     for (final cat in filter.includedCategoryFilter) {
       chips.add(
-        _filterChip(
+        filterChip(
           cat,
           () => setState(
             () => filter.includedCategoryFilter = Set.from(
@@ -4044,7 +4108,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     if (filter.includedCategoryFilter.length > 1 &&
         filter.categoryMatchMode == CategoryFilterMatchMode.all) {
       chips.add(
-        _filterChip(
+        filterChip(
           tr('categoryMatchAllActive'),
           () => setState(
             () => filter.categoryMatchMode = CategoryFilterMatchMode.any,
@@ -4055,7 +4119,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
 
     for (final cat in filter.excludedCategoryFilter) {
       chips.add(
-        _filterChip(
+        filterChip(
           '-$cat',
           () => setState(
             () => filter.excludedCategoryFilter = Set.from(
@@ -4086,27 +4150,30 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
       ),
     );
 
+    final Widget chipRow = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          filterIcon,
+          ...chips.expand((c) => [c, const SizedBox(width: 6)]).toList()
+            ..removeLast(),
+          // Balance the funnel's width so the chips themselves stay centered.
+          const SizedBox(width: iconSlot),
+        ],
+      ),
+    );
     return PreferredSize(
       preferredSize: const Size.fromHeight(44),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            filterIcon,
-            ...chips.expand((c) => [c, const SizedBox(width: 6)]).toList()
-              ..removeLast(),
-            // The app bar centers this row's content when it fits. A leading
-            // icon would drag that centering right, off-centering the chips; a
-            // trailing spacer equal to the icon's slot re-balances it so the
-            // CHIPS (not the icon+chips group) are what's centered, with the
-            // icon hanging in the left gap next to the first chip. Harmless
-            // extra scroll space once the row overflows.
-            const SizedBox(width: iconSlot),
-          ],
-        ),
-      ),
+      // The InputChip has its own Material canvas beneath its ink. Let the
+      // opaque glass gradient supply the fill for both layers.
+      child: liquidGlass
+          ? Theme(
+              data: theme.copyWith(canvasColor: Colors.transparent),
+              child: chipRow,
+            )
+          : chipRow,
     );
   }
 
@@ -5955,10 +6022,10 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
 
     Future<dynamic> showMassMarkDialog([Iterable<App>? targetApps]) {
       final appsToMark = (targetApps ?? getSelectedApps()).toList();
-      return showDialog(
+      return showAppDialog(
         context: context,
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(
               tr(
                 'markXSelectedAppsAsUpdated',
@@ -8316,7 +8383,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     // deliberate toggle may write the flag.
     var showOnHomeTouched = false;
 
-    showDialog<void>(
+    showAppDialog<void>(
       context: context,
       builder: (dCtx) => StatefulBuilder(
         builder: (dCtx, setDState) {
@@ -8328,9 +8395,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
           );
           Future<void> createNewFolder() async {
             final nameCtrl = TextEditingController();
-            final name = await showDialog<String>(
+            final name = await showAppDialog<String>(
               context: dCtx,
-              builder: (ctx) => AlertDialog(
+              builder: (ctx) => AppAlertDialog(
                 scrollable: true,
                 title: Text(tr('newFolder')),
                 contentPadding: appDialogContentPadding,
@@ -8382,7 +8449,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
             });
           }
 
-          return AlertDialog(
+          return AppAlertDialog(
             insetPadding: const EdgeInsets.symmetric(
               horizontal: 16,
               vertical: 24,
@@ -9595,6 +9662,7 @@ class _TriStateCategoryFilterChip extends StatelessWidget {
             label: category,
             color: color,
             state: chipState,
+            isFilter: true,
             onPressed: onCycle,
           ),
         ),

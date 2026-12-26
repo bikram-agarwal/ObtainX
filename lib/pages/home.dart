@@ -6,6 +6,8 @@ import 'package:app_links/app_links.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:obtainium/components/liquid_glass_nav_pill.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart';
 import 'package:obtainium/components/ui_widgets.dart' show unfocusTextInput;
 import 'package:obtainium/layout_breakpoints.dart';
 import 'package:obtainium/custom_errors.dart';
@@ -21,6 +23,7 @@ import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
 import 'package:obtainium/services/shared_url_receiver.dart';
+import 'package:obtainium/theme.dart';
 import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:provider/provider.dart';
 
@@ -787,6 +790,7 @@ class HomePageState extends State<HomePage> {
     required int selectedIndex,
     required int updateCount,
     required bool blurBottomNav,
+    required bool liquidGlassEnabled,
     required ColorScheme scheme,
     required BuildContext context,
   }) {
@@ -805,7 +809,9 @@ class HomePageState extends State<HomePage> {
         return _floatingHomeNavigationBarContent(
           pages: pages,
           selectedIndex: selectedIndex,
+          updateCount: updateCount,
           blurBottomNav: blurBottomNav,
+          liquidGlassEnabled: liquidGlassEnabled,
           scheme: scheme,
           context: context,
         );
@@ -816,7 +822,9 @@ class HomePageState extends State<HomePage> {
   Widget _floatingHomeNavigationBarContent({
     required List<NavigationPageItem> pages,
     required int selectedIndex,
+    required int updateCount,
     required bool blurBottomNav,
+    required bool liquidGlassEnabled,
     required ColorScheme scheme,
     required BuildContext context,
   }) {
@@ -852,10 +860,16 @@ class HomePageState extends State<HomePage> {
 
           // 1. Left side FAB: Update-all FAB (when operations available) with bottom-left badge
           if (state.hasMassObtainOperations) {
-            final Widget fabButton = FloatingActionButton.small(
+            final Widget rawFabButton = FloatingActionButton.small(
               heroTag: 'home_update_all_fab',
-              backgroundColor: scheme.primaryContainer,
+              backgroundColor: liquidGlassEnabled
+                  ? Colors.transparent
+                  : scheme.primaryContainer,
               foregroundColor: scheme.onPrimaryContainer,
+              elevation: liquidGlassEnabled ? 0 : null,
+              focusElevation: liquidGlassEnabled ? 0 : null,
+              hoverElevation: liquidGlassEnabled ? 0 : null,
+              highlightElevation: liquidGlassEnabled ? 0 : null,
               onPressed: () {
                 hapticSelection();
                 state.runMassObtain();
@@ -867,6 +881,19 @@ class HomePageState extends State<HomePage> {
                 semanticLabel: tr('installUpdateApps'),
               ),
             );
+            final Widget fabButton = liquidGlassEnabled
+                ? LiquidGlassSurface(
+                    shape: FloatingActionButtonTheme.of(context).shape,
+                    borderRadius: BorderRadius.circular(AppRadii.fab),
+                    tintColor: liquidGlassFabTint(
+                      scheme,
+                      baseColor: scheme.primaryContainer,
+                    ),
+                    blurRadius: 3.0,
+                    rimWidth: 1.0,
+                    child: rawFabButton,
+                  )
+                : rawFabButton;
 
             leadingFab = Stack(
               clipBehavior: Clip.none,
@@ -888,10 +915,16 @@ class HomePageState extends State<HomePage> {
 
           // 2. Right side FAB: View Options FAB or Selection Actions FAB
           if (state.isSelectionActive) {
-            trailingFab = FloatingActionButton.small(
+            final Widget rawActionsFab = FloatingActionButton.small(
               heroTag: 'home_actions_fab',
-              backgroundColor: scheme.primary,
+              backgroundColor: liquidGlassEnabled
+                  ? Colors.transparent
+                  : scheme.primary,
               foregroundColor: scheme.onPrimary,
+              elevation: liquidGlassEnabled ? 0 : null,
+              focusElevation: liquidGlassEnabled ? 0 : null,
+              hoverElevation: liquidGlassEnabled ? 0 : null,
+              highlightElevation: liquidGlassEnabled ? 0 : null,
               onPressed: () {
                 hapticSelection();
                 state.openSelectionActionsSheet();
@@ -903,11 +936,30 @@ class HomePageState extends State<HomePage> {
                 semanticLabel: plural('action', 2),
               ),
             );
+            trailingFab = liquidGlassEnabled
+                ? LiquidGlassSurface(
+                    shape: FloatingActionButtonTheme.of(context).shape,
+                    borderRadius: BorderRadius.circular(AppRadii.fab),
+                    tintColor: liquidGlassFabTint(
+                      scheme,
+                      baseColor: scheme.primary,
+                    ),
+                    blurRadius: 3.0,
+                    rimWidth: 1.0,
+                    child: rawActionsFab,
+                  )
+                : rawActionsFab;
           } else {
-            trailingFab = FloatingActionButton.small(
+            final Widget rawOptionsFab = FloatingActionButton.small(
               heroTag: 'home_view_options_fab',
-              backgroundColor: scheme.surfaceContainerHighest,
+              backgroundColor: liquidGlassEnabled
+                  ? Colors.transparent
+                  : scheme.surfaceContainerHighest,
               foregroundColor: scheme.onSurfaceVariant,
+              elevation: liquidGlassEnabled ? 0 : null,
+              focusElevation: liquidGlassEnabled ? 0 : null,
+              hoverElevation: liquidGlassEnabled ? 0 : null,
+              highlightElevation: liquidGlassEnabled ? 0 : null,
               onPressed: () {
                 hapticSelection();
                 state.openViewOptionsSheet();
@@ -919,6 +971,19 @@ class HomePageState extends State<HomePage> {
                 semanticLabel: tr('appsViewOptions'),
               ),
             );
+            trailingFab = liquidGlassEnabled
+                ? LiquidGlassSurface(
+                    shape: FloatingActionButtonTheme.of(context).shape,
+                    borderRadius: BorderRadius.circular(AppRadii.fab),
+                    tintColor: liquidGlassFabTint(
+                      scheme,
+                      baseColor: scheme.surfaceContainerHighest,
+                    ),
+                    blurRadius: 3.0,
+                    rimWidth: 1.0,
+                    child: rawOptionsFab,
+                  )
+                : rawOptionsFab;
           }
         } else if (!_homeFabNullStateRetryScheduled) {
           _homeFabNullStateRetryScheduled = true;
@@ -1003,28 +1068,42 @@ class HomePageState extends State<HomePage> {
       child: pillRow,
     );
 
-    final Widget pillShape = Material(
-      elevation: 6,
-      shadowColor: Colors.black.withValues(alpha: 0.35),
-      borderRadius: BorderRadius.circular(30),
-      color: Colors.transparent,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(30),
-        child: BackdropFilter(
-          enabled: blurBottomNav,
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(
-                alpha: blurBottomNav ? 0.55 : 1.0,
+    final Widget pillShape = liquidGlassEnabled
+        ? LiquidGlassNavPill(
+            items: List<LiquidGlassNavItem>.generate(
+              pages.length,
+              (int index) => LiquidGlassNavItem(
+                label: pages[index].title,
+                icon: pages[index].icon,
               ),
-              borderRadius: BorderRadius.circular(30),
             ),
-            child: pillContent,
-          ),
-        ),
-      ),
-    );
+            selectedIndex: selectedIndex,
+            onItemSelected: (int index) {
+              unawaited(switchToPage(index));
+            },
+          )
+        : Material(
+            elevation: 6,
+            shadowColor: Colors.black.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(30),
+            color: Colors.transparent,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(30),
+              child: BackdropFilter(
+                enabled: blurBottomNav,
+                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest.withValues(
+                      alpha: blurBottomNav ? 0.55 : 1.0,
+                    ),
+                    borderRadius: BorderRadius.circular(30),
+                  ),
+                  child: pillContent,
+                ),
+              ),
+            ),
+          );
 
     final Widget compositeRow = Row(
       mainAxisSize: MainAxisSize.min,
@@ -1133,7 +1212,11 @@ class HomePageState extends State<HomePage> {
     // Only shell layout settings are watched here; page switching is handled
     // locally by the mounted tab stack.
     context.select<SettingsProvider, int>(
-      (s) => Object.hash(s.progressiveBlurEnabled, s.alwaysUsePhoneLayout),
+      (s) => Object.hash(
+        s.progressiveBlurEnabled,
+        s.liquidGlassEnabled,
+        s.alwaysUsePhoneLayout,
+      ),
     );
     final SettingsProvider settingsProvider = context.read<SettingsProvider>();
 
@@ -1221,6 +1304,7 @@ class HomePageState extends State<HomePage> {
         builder: (BuildContext context) {
           final ColorScheme scheme = Theme.of(context).colorScheme;
           final bool blurBottomNav = settingsProvider.progressiveBlurEnabled;
+          final bool liquidGlassEnabled = settingsProvider.liquidGlassEnabled;
           final double screenWidth = MediaQuery.sizeOf(context).width;
           final Orientation orientation = MediaQuery.orientationOf(context);
           final Axis pageTransitionAxis = orientation == Orientation.landscape
@@ -1345,6 +1429,7 @@ class HomePageState extends State<HomePage> {
                         selectedIndex: homeNavSelectedIndex,
                         updateCount: updateCount,
                         blurBottomNav: blurBottomNav,
+                        liquidGlassEnabled: liquidGlassEnabled,
                         scheme: scheme,
                         context: context,
                       ),

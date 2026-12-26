@@ -951,6 +951,7 @@ const Set<String> obtainXOnlySettingKeys = {
   'appThemePaletteStyle',
   'progressiveBlurEnabled',
   'progressiveBlurDefaultMigrated',
+  'liquidGlassEnabled',
   'reduceVisualEffects',
   'useGradientBackground',
   'shadingIntensity',

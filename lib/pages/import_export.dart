@@ -10,6 +10,8 @@ import 'package:obtainium/components/backup_import_sheet.dart';
 import 'package:obtainium/components/app_dropdown_field.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, showAppDialog;
 import 'package:obtainium/components/rippling_wavy_progress/linear.dart';
 import 'package:obtainium/components/ui_widgets.dart'
     show AppSwitchListTile, ExplainedWhenOff, unfocusTextInput;
@@ -174,10 +176,10 @@ class ImportExportPageState extends State<ImportExportPage> {
     // A manual export that includes secrets warns first: the file holds them
     // in cleartext (upstream f2d6e38b).
     Future<bool> confirmExportIncludesSecrets() async {
-      final bool? proceed = await showDialog<bool>(
+      final bool? proceed = await showAppDialog<bool>(
         context: context,
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr('warning')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('exportIncludesSecretsWarning')),
@@ -1244,7 +1246,7 @@ class ImportErrorDialog extends StatefulWidget {
 class _ImportErrorDialogState extends State<ImportErrorDialog> {
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return AppAlertDialog(
       scrollable: true,
       title: Text(tr('importErrors')),
       contentPadding: appDialogContentPadding,
@@ -1833,7 +1835,7 @@ class _SelectionModalState extends State<SelectionModal> {
       );
     }
 
-    return AlertDialog(
+    return AppAlertDialog(
       scrollable: true,
       title: Text(widget.title ?? tr('pick')),
       contentPadding: appDialogContentPadding,

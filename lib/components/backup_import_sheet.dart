@@ -6,6 +6,8 @@ import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show showAppDialog;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
@@ -1031,7 +1033,7 @@ class _BackupImportSheetState extends State<BackupImportSheet> {
                           // up after it - which read as the sheet crashing.
                           setState(() => _isConfirmingRestore = true);
                           final bool confirmed =
-                              (await showDialog<Map<String, dynamic>?>(
+                              (await showAppDialog<Map<String, dynamic>?>(
                                 context: context,
                                 builder: (BuildContext dialogContext) {
                                   return GeneratedFormModal(

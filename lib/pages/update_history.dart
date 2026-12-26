@@ -10,6 +10,8 @@ import 'package:obtainium/components/app_details_container.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/empty_state_illustration.dart';
 import 'package:obtainium/components/history_calendar.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, showAppDialog;
 import 'package:obtainium/components/ui_widgets.dart'
     show ActionListTile, AppIcon, AppPageFab;
 import 'package:obtainium/custom_errors.dart';
@@ -249,9 +251,9 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
     final theme = Theme.of(page);
     FocusScope.of(page).unfocus();
     // showDialog inherits ObtainX's appDialogTheme and any per-app colors.
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: page,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AppAlertDialog(
         title: Text(tr(scoped ? 'updateHistory' : 'clearUpdateHistory')),
         contentPadding: appDialogContentPadding,
         scrollable: true,

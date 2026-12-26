@@ -339,14 +339,73 @@ void main() {
           reason: 'Scrolling must move retained cards, not repaint their shadows, clips and text.',
         );
         expectEffects(reducedEffects);
+        final glassCards = find.byWidgetPredicate(
+          (widget) => widget is AppSmoothRoundedSurface && widget.liquidGlass,
+        );
+        void expectGlass(bool enabled) {
+          expect(glassCards, enabled ? findsWidgets : findsNothing);
+          expect(
+            tester
+                .widgetList<AppSmoothRoundedSurface>(glassCards)
+                .map((card) => card.boxShadow),
+            everyElement(isNotEmpty),
+          );
+          expect(
+            find.descendant(
+              of: glassCards,
+              matching: find.byType(BackdropFilter),
+            ),
+            findsNothing,
+          );
+        }
+
+        expectGlass(false);
+        settings.liquidGlassEnabled = true;
+        await tester.pumpAndSettle();
+        expectGlass(!reducedEffects);
         // A mounted details page must update even when blur and gradients were
         // already off before the master switch changed.
         settings.reduceVisualEffects = !reducedEffects;
         await tester.pumpAndSettle();
         expectEffects(!reducedEffects);
+        expectGlass(reducedEffects);
         settings.reduceVisualEffects = reducedEffects;
         await tester.pumpAndSettle();
         expectEffects(reducedEffects);
+        expectGlass(!reducedEffects);
+        if (mode == 'dark' && !reducedEffects) {
+          void expectActionBarBlur(bool enabled) {
+            final Widget bar = tester
+                .widget<Scaffold>(find.byType(Scaffold))
+                .bottomNavigationBar!;
+            final Finder backdrop = find.descendant(
+              of: find.byWidget(bar),
+              matching: find.byType(BackdropFilter),
+            );
+            expect(tester.widget<BackdropFilter>(backdrop).enabled, enabled);
+            expect(
+              tester.layers.whereType<BackdropFilterLayer>(),
+              enabled ? isNotEmpty : isEmpty,
+            );
+          }
+
+          expectActionBarBlur(true);
+          scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          expectActionBarBlur(false);
+
+          scrollable.position.jumpTo(scrollable.position.minScrollExtent);
+          await tester.pumpAndSettle();
+          expectActionBarBlur(true);
+
+          tester.view.physicalSize = const Size(480, 4000);
+          await tester.pumpAndSettle();
+          expect(scrollable.position.maxScrollExtent, 0);
+          expectActionBarBlur(false);
+        }
+        settings.liquidGlassEnabled = false;
+        await tester.pumpAndSettle();
+        expectGlass(false);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       },

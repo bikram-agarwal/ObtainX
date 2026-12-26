@@ -6,6 +6,8 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, LiquidGlassFab, showAppDialog;
 import 'package:obtainium/app_sources/apkmirror.dart';
 import 'package:obtainium/app_sources/apkpure.dart';
 import 'package:obtainium/app_sources/fdroid.dart';
@@ -1044,10 +1046,21 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
             child: Badge(
               isLabelVisible: _selectedPackages.isNotEmpty,
               label: Text('${_selectedPackages.length}'),
-              child: FloatingActionButton(
-                heroTag: 'bulkFindApps',
-                onPressed: _selectedPackages.isEmpty ? null : _startScanning,
-                child: const Icon(Icons.search_rounded),
+              child: LiquidGlassFab(
+                showShadow: _selectedPackages.isNotEmpty,
+                builder: (BuildContext context, bool liquidGlass) =>
+                    FloatingActionButton(
+                      heroTag: 'bulkFindApps',
+                      backgroundColor: liquidGlass ? Colors.transparent : null,
+                      elevation: liquidGlass ? 0 : null,
+                      focusElevation: liquidGlass ? 0 : null,
+                      hoverElevation: liquidGlass ? 0 : null,
+                      highlightElevation: liquidGlass ? 0 : null,
+                      onPressed: _selectedPackages.isEmpty
+                          ? null
+                          : _startScanning,
+                      child: const Icon(Icons.search_rounded),
+                    ),
               ),
             ),
           ),
@@ -1741,44 +1754,78 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
           ] else
             const Spacer(),
           showFabDone
-              ? FloatingActionButton.extended(
-                  heroTag: 'bulkResultsDone',
-                  onPressed: () {
-                    if (widget.standalone) {
-                      Navigator.pop(context);
-                    } else {
-                      widget.onComplete?.call();
-                    }
-                  },
-                  icon: const Icon(Icons.check_rounded),
-                  label: Text(tr('done')),
+              ? LiquidGlassFab(
+                  builder: (BuildContext context, bool liquidGlass) =>
+                      FloatingActionButton.extended(
+                        heroTag: 'bulkResultsDone',
+                        backgroundColor: liquidGlass
+                            ? Colors.transparent
+                            : null,
+                        elevation: liquidGlass ? 0 : null,
+                        focusElevation: liquidGlass ? 0 : null,
+                        hoverElevation: liquidGlass ? 0 : null,
+                        highlightElevation: liquidGlass ? 0 : null,
+                        onPressed: () {
+                          if (widget.standalone) {
+                            Navigator.pop(context);
+                          } else {
+                            widget.onComplete?.call();
+                          }
+                        },
+                        icon: const Icon(Icons.check_rounded),
+                        label: Text(tr('done')),
+                      ),
                 )
               : _addingApps
-              ? FloatingActionButton.extended(
-                  heroTag: 'bulkResultsCancel',
-                  onPressed: () => setState(() => _addCancelRequested = true),
-                  backgroundColor: colorScheme.errorContainer,
-                  foregroundColor: colorScheme.onErrorContainer,
-                  icon: const Icon(Icons.stop_rounded),
-                  label: Text(tr('cancel')),
+              ? LiquidGlassFab(
+                  tintBaseColor: colorScheme.errorContainer,
+                  builder: (BuildContext context, bool liquidGlass) =>
+                      FloatingActionButton.extended(
+                        heroTag: 'bulkResultsCancel',
+                        onPressed: () =>
+                            setState(() => _addCancelRequested = true),
+                        backgroundColor: liquidGlass
+                            ? Colors.transparent
+                            : colorScheme.errorContainer,
+                        foregroundColor: colorScheme.onErrorContainer,
+                        elevation: liquidGlass ? 0 : null,
+                        focusElevation: liquidGlass ? 0 : null,
+                        hoverElevation: liquidGlass ? 0 : null,
+                        highlightElevation: liquidGlass ? 0 : null,
+                        icon: const Icon(Icons.stop_rounded),
+                        label: Text(tr('cancel')),
+                      ),
                 )
-              : FloatingActionButton.extended(
-                  heroTag: 'bulkResultsAdd',
-                  onPressed: selectedNewFoundCount == 0
-                      ? null
-                      : () {
-                          final List<BulkFoundApp> selectedToAdd = newFound
-                              .where(
-                                (BulkFoundApp a) => _selectedNewFoundPackages
-                                    .contains(a.info.packageName),
-                              )
-                              .toList();
-                          _addFoundApps(selectedToAdd);
-                        },
-                  icon: const Icon(Icons.save_rounded),
-                  label: Text(
-                    tr('addFoundApps', args: ['$selectedNewFoundCount']),
-                  ),
+              : LiquidGlassFab(
+                  showShadow: selectedNewFoundCount > 0,
+                  builder: (BuildContext context, bool liquidGlass) =>
+                      FloatingActionButton.extended(
+                        heroTag: 'bulkResultsAdd',
+                        backgroundColor: liquidGlass
+                            ? Colors.transparent
+                            : null,
+                        elevation: liquidGlass ? 0 : null,
+                        focusElevation: liquidGlass ? 0 : null,
+                        hoverElevation: liquidGlass ? 0 : null,
+                        highlightElevation: liquidGlass ? 0 : null,
+                        onPressed: selectedNewFoundCount == 0
+                            ? null
+                            : () {
+                                final List<BulkFoundApp> selectedToAdd =
+                                    newFound
+                                        .where(
+                                          (BulkFoundApp a) =>
+                                              _selectedNewFoundPackages
+                                                  .contains(a.info.packageName),
+                                        )
+                                        .toList();
+                                _addFoundApps(selectedToAdd);
+                              },
+                        icon: const Icon(Icons.save_rounded),
+                        label: Text(
+                          tr('addFoundApps', args: ['$selectedNewFoundCount']),
+                        ),
+                      ),
                 ),
         ],
       ),
@@ -2457,10 +2504,10 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
     }
 
     if (_step == BulkStep.results && _foundApps.isNotEmpty && !_addingDone) {
-      final bool? discard = await showDialog<bool>(
+      final bool? discard = await showAppDialog<bool>(
         context: dialogContext,
         builder: (BuildContext context) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr('discardUnsavedChangesQuestion')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('bulkScanDiscardResultsBody')),
@@ -2491,10 +2538,10 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
   ) async {
     if (!dialogContext.mounted) return false;
     final bool cancelSearch =
-        await showDialog<bool>(
+        await showAppDialog<bool>(
           context: dialogContext,
           builder: (BuildContext context) {
-            return AlertDialog(
+            return AppAlertDialog(
               title: Text(tr('bulkScanNavigationCancelTitle')),
               contentPadding: appDialogContentPadding,
               content: Text(tr('bulkScanNavigationCancelBody')),

@@ -608,6 +608,8 @@
     "settingsGradientDisabledInBlackTheme": "Can not enable in black theme",
     "settingsProgressiveBlur": "Progressive blur",
     "settingsProgressiveBlurSubtitle": "May reduce frame rate on older devices.",
+    "settingsLiquidGlass": "Liquid Glass",
+    "settingsLiquidGlassSubtitle": "Refractive frosted glass for floating bars, sheets, and dialogs.",
     "settingsReduceVisualEffects": "Reduce visual effects",
     "settingsReduceVisualEffectsSubtitle": "Disables blur, gradients, and icon-based page colors, reduces shadows, and simplifies some animations.",
     "accentSource_appDefault": "Default",

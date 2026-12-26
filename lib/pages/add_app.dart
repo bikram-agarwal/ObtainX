@@ -6,10 +6,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/app_sources/codeberg.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/layout_breakpoints.dart';
+import 'package:obtainium/components/app_page_section_surface.dart';
 import 'package:obtainium/components/app_page_section_title.dart';
 import 'package:obtainium/components/bulk_add_widget.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, LiquidGlassFab, showAppDialog, watchLiquidGlassEnabled;
 import 'package:obtainium/components/rippling_wavy_progress/linear.dart';
 import 'package:obtainium/components/tv_focus.dart' show TvTextFieldFocus;
 import 'package:obtainium/components/ui_widgets.dart'
@@ -33,7 +36,6 @@ import 'package:obtainium/providers/virustotal_provider.dart';
 import 'package:obtainium/store_source_icons.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
-import 'package:obtainium/theme/app_page_icon_colors.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
 import 'package:obtainium/theme/m3e_expressive_list.dart';
 import 'package:obtainium/utils/format_utils.dart';
@@ -373,10 +375,10 @@ class AddAppPageState extends State<AddAppPage> {
           ? 'discardUnsavedChangesUrlExplanation'
           : 'discardUnsavedChangesSearchExplanation';
 
-      final bool? discard = await showDialog<bool>(
+      final bool? discard = await showAppDialog<bool>(
         context: context,
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr(titleKey)),
             contentPadding: appDialogContentPadding,
             content: Text(tr(explanationKey)),
@@ -829,7 +831,7 @@ class AddAppPageState extends State<AddAppPage> {
   }
 
   void _showSupportedSourcesDialog(BuildContext context) {
-    showDialog<void>(
+    showAppDialog<void>(
       context: context,
       builder: (context) {
         return GeneratedFormModal(
@@ -1588,7 +1590,7 @@ class AddAppPageState extends State<AddAppPage> {
           (!settingsProvider.hideTrackOnlyWarning || ignoreHideSetting)) {
         final NavigatorState? navigator = globalNavigatorKey.currentState;
         if (navigator == null || !navigator.mounted) return false;
-        final values = await showDialog(
+        final values = await showAppDialog(
           context: navigator.context,
           builder: (BuildContext ctx) {
             return GeneratedFormModal(
@@ -1627,7 +1629,7 @@ class AddAppPageState extends State<AddAppPage> {
       }
       final NavigatorState? navigator = globalNavigatorKey.currentState;
       if (navigator == null || !navigator.mounted) return false;
-      return await showDialog(
+      return await showAppDialog(
             context: navigator.context,
             builder: (BuildContext ctx) {
               return GeneratedFormModal(
@@ -1645,7 +1647,7 @@ class AddAppPageState extends State<AddAppPage> {
     ) async {
       final NavigatorState? navigator = globalNavigatorKey.currentState;
       if (navigator == null || !navigator.mounted) return null;
-      return showDialog<_PackageIdDetectionResult>(
+      return showAppDialog<_PackageIdDetectionResult>(
         context: navigator.context,
         barrierDismissible: false,
         builder: (BuildContext dialogContext) {
@@ -1669,11 +1671,11 @@ class AddAppPageState extends State<AddAppPage> {
       try {
         if (userInput.trim().toLowerCase().startsWith('http://')) {
           bool proceed = false;
-          await showDialog(
+          await showAppDialog(
             context: context,
             barrierDismissible: false,
             builder: (BuildContext dialogContext) {
-              return AlertDialog(
+              return AppAlertDialog(
                 title: Text(tr('insecureConnection')),
                 contentPadding: appDialogContentPadding,
                 content: Text(tr('cleartextWarningExplanation')),
@@ -2133,7 +2135,7 @@ class AddAppPageState extends State<AddAppPage> {
           // post-save cleanup (pop + onBatchSearchSaved) must still run.
           final NavigatorState? navigator = globalNavigatorKey.currentState;
           if (navigator != null && navigator.mounted) {
-            await showDialog<void>(
+            await showAppDialog<void>(
               context: navigator.context,
               builder: (BuildContext dialogContext) {
                 return ImportErrorDialog(
@@ -2189,33 +2191,40 @@ class AddAppPageState extends State<AddAppPage> {
             fabTheme.brightness == Brightness.dark ? 0.18 : 0.08,
           ) ??
           fabScheme.surfaceContainerHighest;
-      return FloatingActionButton.extended(
-        key: ValueKey<String>(
-          addsSearchResults
-              ? 'add-search-results-save-fab'
-              : 'add-app-save-fab',
-        ),
-        heroTag: 'add-app-save-fab',
-        focusNode: _saveFabFocusNode,
-        onPressed: onPressed,
-        backgroundColor: isDisabled ? disabledSaveFabColor : null,
-        foregroundColor: isDisabled
-            ? fabScheme.onSurface.withValues(alpha: 0.48)
-            : null,
-        elevation: isDisabled ? 0 : null,
-        highlightElevation: isDisabled ? 0 : null,
-        hoverElevation: isDisabled ? 0 : null,
-        focusElevation: isDisabled ? 0 : null,
-        icon: gettingAppInfo
-            ? ExpressiveLoadingIndicator(
-                color: fabScheme.onPrimaryContainer,
-                constraints: const BoxConstraints.tightFor(
-                  width: 24,
-                  height: 24,
-                ),
-              )
-            : const Icon(Icons.save_rounded),
-        label: Text(tr('save')),
+      return LiquidGlassFab(
+        tintBaseColor: isDisabled ? disabledSaveFabColor : null,
+        showShadow: !isDisabled,
+        builder: (BuildContext context, bool liquidGlass) =>
+            FloatingActionButton.extended(
+              key: ValueKey<String>(
+                addsSearchResults
+                    ? 'add-search-results-save-fab'
+                    : 'add-app-save-fab',
+              ),
+              heroTag: 'add-app-save-fab',
+              focusNode: _saveFabFocusNode,
+              onPressed: onPressed,
+              backgroundColor: liquidGlass
+                  ? Colors.transparent
+                  : (isDisabled ? disabledSaveFabColor : null),
+              foregroundColor: isDisabled
+                  ? fabScheme.onSurface.withValues(alpha: 0.48)
+                  : null,
+              elevation: liquidGlass || isDisabled ? 0 : null,
+              highlightElevation: liquidGlass || isDisabled ? 0 : null,
+              hoverElevation: liquidGlass || isDisabled ? 0 : null,
+              focusElevation: liquidGlass || isDisabled ? 0 : null,
+              icon: gettingAppInfo
+                  ? ExpressiveLoadingIndicator(
+                      color: fabScheme.onPrimaryContainer,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 24,
+                        height: 24,
+                      ),
+                    )
+                  : const Icon(Icons.save_rounded),
+              label: Text(tr('save')),
+            ),
       );
     }
 
@@ -2344,6 +2353,7 @@ class AddAppPageState extends State<AddAppPage> {
             outlinedInputFields: true,
             prominentSectionHeaders: true,
             wrapFormSectionsInCards: true,
+            useGlassSectionCards: true,
             items: buildAdditionalSettingsItems(),
             onValueChanges: (values, valid, isBuilding) {
               // 'inferAppIdIfOptional' is an add-time-only choice passed
@@ -2379,10 +2389,10 @@ class AddAppPageState extends State<AddAppPage> {
               });
             },
           ),
-          Container(
-            margin: const EdgeInsets.only(top: 8, bottom: 8),
-            decoration: appPageSectionCardDecoration(context),
-            child: Padding(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: AppPageSectionSurface(
+              showStandardBorder: true,
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2406,10 +2416,10 @@ class AddAppPageState extends State<AddAppPage> {
               ),
             ),
           ),
-          Container(
-            margin: const EdgeInsets.only(top: 8, bottom: 8),
-            decoration: appPageSectionCardDecoration(context),
-            child: Padding(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: AppPageSectionSurface(
+              showStandardBorder: true,
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2523,7 +2533,7 @@ class AddAppPageState extends State<AddAppPage> {
             try {
               Map<String, dynamic>? querySettings = {};
               if (sourceInstance.includeAdditionalOptsInMainSearch) {
-                querySettings = await showDialog<Map<String, dynamic>?>(
+                querySettings = await showAppDialog<Map<String, dynamic>?>(
                   context: context,
                   builder: (BuildContext dialogContext) {
                     return GeneratedFormModal(
@@ -2851,6 +2861,7 @@ class AddAppPageState extends State<AddAppPage> {
             sortByStars: hasStarredResults && _searchSortByStars,
           );
       final ColorScheme searchResultColorScheme = Theme.of(context).colorScheme;
+      final bool liquidGlass = watchLiquidGlassEnabled(context);
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3012,144 +3023,159 @@ class AddAppPageState extends State<AddAppPage> {
               }
             }
 
-            return Card(
-              margin: const EdgeInsets.only(bottom: 6),
-              clipBehavior: Clip.antiAlias,
-              child: Stack(
-                children: [
-                  ListTile(
-                    selected: widget._searchAddsMultipleApps && selected,
-                    leading: SizedBox(
-                      width: 32,
-                      child: starCount != null
-                          ? Semantics(
-                              label: plural(
-                                'starCountSemanticLabel',
-                                starCount,
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  _searchSourceIcon(sourceName),
-                                  const SizedBox(height: 2),
-                                  FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: ExcludeSemantics(
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.star_rounded,
-                                            size: 11,
-                                            color: searchResultColorScheme
-                                                .onSurfaceVariant,
-                                          ),
-                                          const SizedBox(width: 1),
-                                          Text(
-                                            formatCompactStarCount(starCount),
-                                            maxLines: 1,
-                                            softWrap: false,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .labelSmall
-                                                ?.copyWith(
-                                                  fontSize: 10,
-                                                  height: 1.1,
-                                                  color: searchResultColorScheme
-                                                      .onSurfaceVariant,
-                                                ),
-                                          ),
-                                        ],
-                                      ),
+            final Widget resultContent = Stack(
+              children: [
+                ListTile(
+                  selected: widget._searchAddsMultipleApps && selected,
+                  leading: SizedBox(
+                    width: 32,
+                    child: starCount != null
+                        ? Semantics(
+                            label: plural(
+                              'starCountSemanticLabel',
+                              starCount,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                _searchSourceIcon(sourceName),
+                                const SizedBox(height: 2),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: ExcludeSemantics(
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.star_rounded,
+                                          size: 11,
+                                          color: searchResultColorScheme
+                                              .onSurfaceVariant,
+                                        ),
+                                        const SizedBox(width: 1),
+                                        Text(
+                                          formatCompactStarCount(starCount),
+                                          maxLines: 1,
+                                          softWrap: false,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelSmall
+                                              ?.copyWith(
+                                                fontSize: 10,
+                                                height: 1.1,
+                                                color: searchResultColorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                ],
-                              ),
-                            )
-                          : Center(child: _searchSourceIcon(sourceName)),
-                    ),
-                    title: subtitleLines.isNotEmpty
-                        ? Text(
-                            subtitleLines.join(' · '),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
                           )
-                        : Text(
-                            displayAddress,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                    subtitle: subtitleLines.isNotEmpty
-                        ? Text(
-                            displayAddress,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          )
-                        : null,
-                    trailing: widget._searchAddsMultipleApps
-                        ? const SizedBox.square(dimension: 28)
-                        : const SizedBox.square(dimension: 16),
-                    focusNode: entry.key == entries.first.key
-                        ? _firstSearchResultFocusNode
-                        : null,
-                    onTap: !isTV
-                        ? openExternalUrl
-                        : widget._searchAddsMultipleApps
-                        ? () => updateResultSelection(!selected)
-                        : proceedWithSelection,
+                        : Center(child: _searchSourceIcon(sourceName)),
                   ),
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                    width: widget._searchAddsMultipleApps ? 60 : 48,
-                    child: ExcludeFocus(
-                      excluding: isTV,
-                      child: Material(
-                        color: Color.alphaBlend(
-                          searchResultColorScheme.primary.withValues(
-                            alpha: 0.05,
-                          ),
-                          searchResultColorScheme.surfaceContainerLow,
+                  title: subtitleLines.isNotEmpty
+                      ? Text(
+                          subtitleLines.join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        )
+                      : Text(
+                          displayAddress,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        child: InkWell(
-                          onTap: widget._searchAddsMultipleApps
-                              ? () {
-                                  updateResultSelection(!selected);
-                                }
-                              : proceedWithSelection,
-                          child: Center(
-                            child: widget._searchAddsMultipleApps
-                                ? SizedBox.square(
-                                    dimension: 28,
-                                    child: Checkbox(
-                                      value: selected,
-                                      materialTapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                      visualDensity: const VisualDensity(
-                                        horizontal: -4,
-                                        vertical: -4,
-                                      ),
-                                      onChanged: (value) {
-                                        updateResultSelection(value ?? false);
-                                      },
+                  subtitle: subtitleLines.isNotEmpty
+                      ? Text(
+                          displayAddress,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        )
+                      : null,
+                  trailing: widget._searchAddsMultipleApps
+                      ? const SizedBox.square(dimension: 28)
+                      : const SizedBox.square(dimension: 16),
+                  focusNode: entry.key == entries.first.key
+                      ? _firstSearchResultFocusNode
+                      : null,
+                  onTap: !isTV
+                      ? openExternalUrl
+                      : widget._searchAddsMultipleApps
+                      ? () => updateResultSelection(!selected)
+                      : proceedWithSelection,
+                ),
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  width: widget._searchAddsMultipleApps ? 60 : 48,
+                  child: ExcludeFocus(
+                    excluding: isTV,
+                    child: Material(
+                      color: liquidGlass
+                          ? Colors.transparent
+                          : Color.alphaBlend(
+                              searchResultColorScheme.primary.withValues(
+                                alpha: 0.05,
+                              ),
+                              searchResultColorScheme.surfaceContainerLow,
+                            ),
+                      child: InkWell(
+                        onTap: widget._searchAddsMultipleApps
+                            ? () {
+                                updateResultSelection(!selected);
+                              }
+                            : proceedWithSelection,
+                        child: Center(
+                          child: widget._searchAddsMultipleApps
+                              ? SizedBox.square(
+                                  dimension: 28,
+                                  child: Checkbox(
+                                    value: selected,
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    visualDensity: const VisualDensity(
+                                      horizontal: -4,
+                                      vertical: -4,
                                     ),
-                                  )
-                                : Icon(
-                                    Icons.arrow_forward_ios_rounded,
-                                    size: 16,
-                                    color: searchResultColorScheme
-                                        .onSurfaceVariant,
+                                    onChanged: (value) {
+                                      updateResultSelection(value ?? false);
+                                    },
                                   ),
-                          ),
+                                )
+                              : Icon(
+                                  Icons.arrow_forward_ios_rounded,
+                                  size: 16,
+                                  color: searchResultColorScheme
+                                      .onSurfaceVariant,
+                                ),
                         ),
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
+            );
+            const EdgeInsets resultSpacing = EdgeInsets.only(bottom: 6);
+            if (liquidGlass) {
+              return Padding(
+                padding: resultSpacing,
+                child: AppPageSectionSurface(
+                  backgroundColor: searchResultColorScheme.surfaceContainer,
+                  clipContent: true,
+                  glassReflection: true,
+                  child: resultContent,
+                ),
+              );
+            }
+            return Card(
+              margin: resultSpacing,
+              clipBehavior: Clip.antiAlias,
+              child: resultContent,
             );
           }),
         ],
@@ -3504,7 +3530,7 @@ class _DownloadApkToIdentifyAppDialogState
           _cancel();
         }
       },
-      child: AlertDialog(
+      child: AppAlertDialog(
         title: Text(tr('downloadAPKToIdentifyAppQuestion')),
         contentPadding: appDialogContentPadding,
         content: Column(

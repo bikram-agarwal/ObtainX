@@ -7,6 +7,8 @@ import 'package:easy_localization/src/localization.dart';
 import 'package:easy_localization/src/translations.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:obtainium/components/app_smooth_surface.dart';
+import 'package:obtainium/components/generated_form_renderer.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/pages/add_app.dart';
 import 'package:obtainium/providers/apps_provider.dart';
@@ -305,6 +307,23 @@ void main() {
 
     final Finder categoriesHeader = find.text(tr('categories').toUpperCase());
     final Finder notesHeader = find.text(tr('notes').toUpperCase());
+    final Finder glassCards = find.byWidgetPredicate(
+      (widget) => widget is AppSmoothRoundedSurface && widget.liquidGlass,
+    );
+    expect(glassCards, findsNothing);
+    settings.liquidGlassEnabled = true;
+    await tester.pumpAndSettle();
+    for (final heading in [categoriesHeader, notesHeader]) {
+      expect(find.ancestor(of: heading, matching: glassCards), findsOneWidget);
+    }
+    expect(
+      find.descendant(of: find.byType(GeneratedForm), matching: glassCards),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(of: glassCards, matching: find.byType(BackdropFilter)),
+      findsNothing,
+    );
     await tester.ensureVisible(notesHeader);
     expect(
       tester.getTopLeft(notesHeader).dy,

@@ -15,9 +15,17 @@ import 'package:obtainium/components/legacy_material_bridge.dart';
 import 'package:obtainium/app_sources/apkmirror.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
+import 'package:obtainium/components/app_page_section_surface.dart';
 import 'package:obtainium/components/app_page_section_title.dart';
 import 'package:obtainium/components/app_smooth_surface.dart';
 import 'package:obtainium/components/category_action_chip.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show
+        AppAlertDialog,
+        LiquidGlassFab,
+        LiquidGlassSurface,
+        liquidGlassNavPillTint,
+        showAppDialog;
 import 'package:obtainium/components/ui_widgets.dart' show ExplainedWhenOff;
 import 'package:obtainium/pages/additional_options_page.dart';
 import 'package:obtainium/pages/page_route_slide_up.dart';
@@ -717,6 +725,7 @@ int appPageSettingsRebuildToken(SettingsProvider settings) {
     settings.highlightTouchTargets,
     settings.cardCornerScale,
     settings.reduceVisualEffects,
+    settings.liquidGlassEnabled,
     settings.updateButtonsAtTopOfAppPage,
     // Whether the Downgrade action can run.
     settings.installerMode,
@@ -1063,6 +1072,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
   bool? _swapSecurityHasMultipleSignersSnapshot;
   int _updateCheckRunToken = 0;
   double _bottomActionBarHeight = 0;
+  final ValueNotifier<bool> _contentBehindActionBar = ValueNotifier(false);
+  bool? _pendingActionBarOverlap;
   double _editModeFloatingActionButtonsHeight = 0;
   Timer? _detailPageAutoCheckDelayTimer;
 
@@ -1186,6 +1197,21 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     });
   }
 
+  void _reportActionBarOverlap(bool overlaps) {
+    final bool? pending = _pendingActionBarOverlap;
+    if ((pending ?? _contentBehindActionBar.value) == overlaps) return;
+    _pendingActionBarOverlap = overlaps;
+    if (pending != null) return;
+
+    // The sliver reports from layout, so update only the bar after the frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final bool hasOverlap = _pendingActionBarOverlap!;
+      _pendingActionBarOverlap = null;
+      _contentBehindActionBar.value = hasOverlap;
+    });
+  }
+
   void _handleEditModeFloatingActionButtonsSizeChanged(Size size) {
     if (!mounted || _editModeFloatingActionButtonsHeight == size.height) return;
     setState(() {
@@ -1281,6 +1307,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     _packageController.dispose();
     _notesController.dispose();
     _appPageScrollController.dispose();
+    _contentBehindActionBar.dispose();
     _notesEditFocusNode.dispose();
     super.dispose();
   }
@@ -1356,12 +1383,12 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     ThemeData dialogTheme, {
     required bool canSave,
   }) {
-    return showDialog<_UnsavedAction>(
+    return showAppDialog<_UnsavedAction>(
       context: context,
       builder: (BuildContext dialogContext) {
         return Theme(
           data: dialogTheme,
-          child: AlertDialog(
+          child: AppAlertDialog(
             title: Text(tr('appEditsUnsavedTitle')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('appEditsUnsavedBody')),
@@ -1454,17 +1481,25 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          FloatingActionButton.small(
-            heroTag: 'app_page_edit_cancel',
-            tooltip: widget.isEmbedded ? null : tr('cancel'),
-            onPressed: updating
-                ? null
-                : () => _onCancelEditPressed(
-                    themeContext,
-                    appData,
-                    pageThemeForDialogs,
-                  ),
-            child: const Icon(Icons.close),
+          LiquidGlassFab(
+            builder: (BuildContext context, bool liquidGlass) =>
+                FloatingActionButton.small(
+                  heroTag: 'app_page_edit_cancel',
+                  tooltip: widget.isEmbedded ? null : tr('cancel'),
+                  backgroundColor: liquidGlass ? Colors.transparent : null,
+                  elevation: liquidGlass ? 0 : null,
+                  focusElevation: liquidGlass ? 0 : null,
+                  hoverElevation: liquidGlass ? 0 : null,
+                  highlightElevation: liquidGlass ? 0 : null,
+                  onPressed: updating
+                      ? null
+                      : () => _onCancelEditPressed(
+                          themeContext,
+                          appData,
+                          pageThemeForDialogs,
+                        ),
+                  child: const Icon(Icons.close),
+                ),
           ),
           const SizedBox(height: 12),
           ListenableBuilder(
@@ -1480,18 +1515,28 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                   appData.downloadProgress == null &&
                   !updating &&
                   _isEditDirty(appData);
-              return FloatingActionButton(
-                heroTag: 'app_page_edit_save',
-                tooltip: widget.isEmbedded ? null : tr('save'),
-                backgroundColor: canSave ? null : disabledSaveFabColor,
-                foregroundColor: canSave
-                    ? null
-                    : colorScheme.onSurface.withValues(alpha: 0.48),
-                elevation: canSave ? null : 0,
-                onPressed: canSave
-                    ? () => _saveEdit(appData, appsProvider)
-                    : null,
-                child: const Icon(Icons.check),
+              return LiquidGlassFab(
+                tintBaseColor: canSave ? null : disabledSaveFabColor,
+                showShadow: canSave,
+                builder: (BuildContext context, bool liquidGlass) =>
+                    FloatingActionButton(
+                      heroTag: 'app_page_edit_save',
+                      tooltip: widget.isEmbedded ? null : tr('save'),
+                      backgroundColor: liquidGlass
+                          ? Colors.transparent
+                          : (canSave ? null : disabledSaveFabColor),
+                      foregroundColor: canSave
+                          ? null
+                          : colorScheme.onSurface.withValues(alpha: 0.48),
+                      elevation: liquidGlass || !canSave ? 0 : null,
+                      focusElevation: liquidGlass || !canSave ? 0 : null,
+                      hoverElevation: liquidGlass || !canSave ? 0 : null,
+                      highlightElevation: liquidGlass || !canSave ? 0 : null,
+                      onPressed: canSave
+                          ? () => _saveEdit(appData, appsProvider)
+                          : null,
+                      child: const Icon(Icons.check),
+                    ),
               );
             },
           ),
@@ -1843,7 +1888,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     required WidgetBuilder builder,
   }) {
     final ThemeData? pageTheme = _cachedPageTheme;
-    return showDialog<T>(
+    return showAppDialog<T>(
       context: hostContext,
       builder: (BuildContext dialogContext) {
         final Widget dialog = builder(dialogContext);
@@ -1864,15 +1909,6 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     Widget? headerStripe,
     Widget? cardWatermark,
   }) {
-    final BoxDecoration baseDecoration = appPageSectionCardDecoration(ctx);
-    final BoxDecoration decoration = sectionBackgroundColor != null
-        ? baseDecoration.copyWith(color: sectionBackgroundColor)
-        : baseDecoration;
-    final BorderRadius cardBorderRadius =
-        decoration.borderRadius?.resolve(Directionality.of(ctx)) ??
-        BorderRadius.zero;
-    final BorderSide cardBorderSide = (decoration.border! as Border).top;
-
     final Widget bodyColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -1923,32 +1959,18 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           : bodyColumn,
     );
 
-    // These cards share one scroll sliver. Retain each card's painting so a
-    // scroll only moves its layer instead of repainting shadows, rounded clips
-    // and text, including cards beyond the visible viewport.
-    return RepaintBoundary(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: AppSmoothRoundedSurface(
-          backgroundColor: decoration.color ?? Colors.transparent,
-          borderColor: cardBorderSide.color,
-          borderWidth: cardBorderSide.width,
-          borderRadius: cardBorderRadius.topLeft.x,
-          boxShadow: decoration.boxShadow ?? const [],
-          // In reduced-effects mode, the stripe's own painted top corners and
-          // the inset watermark preserve the shape without a full-card layer.
-          // Keep the existing compositing in normal mode.
-          clipContent:
-              !ctx.read<SettingsProvider>().reduceVisualEffects &&
-              (headerStripe != null || cardWatermark != null),
-          child: headerStripe != null
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [headerStripe, body],
-                )
-              : body,
-        ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: AppPageSectionSurface(
+        backgroundColor: sectionBackgroundColor,
+        clipContent: headerStripe != null || cardWatermark != null,
+        child: headerStripe != null
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [headerStripe, body],
+              )
+            : body,
       ),
     );
   }
@@ -2611,26 +2633,36 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
             // claims long presses when it has a handler of its own - so this
             // ancestor wins the gesture without costing the FAB its tap.
             onLongPress: () => unawaited(_reloadSourceWebpage()),
-            child: FloatingActionButton(
-              heroTag: 'app_page_webview_details_${widget.appId}',
-              tooltip: widget.isEmbedded ? null : tr('detailsLongPressReload'),
-              onPressed: () {
-                // MaterialPageRoute (not the hero-friendly fade route the apps
-                // list uses) so this push gets the theme's
-                // FadeForwardsPageTransitions slide. There is no icon Hero on
-                // the webpage screen to preserve.
-                Navigator.of(themedPageContext).push(
-                  MaterialPageRoute<void>(
-                    builder: (BuildContext _) => AppPage(
-                      appId: widget.appId,
-                      showOppositeOfPreferredView:
-                          settingsProvider.showAppWebpage,
-                      appsListHeroFolderId: widget.appsListHeroFolderId,
-                    ),
+            child: LiquidGlassFab(
+              builder: (BuildContext context, bool liquidGlass) =>
+                  FloatingActionButton(
+                    heroTag: 'app_page_webview_details_${widget.appId}',
+                    tooltip: widget.isEmbedded
+                        ? null
+                        : tr('detailsLongPressReload'),
+                    backgroundColor: liquidGlass ? Colors.transparent : null,
+                    elevation: liquidGlass ? 0 : null,
+                    focusElevation: liquidGlass ? 0 : null,
+                    hoverElevation: liquidGlass ? 0 : null,
+                    highlightElevation: liquidGlass ? 0 : null,
+                    onPressed: () {
+                      // MaterialPageRoute (not the hero-friendly fade route the apps
+                      // list uses) so this push gets the theme's
+                      // FadeForwardsPageTransitions slide. There is no icon Hero on
+                      // the webpage screen to preserve.
+                      Navigator.of(themedPageContext).push(
+                        MaterialPageRoute<void>(
+                          builder: (BuildContext _) => AppPage(
+                            appId: widget.appId,
+                            showOppositeOfPreferredView:
+                                settingsProvider.showAppWebpage,
+                            appsListHeroFolderId: widget.appsListHeroFolderId,
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Icon(Icons.info_outline_rounded),
                   ),
-                );
-              },
-              child: const Icon(Icons.info_outline_rounded),
             ),
           ),
           floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
@@ -3222,6 +3254,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       context,
       listen: false,
     );
+    final bool liquidGlass = settingsProvider.liquidGlassEnabled;
 
     final bool useIconPageColors = settingsProvider.matchAppPageToIconColors;
     // Webpage mode is a full-screen WebView plus an info FAB. Edit always uses
@@ -3772,7 +3805,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         // Pop through the dialog's own context, never the page's: see
         // [_showPageDialog] for why the page's context pops the page instead.
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr('alreadyUpToDateQuestion')),
             actions: [
               TextButton(
@@ -4094,7 +4127,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         if (app == null) return;
         final bool? confirmed = await _showPageDialog<bool>(
           hostContext: context,
-          builder: (BuildContext dialogContext) => AlertDialog(
+          builder: (BuildContext dialogContext) => AppAlertDialog(
             title: Text(
               tr('downgradeToVersionQuestion', args: [app.app.latestVersion]),
             ),
@@ -6075,53 +6108,75 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       if (gestureNavigationActive || widget.isEmbedded) {
         actionBarContent = SafeArea(top: false, child: actionBarContent);
       }
-      final Widget actionBarSurface = Container(
-        decoration: BoxDecoration(
-          color: Theme.of(themeContext).brightness == Brightness.dark
-              ? Theme.of(themeContext).colorScheme.surfaceContainerHigh
-              : Theme.of(themeContext).colorScheme.surfaceContainerHighest,
-          borderRadius: isLandscapeEmbedded
-              ? const BorderRadius.vertical(top: Radius.circular(16))
-              : const BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border(
-            top: BorderSide(
-              color: Theme.of(themeContext).brightness == Brightness.dark
-                  ? Theme.of(themeContext).colorScheme.outlineVariant
-                        .withAlpha(140)
-                  : Theme.of(themeContext).colorScheme.outlineVariant
-                        .withAlpha(70),
-            ),
-          ),
-          boxShadow: [
-            if (!settingsProvider.reduceVisualEffects)
-              BoxShadow(
-                color: Theme.of(themeContext).colorScheme.shadow.withAlpha(
-                  Theme.of(themeContext).brightness == Brightness.dark
-                      ? 130
-                      : 40,
+      final ColorScheme scheme = Theme.of(themeContext).colorScheme;
+      final bool isDark = scheme.brightness == Brightness.dark;
+      final BorderRadius borderRadius = isLandscapeEmbedded
+          ? const BorderRadius.vertical(top: Radius.circular(16))
+          : const BorderRadius.vertical(top: Radius.circular(24));
+      final Widget actionBarSurface = liquidGlass
+          ? ValueListenableBuilder<bool>(
+              valueListenable: _contentBehindActionBar,
+              child: actionBarContent,
+              builder: (_, overlaps, child) {
+                final Color tint = liquidGlassNavPillTint(scheme);
+                return LiquidGlassSurface(
+                  shape: RoundedRectangleBorder(borderRadius: borderRadius),
+                  tintColor: overlaps
+                      ? tint
+                      : Color.alphaBlend(tint, scheme.surface),
+                  blurBackdrop: overlaps,
+                  blurRadius: 3.0,
+                  child: child!,
+                );
+              },
+            )
+          : Container(
+              decoration: BoxDecoration(
+                color: isDark
+                    ? scheme.surfaceContainerHigh
+                    : scheme.surfaceContainerHighest,
+                borderRadius: borderRadius,
+                border: Border(
+                  top: BorderSide(
+                    color: scheme.outlineVariant.withAlpha(isDark ? 140 : 70),
+                  ),
                 ),
-                blurRadius: Theme.of(themeContext).brightness == Brightness.dark
-                    ? 18
-                    : 12,
-                offset: const Offset(0, -3),
+                boxShadow: [
+                  if (!settingsProvider.reduceVisualEffects)
+                    BoxShadow(
+                      color: scheme.shadow.withAlpha(isDark ? 130 : 40),
+                      blurRadius: isDark ? 18 : 12,
+                      offset: const Offset(0, -3),
+                    ),
+                ],
               ),
-          ],
-        ),
-        child: actionBarContent,
-      );
-      if (widget.isEmbedded) {
-        return actionBarSurface;
-      }
-      if (gestureNavigationActive) {
-        return actionBarSurface;
-      }
-      return SafeArea(top: false, child: actionBarSurface);
+              child: actionBarContent,
+            );
+      return widget.isEmbedded || gestureNavigationActive
+          ? actionBarSurface
+          : SafeArea(top: false, child: actionBarSurface);
     }
 
     return Theme(
       data: pageThemeForPage,
       child: Builder(
         builder: (BuildContext themedPageContext) {
+          final bool actionBarOverlaysBody =
+              widget.isEmbedded ||
+              (!settingsProvider.isTV &&
+                  MediaQuery.viewInsetsOf(themedPageContext).bottom <=
+                      _bottomActionBarHeight);
+          final Widget bottomSpacer = SliverToBoxAdapter(
+            child: SizedBox(
+              height: _editMode
+                  ? _editModeBottomSpacerHeight
+                  : settingsProvider.isTV && !widget.isEmbedded
+                  ? 12
+                  : _bottomActionBarHeight > 0
+                  ? _bottomActionBarHeight
+                  : 80,
+            ),
+          );
           return PopScope(
             canPop: !_editMode,
             onPopInvokedWithResult: (bool didPop, dynamic result) async {
@@ -6324,26 +6379,23 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                                           small: false,
                                         ),
                                       ],
-                                      if (_editMode)
-                                        SizedBox(
-                                          height: _editModeBottomSpacerHeight,
-                                        )
-                                      else
-                                        SizedBox(
-                                          // On TV the body ends above the bar,
-                                          // unless it floats (embedded).
-                                          height:
-                                              settingsProvider.isTV &&
-                                                  !widget.isEmbedded
-                                              ? 12
-                                              : _bottomActionBarHeight > 0
-                                              ? _bottomActionBarHeight
-                                              : 80,
-                                        ),
                                     ],
                                   ),
                                 ),
                               ),
+                            ),
+                            SliverLayoutBuilder(
+                              builder: (_, constraints) {
+                                // At the spacer, the remaining paint extent is
+                                // the gap below the last item in the viewport.
+                                _reportActionBarOverlap(
+                                  liquidGlass &&
+                                      actionBarOverlaysBody &&
+                                      constraints.remainingPaintExtent + 0.5 <
+                                          _bottomActionBarHeight,
+                                );
+                                return bottomSpacer;
+                              },
                             ),
                           ],
                         ),

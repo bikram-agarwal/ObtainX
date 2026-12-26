@@ -19,11 +19,14 @@ import 'package:obtainium/components/m3e_slider_theme.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
 import 'package:obtainium/components/access_tokens_sheet.dart';
 import 'package:obtainium/components/app_dropdown_field.dart';
+import 'package:obtainium/components/app_page_section_surface.dart';
 import 'package:obtainium/components/app_page_section_title.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/performance_recording_control.dart';
 import 'package:obtainium/components/themes_settings_section.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, showAppDialog, watchLiquidGlassEnabled;
 import 'package:obtainium/components/tv_slider_wrapper.dart';
 import 'package:obtainium/components/ui_widgets.dart'
     show
@@ -166,11 +169,11 @@ class SettingsPageState extends State<SettingsPage> {
     final bool hasUnsavedChanges =
         integrationsState?.isVirusTotalApiKeyDirty ?? false;
     if (hasUnsavedChanges) {
-      final bool? discard = await showDialog<bool>(
+      final bool? discard = await showAppDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr('discardUnsavedChangesQuestion')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('discardUnsavedPATChangesExplanation')),
@@ -330,14 +333,30 @@ class SettingsPageState extends State<SettingsPage> {
     // frame, which reads as a shimmer/shiver while scrolling (made worse by the
     // app bar's BackdropFilter, which forces the content beneath it to re-raster
     // every frame). Cached layers just translate rigidly instead.
-    Widget settingsCard(List<Widget> children) {
-      return RepaintBoundary(
-        child: M3eExpressiveSettingsCard(colorScheme: cs, items: children),
+    Widget aboutCard() {
+      final Widget content = AboutSectionContent(colorScheme: cs);
+      return Builder(
+        builder: (context) {
+          if (watchLiquidGlassEnabled(context)) {
+            return SizedBox(
+              width: double.infinity,
+              child: AppPageSectionSurface(
+                backgroundColor: cs.surfaceContainer,
+                clipContent: true,
+                glassReflection: true,
+                child: content,
+              ),
+            );
+          }
+          return RepaintBoundary(
+            child: M3eExpressiveSettingsCard(colorScheme: cs, items: [content]),
+          );
+        },
       );
     }
 
     Widget collapsibleCard(String key, Widget child) {
-      // RepaintBoundary: see settingsCard above for why each section is its own
+      // RepaintBoundary: see aboutCard above for why each section is its own
       // cached layer.
       return RepaintBoundary(
         child: ValueListenableBuilder<Map<String, bool>>(
@@ -639,7 +658,7 @@ class SettingsPageState extends State<SettingsPage> {
         key: 'about',
         title: tr('about'),
         icon: Icons.info_rounded,
-        widget: settingsCard([AboutSectionContent(colorScheme: cs)]),
+        widget: aboutCard(),
       ),
     ];
 
@@ -1087,9 +1106,7 @@ class SettingsPageState extends State<SettingsPage> {
                                 const _CategoriesSection(),
                               ),
                               aboutSectionHeader(),
-                              settingsCard([
-                                AboutSectionContent(colorScheme: cs),
-                              ]),
+                              aboutCard(),
                             ],
                           ),
                   ),
@@ -2582,10 +2599,10 @@ class _CustomFontTile extends StatelessWidget {
 
   Future<void> _pickFont(BuildContext context) async {
     try {
-      final bool? proceed = await showDialog<bool>(
+      final bool? proceed = await showAppDialog<bool>(
         context: context,
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr('settingsCustomFontChoose')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('settingsCustomFontChooseExplanation')),
@@ -4525,7 +4542,7 @@ class _LogsSheetState extends State<LogsSheet> {
           TextButton(
             onPressed: () async {
               final bool confirmed =
-                  (await showDialog<Map<String, dynamic>?>(
+                  (await showAppDialog<Map<String, dynamic>?>(
                     context: context,
                     builder: (BuildContext modalContext) {
                       return GeneratedFormModal(

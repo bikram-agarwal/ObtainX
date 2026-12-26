@@ -7,6 +7,7 @@ import 'package:easy_localization/src/translations.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:obtainium/components/app_smooth_surface.dart';
 import 'package:obtainium/components/themes_settings_section.dart';
 import 'package:obtainium/pages/additional_options_page.dart';
 import 'package:obtainium/pages/app.dart';
@@ -22,6 +23,9 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   final AppListings apps = AppListings();
   @override
   final Map<String, AppPageError> appPageErrors = {};
+
+  @override
+  bool hasUserAppIconOverride(String appId) => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
@@ -65,10 +69,10 @@ void main() {
     });
   });
 
-  for (final additionalOptions in [false, true]) {
+  for (final page in ['details', 'edit', 'options']) {
     for (final brightness in Brightness.values) {
       testWidgets(
-        '${additionalOptions ? "options" : "details"} uses global colors with reduced effects (${brightness.name})',
+        '$page uses global colors with reduced effects (${brightness.name})',
         (tester) async {
           final settings = SettingsProvider()
             ..prefs = await SharedPreferences.getInstance();
@@ -104,9 +108,11 @@ void main() {
               ],
               child: MaterialApp(
                 theme: ThemeData(colorScheme: globalColors),
-                home: additionalOptions
-                    ? AdditionalOptionsPage(appId: model.id)
-                    : AppPage(appId: model.id),
+                home: switch (page) {
+                  'options' => AdditionalOptionsPage(appId: model.id),
+                  'edit' => AppPage(appId: model.id, openInEditMode: true),
+                  _ => AppPage(appId: model.id),
+                },
               ),
             ),
           );
@@ -122,6 +128,20 @@ void main() {
             Theme.of(tester.element(find.byType(Scaffold))).colorScheme,
             iconColors,
           );
+          final glassCards = find.byWidgetPredicate(
+            (widget) => widget is AppSmoothRoundedSurface && widget.liquidGlass,
+          );
+          expect(glassCards, findsNothing);
+          settings.liquidGlassEnabled = true;
+          await tester.pumpAndSettle();
+          expect(glassCards, findsWidgets);
+          expect(
+            find.descendant(
+              of: glassCards,
+              matching: find.byType(BackdropFilter),
+            ),
+            findsNothing,
+          );
 
           settings.reduceVisualEffects = true;
           // Check the first frame, before the post-frame color cleanup rebuild.
@@ -130,6 +150,7 @@ void main() {
             Theme.of(tester.element(find.byType(Scaffold))).colorScheme,
             globalColors,
           );
+          expect(glassCards, findsNothing);
           await tester.pumpAndSettle();
           settings.reduceVisualEffects = false;
           await tester.pumpAndSettle();
@@ -137,6 +158,7 @@ void main() {
             Theme.of(tester.element(find.byType(Scaffold))).colorScheme,
             iconColors,
           );
+          expect(glassCards, findsWidgets);
           expect(settings.prefs!.getBool('matchAppPageToIconColors'), isTrue);
           expect(tester.takeException(), isNull);
         },
@@ -185,6 +207,7 @@ void main() {
     for (final translationKey in [
       'settingsGradientBackground',
       'settingsProgressiveBlur',
+      'settingsLiquidGlass',
       'matchAppPageToIconColors',
     ]) {
       final title = translations[translationKey] as String;
@@ -210,6 +233,7 @@ void main() {
     for (final translationKey in [
       'settingsGradientBackground',
       'settingsProgressiveBlur',
+      'settingsLiquidGlass',
       'matchAppPageToIconColors',
     ]) {
       final tile = find.widgetWithText(

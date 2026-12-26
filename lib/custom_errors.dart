@@ -6,6 +6,8 @@ import 'package:android_package_installer/android_package_installer.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' show ClientException;
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, showAppDialog;
 import 'package:obtainium/main.dart';
 import 'package:obtainium/providers/logs_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart'
@@ -569,10 +571,10 @@ void showMessage(
   } else {
     if (navigator == null || !navigator.mounted) return;
     unawaited(
-      showDialog<void>(
+      showAppDialog<void>(
         context: navigator.context,
         builder: (BuildContext dialogContext) {
-          final Widget dialog = AlertDialog(
+          final Widget dialog = AppAlertDialog(
             scrollable: true,
             contentPadding: appDialogContentPadding,
             title: Text(

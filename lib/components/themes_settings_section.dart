@@ -28,6 +28,7 @@ List<Widget> buildThemesSettingsCardItems(
       s.useGradientBackground,
       s.shadingIntensity,
       s.progressiveBlurEnabled,
+      s.liquidGlassEnabled,
       s.matchAppPageToIconColors,
       s.reduceVisualEffects,
     ),
@@ -129,6 +130,33 @@ List<Widget> buildThemesSettingsCardItems(
           : () {
               settings.progressiveBlurEnabled =
                   !settings.progressiveBlurEnabled;
+            },
+    ),
+    ListTile(
+      enabled: !settings.reduceVisualEffects,
+      title: Text(tr('settingsLiquidGlass')),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          HelpHintIcon(
+            message: tr('settingsLiquidGlassSubtitle'),
+            padding: EdgeInsets.zero,
+          ),
+          AppSwitch(
+            semanticLabel: tr('settingsLiquidGlass'),
+            value: settings.liquidGlassEnabled,
+            onChanged: settings.reduceVisualEffects
+                ? null
+                : (bool value) {
+                    settings.liquidGlassEnabled = value;
+                  },
+          ),
+        ],
+      ),
+      onTap: settings.reduceVisualEffects
+          ? null
+          : () {
+              settings.liquidGlassEnabled = !settings.liquidGlassEnabled;
             },
     ),
     AppSwitchListTile(
