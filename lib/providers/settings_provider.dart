@@ -2119,13 +2119,15 @@ class SettingsProvider with ChangeNotifier {
         _lastApkSaveDirAccessWarningAt = now;
     }
 
-    showAppToast(
+    showError(
       tr(switch (kind) {
         SafFolderKind.export => 'exportFolderAccessUnavailable',
         SafFolderKind.apkSave => 'apkSaveFolderAccessUnavailable',
       }),
-      type: ToastType.error,
-      duration: const Duration(seconds: 5),
+      fixTarget: switch (kind) {
+        SafFolderKind.export => AppFixTarget.backupExportFolder,
+        SafFolderKind.apkSave => AppFixTarget.backupApkSaveFolder,
+      },
     );
   }
 

@@ -21,6 +21,7 @@ import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
 import 'package:obtainium/services/shared_url_receiver.dart';
+import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:provider/provider.dart';
 
 /// The link import that pasted [text] holds, as one `obtainium://` link, or
@@ -382,7 +383,7 @@ class HomePageState extends State<HomePage> {
     NavigationPageItem(
       'importExport',
       Icons.backup_outlined,
-      const ImportExportPage(),
+      ImportExportPage(key: GlobalKey<ImportExportPageState>()),
     ),
     NavigationPageItem(
       'settings',
@@ -398,6 +399,7 @@ class HomePageState extends State<HomePage> {
     // Tapping a single-app update notification opens that listing (upstream
     // #3190). One that launched the app is handed over once this registers.
     NotificationsProvider.onOpenAppRequested = _openAppFromNotification;
+    appFixTargetNavigator = openFixTarget;
   }
 
   @override
@@ -474,6 +476,45 @@ class HomePageState extends State<HomePage> {
       pages[0].widget.key as GlobalKey<AppsPageState>,
     );
     state.openAppById(appId);
+  }
+
+  /// Navigates from anywhere in the app to the exact page/section where
+  /// [target] can be resolved, then scrolls it into view and briefly highlights
+  /// it.
+  Future<void> openFixTarget(AppFixTarget target) async {
+    if (!mounted) return;
+    final NavigatorState rootNavigator = Navigator.of(context);
+    if (rootNavigator.canPop()) {
+      rootNavigator.popUntil((Route<dynamic> route) => route.isFirst);
+    }
+
+    final int targetTabIndex = switch (target) {
+      AppFixTarget.backupExportFolder || AppFixTarget.backupApkSaveFolder => 2,
+      AppFixTarget.settingsInstallerFix ||
+      AppFixTarget.settingsInstallerSetup ||
+      AppFixTarget.settingsAccessTokens => 3,
+    };
+
+    await switchToPage(targetTabIndex);
+    if (!mounted) return;
+    final int activeIndex = selectedIndexHistory.isEmpty
+        ? 0
+        : selectedIndexHistory.last;
+    if (activeIndex != targetTabIndex) return;
+
+    if (targetTabIndex == 2) {
+      final ImportExportPageState backupState = await _waitForState(
+        pages[2].widget.key as GlobalKey<ImportExportPageState>,
+      );
+      if (!mounted) return;
+      await backupState.focusFixTarget(target);
+    } else if (targetTabIndex == 3) {
+      final SettingsPageState settingsState = await _waitForState(
+        pages[3].widget.key as GlobalKey<SettingsPageState>,
+      );
+      if (!mounted) return;
+      await settingsState.focusFixTarget(target);
+    }
   }
 
   Future<void> initDeepLinks() async {
@@ -1320,6 +1361,9 @@ class HomePageState extends State<HomePage> {
   void dispose() {
     if (NotificationsProvider.onOpenAppRequested == _openAppFromNotification) {
       NotificationsProvider.onOpenAppRequested = null;
+    }
+    if (appFixTargetNavigator == openFixTarget) {
+      appFixTargetNavigator = null;
     }
     appsTabFabChromeTick.dispose();
     _linkSubscription?.cancel();

@@ -49,7 +49,10 @@ class ExternalInstaller extends Installer {
   @override
   Future<void> ensurePermission({ThemeData? toastTheme}) async {
     if (settingsProvider.externalInstallerPackage == null) {
-      throw ObtainiumError(tr('externalInstallerRequired'));
+      throw ObtainiumError(
+        tr('externalInstallerRequired'),
+        fixTarget: AppFixTarget.settingsInstallerSetup,
+      );
     }
   }
 
@@ -64,7 +67,10 @@ class ExternalInstaller extends Installer {
     if (targetPackage == null ||
         targetActivity == null ||
         apkFilePaths.isEmpty) {
-      throw ObtainiumError(tr('externalInstallerRequired'));
+      throw ObtainiumError(
+        tr('externalInstallerRequired'),
+        fixTarget: AppFixTarget.settingsInstallerSetup,
+      );
     }
     // Hand off to the chosen installer via the existing, working native
     // `launchInstallIntent` path. The comma-joined convention lets split /
@@ -81,6 +87,7 @@ class ExternalInstaller extends Installer {
       if (e.code == 'EXTERNAL_INSTALLER_NOT_FOUND') {
         throw ObtainiumError(
           tr('externalInstallerNotFound', args: [targetPackage]),
+          fixTarget: AppFixTarget.settingsInstallerFix,
         );
       }
       rethrow;

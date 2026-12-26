@@ -545,6 +545,221 @@ android {
       expect(appId, isNull);
       expect(errors.single, contains('Could not list repo files'));
     });
+
+    // Real shape of MorpheApp/MicroG-RE (#472): ~95 Gradle modules, no top-level
+    // `app/`, library dirs whose names contain "app" (`play-services-appinvite`,
+    // `play-services-appset`), an unshipped companion app (`vending-app` with
+    // namespace `com.android.vending`), and the real released app in
+    // `play-services-core`. Must return null rather than binding to Play Store.
+    test('large multi-module repo without a primary app module returns null (#472)', () async {
+      final List<String> attempted = <String>[];
+      final String? appId = await inferAppIdFromGradleFiles(
+        (String path) async {
+          attempted.add(path);
+          if (path == 'vending-app/build.gradle') {
+            return '''
+apply plugin: 'com.android.application'
+android {
+    namespace "com.android.vending"
+}
+''';
+          }
+          if (path == 'play-services-core/build.gradle') {
+            return '''
+apply plugin: 'com.android.application'
+android {
+    namespace "\$applicationNamespace"
+    defaultConfig {
+        applicationId "\${basePackageName}.android.gms"
+    }
+    productFlavors {
+        "user" {
+            applicationId = "org.microg.gms"
+        }
+    }
+}
+''';
+          }
+          return null;
+        },
+        listRepoFilePaths: () async => <String>[
+          'build.gradle',
+          'fake-signature/build.gradle',
+          'play-services-appinvite/build.gradle',
+          'play-services-appset/build.gradle',
+          'play-services-core/build.gradle',
+          'vending-app/build.gradle',
+        ],
+      );
+
+      expect(appId, isNull);
+      expect(attempted, isNot(contains('vending-app/build.gradle')));
+    });
+
+    test(
+      'large multi-module repo with one primary app module still resolves it',
+      () async {
+        final String? appId = await inferAppIdFromGradleFiles(
+          (String path) async {
+            if (path == 'composeApp/build.gradle.kts') {
+              return 'applicationId = "com.example.kmp"';
+            }
+            return null;
+          },
+          listRepoFilePaths: () async => <String>[
+            'build.gradle.kts',
+            'composeApp/build.gradle.kts',
+            'core/common/build.gradle.kts',
+            'core/data/build.gradle.kts',
+            'core/domain/build.gradle.kts',
+            'core/network/build.gradle.kts',
+            'core/ui/build.gradle.kts',
+          ],
+        );
+
+        expect(appId, 'com.example.kmp');
+      },
+    );
+
+    test(
+      'large multi-module repo with two primary app modules stays ambiguous',
+      () async {
+        final String? appId = await inferAppIdFromGradleFiles(
+          (String path) async {
+            if (path == 'mobile/app/build.gradle.kts') {
+              return 'applicationId = "com.example.mobile"';
+            }
+            if (path == 'tv/app/build.gradle.kts') {
+              return 'applicationId = "com.example.tv"';
+            }
+            return null;
+          },
+          listRepoFilePaths: () async => <String>[
+            'build.gradle.kts',
+            'mobile/app/build.gradle.kts',
+            'tv/app/build.gradle.kts',
+            'core/a/build.gradle.kts',
+            'core/b/build.gradle.kts',
+            'core/c/build.gradle.kts',
+          ],
+        );
+
+        expect(appId, isNull);
+      },
+    );
+
+    test('small repo with two application modules stays ambiguous even if one is unresolved', () async {
+      final String? appId = await inferAppIdFromGradleFiles(
+        (String path) async {
+          if (path == 'vending-app/build.gradle') {
+            return '''
+apply plugin: 'com.android.application'
+android {
+    namespace "com.android.vending"
+}
+''';
+          }
+          if (path == 'play-services-core/build.gradle') {
+            return '''
+apply plugin: 'com.android.application'
+android {
+    defaultConfig {
+        applicationId "\${basePackageName}.android.gms"
+    }
+}
+''';
+          }
+          return null;
+        },
+        listRepoFilePaths: () async => <String>[
+          'build.gradle',
+          'vending-app/build.gradle',
+          'play-services-core/build.gradle',
+        ],
+      );
+
+      expect(appId, isNull);
+    });
+
+    test(
+      'an ambiguous conventional app module stops before the tree fallback',
+      () async {
+        bool listed = false;
+        final String? appId = await inferAppIdFromGradleFiles(
+          (String path) async {
+            if (path == 'app/build.gradle.kts') {
+              return '''
+android {
+    productFlavors {
+        free { applicationId = "com.example.free" }
+        paid { applicationId = "com.example.paid" }
+    }
+}
+''';
+            }
+            if (path == 'wear/build.gradle.kts') {
+              return 'applicationId = "com.example.wear"';
+            }
+            return null;
+          },
+          listRepoFilePaths: () async {
+            listed = true;
+            return <String>['app/build.gradle.kts', 'wear/build.gradle.kts'];
+          },
+        );
+
+        expect(appId, isNull);
+        expect(listed, isFalse);
+      },
+    );
+
+    test('unresolved defaultConfig applicationId is not overridden by a flavour literal or namespace', () {
+      expect(
+        appIdFromGradleFileContents('''
+apply plugin: 'com.android.application'
+android {
+    namespace "\$applicationNamespace"
+    defaultConfig {
+        applicationId "\${basePackageName}.android.gms"
+    }
+    productFlavors {
+        "user" {
+            applicationId = "org.microg.gms"
+        }
+    }
+}
+'''),
+        isNull,
+      );
+      expect(
+        appIdFromGradleFileContents('''
+android {
+    namespace = "com.example.ns"
+    defaultConfig {
+        applicationId = "\${rootProject.ext.pkg}"
+    }
+}
+'''),
+        isNull,
+      );
+    });
+
+    test('substring app matches like appinvite and vending-app are not ranked as primary app modules', () {
+      expect(
+        gradleBuildFilePathsByLikelihood(<String>[
+          'play-services-appinvite/build.gradle',
+          'vending-app/build.gradle',
+          'build.gradle',
+          'mobile/composeApp/build.gradle.kts',
+        ]),
+        <String>[
+          'mobile/composeApp/build.gradle.kts',
+          'build.gradle',
+          'play-services-appinvite/build.gradle',
+          'vending-app/build.gradle',
+        ],
+      );
+    });
   });
 
   test('non-package-shaped values are rejected', () {

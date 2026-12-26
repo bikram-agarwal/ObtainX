@@ -21,7 +21,7 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   @override
   final AppListings apps = AppListings();
   @override
-  final Map<String, ({String? title, String message})> appPageErrors = {};
+  final Map<String, AppPageError> appPageErrors = {};
 
   @override
   dynamic noSuchMethod(Invocation invocation) {

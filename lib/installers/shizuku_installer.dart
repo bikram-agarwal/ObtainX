@@ -33,11 +33,20 @@ class ShizukuInstaller extends Installer {
     if (isShizukuPluginPermissionGranted(InstallerMode.shizuku, res)) return;
     switch (res) {
       case 'services_not_found':
-        throw ObtainiumError(tr('shizukuBinderNotFound'));
+        throw ObtainiumError(
+          tr('shizukuBinderNotFound'),
+          fixTarget: AppFixTarget.settingsInstallerFix,
+        );
       case 'old_shizuku':
-        throw ObtainiumError(tr('shizukuOld'));
+        throw ObtainiumError(
+          tr('shizukuOld'),
+          fixTarget: AppFixTarget.settingsInstallerFix,
+        );
       case 'old_android_with_adb':
-        throw ObtainiumError(tr('shizukuOldAndroidWithADB'));
+        throw ObtainiumError(
+          tr('shizukuOldAndroidWithADB'),
+          fixTarget: AppFixTarget.settingsInstallerFix,
+        );
       default:
         throw ObtainiumError(tr('cancelled'));
     }

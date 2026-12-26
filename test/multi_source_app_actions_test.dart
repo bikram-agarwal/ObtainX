@@ -171,7 +171,7 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   @override
   final LogsProvider logs = _Logs();
   @override
-  final Map<String, ({String? title, String message})> appPageErrors = {};
+  final Map<String, AppPageError> appPageErrors = {};
   @override
   final Set<String> detailPageAutoChecksInFlight = {};
   @override
@@ -194,7 +194,11 @@ class _Apps extends ChangeNotifier implements AppsProvider {
 
   @override
   void setAppPageError(String appId, Object error, {String? title}) {
-    appPageErrors[appId] = (title: title, message: error.toString());
+    appPageErrors[appId] = (
+      title: title,
+      message: error.toString(),
+      fixTarget: null,
+    );
     notifyListeners();
   }
 

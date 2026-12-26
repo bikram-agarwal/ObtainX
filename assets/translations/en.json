@@ -589,8 +589,8 @@
     "importExportBackupScopeAllAppsAndSettings": "Apps & Settings (With secrets)",
     "pickConfigExportFolder": "Pick ObtainX backup folder",
     "configExportFolderDescription": "Where ObtainX exports your backup JSON.",
-    "exportFolderAccessUnavailable": "Backup folder access was lost. Re-select the folder in Settings.",
-    "apkSaveFolderAccessUnavailable": "APK save folder access was lost. Re-select the folder in Settings.",
+    "exportFolderAccessUnavailable": "Backup folder access was lost. Re-select it in Backup.",
+    "apkSaveFolderAccessUnavailable": "APK save folder access was lost. Re-select it in Backup.",
     "appPageAppInfo": "App Info",
     "addAppSearchResultsTitle": "Select",
     "settingsThemeColorsHint": "Accent and dynamic color source",
@@ -902,7 +902,7 @@
     "chooseExternalInstaller": "Choose an installer app",
     "externalInstallerUnset": "None chosen",
     "externalInstallerRequired": "Choose an external installer in Settings first",
-    "externalInstallerNotFound": "External installer ({}) is unavailable or its activity changed. Re-select it in Settings → Installer.",
+    "externalInstallerNotFound": "External installer ({}) is unavailable or its activity changed. Re-select it in Settings → Integrations.",
     "telegramApp": "Telegram App",
     "tooManyRedirects": "Too many redirects",
     "vibrant": "Vibrant",
@@ -1102,5 +1102,8 @@
     "clearUpdateHistory": "Clear update history",
     "clearUpdateHistoryConfirm": "Clear all recorded update history? This cannot be undone.",
     "clearUpdateHistoryForAppConfirm": "Clear all recorded update history for {}? This cannot be undone.",
-    "updateHistoryCleared": "Update history cleared"
+    "updateHistoryCleared": "Update history cleared",
+    "fixActionFix": "Fix",
+    "fixActionSetUp": "Set up",
+    "fixActionAddToken": "Add token"
 }

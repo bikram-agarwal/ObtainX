@@ -289,8 +289,7 @@ class _DemoAppsProvider extends ChangeNotifier implements AppsProvider {
       refreshProgressNotifier.value = value;
 
   @override
-  final Map<String, ({String? title, String message})> appPageErrors =
-      <String, ({String? title, String message})>{};
+  final Map<String, AppPageError> appPageErrors = <String, AppPageError>{};
 
   @override
   final Set<String> detailPageAutoChecksInFlight = <String>{};

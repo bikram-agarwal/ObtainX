@@ -20,7 +20,7 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   @override
   final AppListings apps = AppListings();
   @override
-  final Map<String, ({String? title, String message})> appPageErrors = {};
+  final Map<String, AppPageError> appPageErrors = {};
   // The app page's Downgrade gate asks the app's installer (v1.7.4 D13,
   // getInstaller(app)), which reads the global install method from here.
   @override

@@ -1976,9 +1976,7 @@ extension AppsProviderLifecycle on AppsProvider {
       );
     }
 
-    final ({String? title, String message})? pageError = appPageErrors.remove(
-      previousListingKey,
-    );
+    final AppPageError? pageError = appPageErrors.remove(previousListingKey);
     if (pageError != null) {
       appPageErrors[newListingKey] = pageError;
     }

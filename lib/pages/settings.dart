@@ -8,6 +8,7 @@ import 'package:android_package_manager/android_package_manager.dart'
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/app_distribution.dart';
@@ -49,6 +50,7 @@ import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
 import 'package:obtainium/theme/m3e_expressive_list.dart';
+import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:obtainium/widgets/app_toast.dart';
 import 'package:obtainium/services/pick_file.dart';
 import 'package:obtainium/pages/page_route_slide_up.dart';
@@ -119,6 +121,9 @@ class SettingsPageState extends State<SettingsPage> {
       GlobalKey<_SourceSpecificSectionState>();
   final GlobalKey<_IntegrationsSectionState> _integrationsKey =
       GlobalKey<_IntegrationsSectionState>();
+  final ValueNotifier<AppFixHighlightSignal?> _highlightSignal =
+      ValueNotifier<AppFixHighlightSignal?>(null);
+  int _highlightNonce = 0;
   late final Future<AndroidDeviceInfo> _androidInfo =
       DeviceInfoPlugin().androidInfo;
   // Which sections are expanded (phone layout). Deliberately in memory only,
@@ -196,6 +201,83 @@ class SettingsPageState extends State<SettingsPage> {
 
   static bool _sectionExpanded(Map<String, bool> expandedState, String key) {
     return expandedState[key] ?? false;
+  }
+
+  @override
+  void dispose() {
+    _highlightSignal.dispose();
+    super.dispose();
+  }
+
+  /// Opens the Settings section for [target] (expanding on phone or selecting
+  /// the category on large screens), scrolls the exact control into view, and
+  /// triggers a brief tonal highlight.
+  Future<void> focusFixTarget(AppFixTarget target) async {
+    final String? sectionKey = switch (target) {
+      AppFixTarget.settingsInstallerFix ||
+      AppFixTarget.settingsInstallerSetup => 'integrations',
+      AppFixTarget.settingsAccessTokens => 'sourceSpecific',
+      _ => null,
+    };
+    if (sectionKey == null || !mounted) return;
+
+    final bool wasExpanded = _sectionExpanded(
+      _expandedSettingsSections.value,
+      sectionKey,
+    );
+    if (!wasExpanded) {
+      _expandedSettingsSections.value = <String, bool>{
+        ..._expandedSettingsSections.value,
+        sectionKey: true,
+      };
+    }
+    if (_selectedCategory != sectionKey) {
+      setState(() {
+        _selectedCategory = sectionKey;
+      });
+    }
+
+    BuildContext? resolveTargetContext() => switch (target) {
+      AppFixTarget.settingsInstallerFix ||
+      AppFixTarget.settingsInstallerSetup =>
+        _integrationsKey.currentState?.installerRowContext,
+      AppFixTarget.settingsAccessTokens =>
+        _sourceSpecificKey.currentState?.accessTokensRowContext,
+      _ => null,
+    };
+
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+
+    final SettingsProvider sp = context.read<SettingsProvider>();
+    final bool isLargeScreen =
+        MediaQuery.sizeOf(context).width >= kLargeScreenWidthBreakpoint &&
+        !sp.alwaysUsePhoneLayout;
+
+    // On phone layout, collapsible sections animate open over 360ms; wait for
+    // the expansion to settle before the final ensureVisible so the target row
+    // lands squarely inside the viewport.
+    if (!isLargeScreen && !wasExpanded) {
+      await Future<void>.delayed(const Duration(milliseconds: 380));
+      if (!mounted) return;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+
+    final BuildContext? targetContext = resolveTargetContext();
+    if (targetContext != null && targetContext.mounted) {
+      await Scrollable.ensureVisible(
+        targetContext,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOutCubicEmphasized,
+        alignment: 0.25,
+      );
+    }
+    if (!mounted) return;
+    _highlightSignal.value = AppFixHighlightSignal(
+      target: target,
+      nonce: ++_highlightNonce,
+    );
   }
 
   @override
@@ -506,7 +588,10 @@ class SettingsPageState extends State<SettingsPage> {
         key: 'integrations',
         title: tr('integrations'),
         icon: Icons.extension_rounded,
-        widget: _IntegrationsSection(key: _integrationsKey),
+        widget: _IntegrationsSection(
+          key: _integrationsKey,
+          highlightSignal: _highlightSignal,
+        ),
       ),
       _SettingsCategory(
         key: 'warnings',
@@ -521,7 +606,10 @@ class SettingsPageState extends State<SettingsPage> {
           key: 'sourceSpecific',
           title: tr('sourceSpecific'),
           icon: Icons.dns_rounded,
-          widget: _SourceSpecificSection(key: _sourceSpecificKey),
+          widget: _SourceSpecificSection(
+            key: _sourceSpecificKey,
+            highlightSignal: _highlightSignal,
+          ),
         ),
       _SettingsCategory(
         key: 'themes',
@@ -923,7 +1011,10 @@ class SettingsPageState extends State<SettingsPage> {
                               ),
                               collapsibleCard(
                                 'integrations',
-                                _IntegrationsSection(key: _integrationsKey),
+                                _IntegrationsSection(
+                                  key: _integrationsKey,
+                                  highlightSignal: _highlightSignal,
+                                ),
                               ),
                               // ── Warnings ─────────────────────────────────
                               sectionHeader(
@@ -949,6 +1040,7 @@ class SettingsPageState extends State<SettingsPage> {
                                   'sourceSpecific',
                                   _SourceSpecificSection(
                                     key: _sourceSpecificKey,
+                                    highlightSignal: _highlightSignal,
                                   ),
                                 ),
                               ],
@@ -2155,14 +2247,20 @@ class _IntOptionSliderState extends State<_IntOptionSlider> {
 
 /// Source-specific settings section — reads/writes generic source config.
 class _SourceSpecificSection extends StatefulWidget {
-  const _SourceSpecificSection({super.key});
+  const _SourceSpecificSection({super.key, required this.highlightSignal});
+
+  final ValueListenable<AppFixHighlightSignal?> highlightSignal;
 
   @override
   State<_SourceSpecificSection> createState() => _SourceSpecificSectionState();
 }
 
 class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
+  final GlobalKey _accessTokensRowKey = GlobalKey();
   late final TextEditingController _hubProxyController;
+
+  BuildContext? get accessTokensRowContext =>
+      _accessTokensRowKey.currentContext;
   // Stored pref value as of the last sync, so [didChangeDependencies] can tell
   // an external write (a backup import rewrites this key with no user
   // involvement) apart from the user's own typing.
@@ -2248,17 +2346,24 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
           ),
           onTap: () => sp.useAndroidCertStore = !sp.useAndroidCertStore,
         ),
-        ListTile(
-          title: Text(tr('accessTokens')),
-          subtitle: Text(
-            configuredTokenLabels.isEmpty
-                ? tr('accessTokensNoTokensConfigured')
-                : configuredTokenLabels.join(', '),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+        AppFixHighlight(
+          targets: const {AppFixTarget.settingsAccessTokens},
+          signal: widget.highlightSignal,
+          child: KeyedSubtree(
+            key: _accessTokensRowKey,
+            child: ListTile(
+              title: Text(tr('accessTokens')),
+              subtitle: Text(
+                configuredTokenLabels.isEmpty
+                    ? tr('accessTokensNoTokensConfigured')
+                    : configuredTokenLabels.join(', '),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => showAccessTokensSheet(context),
+            ),
           ),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => showAccessTokensSheet(context),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(
@@ -3057,7 +3162,9 @@ class _InteractionSection extends StatelessWidget {
 }
 
 class _IntegrationsSection extends StatefulWidget {
-  const _IntegrationsSection({super.key});
+  const _IntegrationsSection({super.key, required this.highlightSignal});
+
+  final ValueListenable<AppFixHighlightSignal?> highlightSignal;
 
   @override
   State<_IntegrationsSection> createState() => _IntegrationsSectionState();
@@ -3065,8 +3172,11 @@ class _IntegrationsSection extends StatefulWidget {
 
 class _IntegrationsSectionState extends State<_IntegrationsSection>
     with WidgetsBindingObserver {
+  final GlobalKey _installerRowKey = GlobalKey();
   bool _appManagerInstalled = false;
   bool _downgradeModuleInstalled = false;
+
+  BuildContext? get installerRowContext => _installerRowKey.currentContext;
   bool _loading = true;
   late final TextEditingController _virusTotalApiKeyController;
   // Stored pref value as of the last sync - see [didChangeDependencies].
@@ -3461,109 +3571,126 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            kM3eSettingsCardHorizontalInset,
-            12,
-            kM3eSettingsCardHorizontalInset,
-            12,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              appDropdownField<String>(
-                key: ValueKey('installerMode_${sp.installerMode}'),
-                context: context,
-                value: sp.installerMode,
-                labelText: tr('installerMode'),
-                updateInternalValueOnChange: false,
-                items: [
-                  DropdownMenuItem<String>(
-                    value: 'system',
-                    child: Text(tr('installerModeStock')),
-                  ),
-                  DropdownMenuItem<String>(
-                    value: 'shizuku',
-                    child: Text(tr('installerModeShizuku')),
-                  ),
-                  DropdownMenuItem<String>(
-                    value: 'dhizuku',
-                    child: Text(tr('installerModeDhizuku')),
-                  ),
-                  DropdownMenuItem<String>(
-                    value: 'external',
-                    child: Text(tr('installerModeThirdParty')),
-                  ),
-                  DropdownMenuItem<String>(
-                    value: 'root',
-                    child: Text(tr('installMethodRoot')),
-                  ),
-                ],
-                onChanged: (String? mode) async {
-                  if (mode == null) return;
-                  if (mode == 'shizuku' || mode == 'dhizuku') {
-                    final String binderNotFoundKey = mode == 'dhizuku'
-                        ? 'dhizukuBinderNotFound'
-                        : 'shizukuBinderNotFound';
-                    final shizuku.InstallerMode pluginMode = mode == 'dhizuku'
-                        ? shizuku.InstallerMode.dhizuku
-                        : shizuku.InstallerMode.shizuku;
-                    String? resCode;
-                    try {
-                      resCode = await checkShizukuPluginPermission(pluginMode);
-                    } on Exception {
-                      if (!context.mounted) return;
-                      showError(ObtainiumError(tr(binderNotFoundKey)));
-                      return;
-                    }
-                    if (!context.mounted) return;
-                    if (isShizukuPluginPermissionGranted(pluginMode, resCode)) {
-                      sp.installerMode = mode;
-                    } else {
-                      switch (resCode) {
-                        case 'services_not_found':
-                          showError(ObtainiumError(tr(binderNotFoundKey)));
-                        case 'old_shizuku':
-                          showError(ObtainiumError(tr('shizukuOld')));
-                        case 'old_android_with_adb':
-                          showError(
-                            ObtainiumError(tr('shizukuOldAndroidWithADB')),
-                          );
-                        default:
-                          showError(ObtainiumError(tr('cancelled')));
-                      }
-                    }
-                  } else if (mode == 'root') {
-                    // Switches only once su grants it; a denial keeps the
-                    // current installer (upstream #3277 fell back to stock).
-                    final bool granted = await RootInstaller(sp)
-                        .checkPermission();
-                    if (!context.mounted) return;
-                    if (granted) {
-                      sp.installerMode = mode;
-                    } else {
-                      showError(ObtainiumError(tr('rootNotGranted')));
-                    }
-                  } else {
-                    sp.installerMode = mode;
-                  }
-                },
+        AppFixHighlight(
+          targets: const {
+            AppFixTarget.settingsInstallerFix,
+            AppFixTarget.settingsInstallerSetup,
+          },
+          signal: widget.highlightSignal,
+          child: KeyedSubtree(
+            key: _installerRowKey,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                kM3eSettingsCardHorizontalInset,
+                12,
+                kM3eSettingsCardHorizontalInset,
+                12,
               ),
-              if (sp.installerMode == 'shizuku' || sp.installerMode == 'root')
-                AppSwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(tr('shizukuPretendToBeGooglePlay')),
-                  value: sp.shizukuPretendToBeGooglePlay,
-                  onChanged: (bool value) =>
-                      sp.shizukuPretendToBeGooglePlay = value,
-                ),
-              if (sp.installerMode == 'external')
-                const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: _ExternalInstallerTile(),
-                ),
-            ],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  appDropdownField<String>(
+                    key: ValueKey('installerMode_${sp.installerMode}'),
+                    context: context,
+                    value: sp.installerMode,
+                    labelText: tr('installerMode'),
+                    updateInternalValueOnChange: false,
+                    items: [
+                      DropdownMenuItem<String>(
+                        value: 'system',
+                        child: Text(tr('installerModeStock')),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'shizuku',
+                        child: Text(tr('installerModeShizuku')),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'dhizuku',
+                        child: Text(tr('installerModeDhizuku')),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'external',
+                        child: Text(tr('installerModeThirdParty')),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'root',
+                        child: Text(tr('installMethodRoot')),
+                      ),
+                    ],
+                    onChanged: (String? mode) async {
+                      if (mode == null) return;
+                      if (mode == 'shizuku' || mode == 'dhizuku') {
+                        final String binderNotFoundKey = mode == 'dhizuku'
+                            ? 'dhizukuBinderNotFound'
+                            : 'shizukuBinderNotFound';
+                        final shizuku.InstallerMode pluginMode =
+                            mode == 'dhizuku'
+                            ? shizuku.InstallerMode.dhizuku
+                            : shizuku.InstallerMode.shizuku;
+                        String? resCode;
+                        try {
+                          resCode = await checkShizukuPluginPermission(
+                            pluginMode,
+                          );
+                        } on Exception {
+                          if (!context.mounted) return;
+                          showError(ObtainiumError(tr(binderNotFoundKey)));
+                          return;
+                        }
+                        if (!context.mounted) return;
+                        if (isShizukuPluginPermissionGranted(
+                          pluginMode,
+                          resCode,
+                        )) {
+                          sp.installerMode = mode;
+                        } else {
+                          switch (resCode) {
+                            case 'services_not_found':
+                              showError(ObtainiumError(tr(binderNotFoundKey)));
+                            case 'old_shizuku':
+                              showError(ObtainiumError(tr('shizukuOld')));
+                            case 'old_android_with_adb':
+                              showError(
+                                ObtainiumError(tr('shizukuOldAndroidWithADB')),
+                              );
+                            default:
+                              showError(ObtainiumError(tr('cancelled')));
+                          }
+                        }
+                      } else if (mode == 'root') {
+                        // Switches only once su grants it; a denial keeps the
+                        // current installer (upstream #3277 fell back to stock).
+                        final bool granted = await RootInstaller(sp)
+                            .checkPermission();
+                        if (!context.mounted) return;
+                        if (granted) {
+                          sp.installerMode = mode;
+                        } else {
+                          showError(ObtainiumError(tr('rootNotGranted')));
+                        }
+                      } else {
+                        sp.installerMode = mode;
+                      }
+                    },
+                  ),
+                  if (sp.installerMode == 'shizuku' ||
+                      sp.installerMode == 'root')
+                    AppSwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(tr('shizukuPretendToBeGooglePlay')),
+                      value: sp.shizukuPretendToBeGooglePlay,
+                      onChanged: (bool value) =>
+                          sp.shizukuPretendToBeGooglePlay = value,
+                    ),
+                  if (sp.installerMode == 'external')
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: _ExternalInstallerTile(),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ],

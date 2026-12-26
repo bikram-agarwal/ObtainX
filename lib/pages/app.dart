@@ -27,6 +27,7 @@ import 'package:obtainium/theme/app_form_field_styles.dart';
 import 'package:obtainium/theme/app_page_icon_colors.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
 import 'package:obtainium/utils/format_utils.dart';
+import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:obtainium/widgets/app_toast.dart';
 import 'package:obtainium/widgets/help_hint_icon.dart';
 import 'package:obtainium/custom_errors.dart';
@@ -1737,6 +1738,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     ThemeData pageTheme,
     String? error, {
     String? title,
+    AppFixTarget? fixTarget,
   }) {
     if ((title == null || title.isEmpty) && (error == null || error.isEmpty)) {
       return const SizedBox.shrink();
@@ -1813,6 +1815,15 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 ],
               ),
             ),
+            if (fixTarget != null)
+              TextButton(
+                onPressed: () => triggerAppFixTarget(fixTarget),
+                style: TextButton.styleFrom(
+                  foregroundColor: colorScheme.error,
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: Text(fixTarget.actionLabel),
+              ),
           ],
         ),
       ),
@@ -2579,6 +2590,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     required AppInMemory? app,
     required String? persistentPageError,
     required String? persistentPageErrorTitle,
+    required AppFixTarget? persistentPageErrorFixTarget,
   }) {
     return PopScope(
       // Back walks the embedded page's own history first, like a browser, and
@@ -2644,6 +2656,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                   pageTheme,
                   persistentPageError,
                   title: persistentPageErrorTitle,
+                  fixTarget: persistentPageErrorFixTarget,
                 ),
               ),
             ],
@@ -3196,8 +3209,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     );
     final UpdateHistoryProvider historyProvider =
         Provider.of<UpdateHistoryProvider>(context, listen: false);
-    final ({String? title, String message})? persistentPageError = context
-        .select<AppsProvider, ({String? title, String message})?>(
+    final AppPageError? persistentPageError = context
+        .select<AppsProvider, AppPageError?>(
           (AppsProvider provider) => provider.appPageErrors[widget.appId],
         );
 
@@ -3319,6 +3332,10 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         buildVerificationPersistentPageError ??
         persistentPageError?.title ??
         (showingStoredAttention ? storedAttention.title : null);
+    final AppFixTarget? effectivePersistentPageErrorFixTarget =
+        buildVerificationPersistentPageError != null
+        ? null
+        : persistentPageError?.fixTarget;
 
     final Uint8List? iconBytes = app?.icon;
     final Brightness themeBrightness = Theme.of(context).brightness;
@@ -3442,6 +3459,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               app: app,
               persistentPageError: effectivePersistentPageError,
               persistentPageErrorTitle: effectivePersistentPageErrorTitle,
+              persistentPageErrorFixTarget:
+                  effectivePersistentPageErrorFixTarget,
             );
           },
         ),
@@ -4403,9 +4422,19 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           : offersDowngrade && !canDowngrade
           ? tr('downgradeNeedsCapableInstaller')
           : null;
+      final AppFixTarget? disabledFixTarget =
+          !(primaryActionEnabled || showReinstall) &&
+              !buildVerificationBlocked &&
+              !placeholderOnly &&
+              !skipActive &&
+              offersDowngrade &&
+              !canDowngrade
+          ? AppFixTarget.settingsInstallerSetup
+          : null;
       return wrapPrimaryBarWithSkip(
         ExplainedWhenOff(
           reason: disabledReason,
+          fixTarget: disabledFixTarget,
           // Positioned like this page's other snackbars.
           scaffoldHasBottomBar: !widget.isEmbedded,
           child: singlePrimaryButton,
@@ -6286,6 +6315,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                                           effectivePersistentPageError,
                                           title:
                                               effectivePersistentPageErrorTitle,
+                                          fixTarget:
+                                              effectivePersistentPageErrorFixTarget,
                                         ),
                                         getInfoColumn(
                                           themedPageContext,

@@ -12,7 +12,10 @@ import 'package:obtainium/providers/settings_provider.dart'
     show hapticHeavyImpact;
 import 'package:obtainium/providers/source_provider.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
+import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:obtainium/widgets/app_toast.dart';
+
+export 'package:obtainium/widgets/app_fix_target.dart' show AppFixTarget;
 
 class ObtainiumError {
   final String code;
@@ -32,6 +35,9 @@ class ObtainiumError {
   /// network failure from a real one.
   final Object? cause;
 
+  /// Optional in-app destination where the user can resolve this error.
+  final AppFixTarget? fixTarget;
+
   ObtainiumError(
     this._message, {
     this.code = 'UNKNOWN',
@@ -40,6 +46,7 @@ class ObtainiumError {
     this.data = const {},
     this.url,
     this.cause,
+    this.fixTarget,
   });
 
   ObtainiumError.withCode(
@@ -50,6 +57,7 @@ class ObtainiumError {
     this.data = const {},
     this.url,
     this.cause,
+    this.fixTarget,
   });
 
   String get message =>
@@ -169,7 +177,11 @@ class InvalidURLError extends ObtainiumError {
 
 class CredsNeededError extends ObtainiumError {
   CredsNeededError(String sourceName)
-    : super.withCode('CREDS_NEEDED', data: {'sourceName': sourceName});
+    : super.withCode(
+        'CREDS_NEEDED',
+        data: {'sourceName': sourceName},
+        fixTarget: AppFixTarget.settingsAccessTokens,
+      );
 }
 
 /// The source returned a bot verification / CAPTCHA challenge instead of app
@@ -477,6 +489,22 @@ class CancellationException implements Exception {
   String toString() => message ?? tr('cancelled');
 }
 
+/// Extracts a single in-app fix destination from [error], if one applies.
+AppFixTarget? resolveErrorFixTarget(dynamic error) {
+  if (error is MultiAppMultiError) {
+    final Set<AppFixTarget> targets = error.rawErrors.values
+        .whereType<ObtainiumError>()
+        .map((ObtainiumError item) => item.fixTarget)
+        .whereType<AppFixTarget>()
+        .toSet();
+    return targets.length == 1 ? targets.single : null;
+  }
+  if (error is ObtainiumError) {
+    return error.fixTarget;
+  }
+  return null;
+}
+
 // Fork-only UI helpers: surface an error/message as a snackbar (recoverable)
 // or a copyable dialog (unexpected). Used across the fork's pages.
 void showMessage(
@@ -484,10 +512,18 @@ void showMessage(
   bool isError = false,
   ThemeData? theme,
   bool scaffoldHasBottomBar = false,
+  AppFixTarget? fixTarget,
+  Duration? duration,
 }) {
   final ScaffoldMessengerState? messenger = scaffoldMessengerKey.currentState;
+  final NavigatorState? navigator = globalNavigatorKey.currentState;
+  final AppFixTarget? effectiveFixTarget =
+      fixTarget ?? resolveErrorFixTarget(e);
   // The one error haptic (upstream 06cb4ac8); call sites must not add another.
-  if (isError) hapticHeavyImpact();
+  // Skip when no UI is mounted (e.g. background isolate).
+  if (isError && (messenger != null || navigator != null)) {
+    hapticHeavyImpact();
+  }
   if (e is CancellationException) {
     unawaited(LogsProvider().add(e.toString(), level: LogLevel.info));
     if (messenger != null) {
@@ -515,13 +551,22 @@ void showMessage(
           messenger.context,
           e is ObtainiumError ? e.message : e.toString(),
           type: isError ? ToastType.error : ToastType.info,
+          duration:
+              duration ??
+              (effectiveFixTarget != null
+                  ? const Duration(seconds: 7)
+                  : const Duration(seconds: 4)),
+          persist: effectiveFixTarget != null ? false : null,
+          actionLabel: effectiveFixTarget?.actionLabel,
+          onAction: effectiveFixTarget == null
+              ? null
+              : () => triggerAppFixTarget(effectiveFixTarget),
           theme: theme,
           scaffoldHasBottomBar: scaffoldHasBottomBar,
         ),
       );
     }
   } else {
-    final NavigatorState? navigator = globalNavigatorKey.currentState;
     if (navigator == null || !navigator.mounted) return;
     unawaited(
       showDialog<void>(
@@ -553,6 +598,14 @@ void showMessage(
               child: Text(e.toString()),
             ),
             actions: [
+              if (effectiveFixTarget != null)
+                TextButton(
+                  onPressed: () {
+                    Navigator.of(dialogContext).pop();
+                    triggerAppFixTarget(effectiveFixTarget);
+                  },
+                  child: Text(effectiveFixTarget.actionLabel),
+                ),
               TextButton(
                 onPressed: () {
                   Navigator.of(dialogContext).pop();
@@ -568,6 +621,17 @@ void showMessage(
   }
 }
 
-void showError(dynamic e, {ThemeData? theme}) {
-  showMessage(e, isError: true, theme: theme);
+void showError(
+  dynamic e, {
+  ThemeData? theme,
+  AppFixTarget? fixTarget,
+  Duration? duration,
+}) {
+  showMessage(
+    e,
+    isError: true,
+    theme: theme,
+    fixTarget: fixTarget,
+    duration: duration,
+  );
 }

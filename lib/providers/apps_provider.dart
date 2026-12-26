@@ -1479,6 +1479,12 @@ List<String>? appIdsForResumeReload({
   return changedPackages.toSet().where(trackedIds.contains).toList();
 }
 
+typedef AppPageError = ({
+  String? title,
+  String message,
+  AppFixTarget? fixTarget,
+});
+
 class AppsProvider with ChangeNotifier {
   // Static, app-lifetime cross-instance save-notification bus; intentionally
   // never closed. The foreground instance subscribes so it can detect saves
@@ -1574,7 +1580,7 @@ class AppsProvider with ChangeNotifier {
 
   // Per-app-detail-page transient error banners, keyed by app ID. Populated by
   // [setAppPageError]/[clearAppPageError]; read by the app detail page.
-  final Map<String, ({String? title, String message})> appPageErrors = {};
+  final Map<String, AppPageError> appPageErrors = {};
 
   // Detail-page auto-check bookkeeping (see AppsProviderUpdates'
   // tryBeginDetailPageAutoCheck / finishDetailPageAutoCheck). Public so the
@@ -1673,7 +1679,11 @@ class AppsProvider with ChangeNotifier {
 
   /// Records a transient error banner for [appId]'s detail page.
   void setAppPageError(String appId, Object error, {String? title}) {
-    appPageErrors[appId] = (title: title, message: error.toString());
+    appPageErrors[appId] = (
+      title: title,
+      message: error.toString(),
+      fixTarget: resolveErrorFixTarget(error),
+    );
     notifyListeners();
   }
 

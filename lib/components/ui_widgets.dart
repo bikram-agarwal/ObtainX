@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/components/tv_focus.dart' show focusedTextInput;
 import 'package:obtainium/providers/settings_provider.dart';
+import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:obtainium/widgets/app_toast.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher_string.dart';
@@ -121,16 +122,19 @@ class ExplainedWhenOff extends StatelessWidget {
     required this.reason,
     required this.child,
     this.scaffoldHasBottomBar = false,
+    this.fixTarget,
   });
 
   final String? reason;
   final Widget child;
   final bool scaffoldHasBottomBar;
+  final AppFixTarget? fixTarget;
 
   @override
   Widget build(BuildContext context) {
     final String? why = reason;
     if (why == null) return child;
+    final AppFixTarget? target = fixTarget;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => ScaffoldMessenger.of(context)
@@ -140,6 +144,12 @@ class ExplainedWhenOff extends StatelessWidget {
             context,
             why,
             type: ToastType.warning,
+            duration: target != null
+                ? const Duration(seconds: 7)
+                : const Duration(seconds: 4),
+            persist: target != null ? false : null,
+            actionLabel: target?.actionLabel,
+            onAction: target == null ? null : () => triggerAppFixTarget(target),
             scaffoldHasBottomBar: scaffoldHasBottomBar,
           ),
         ),

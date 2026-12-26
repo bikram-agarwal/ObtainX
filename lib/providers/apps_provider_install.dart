@@ -3516,7 +3516,10 @@ extension AppsProviderInstall on AppsProvider {
               level: LogLevel.error,
             ),
           );
-          showAppToast(tr('apkSaveFolderCopyFailed'), type: ToastType.error);
+          showError(
+            tr('apkSaveFolderCopyFailed'),
+            fixTarget: AppFixTarget.backupApkSaveFolder,
+          );
         }
       }
       final bool skipLatest =
@@ -3582,7 +3585,10 @@ extension AppsProviderInstall on AppsProvider {
               level: LogLevel.error,
             ),
           );
-          showAppToast(tr('apkSaveFolderCopyFailed'), type: ToastType.error);
+          showError(
+            tr('apkSaveFolderCopyFailed'),
+            fixTarget: AppFixTarget.backupApkSaveFolder,
+          );
         }
       }
       // hasSaveFolder is always true here (caller only invokes with a resolved
