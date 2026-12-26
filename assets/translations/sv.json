@@ -58,6 +58,8 @@
     "appSourceURL": "URL till Appkälla",
     "error": "Fel",
     "add": "Lägg till",
+    "historySingleDate": "Ett datum",
+    "historyDateRange": "Datumintervall",
     "historyListView": "Lista",
     "historyCalendarView": "Kalender",
     "search": "Sök",

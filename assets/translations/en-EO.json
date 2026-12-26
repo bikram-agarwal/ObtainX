@@ -58,6 +58,8 @@
     "appSourceURL": "URL de la apofonto",
     "error": "Eraro",
     "add": "Aldoni",
+    "historySingleDate": "Unu dato",
+    "historyDateRange": "Datintervalo",
     "historyListView": "Listo",
     "historyCalendarView": "Kalendaro",
     "search": "Serĉi",

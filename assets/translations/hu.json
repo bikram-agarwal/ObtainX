@@ -58,6 +58,8 @@
     "appSourceURL": "Alkalmazás forrásának webcíme",
     "error": "Hiba",
     "add": "Hozzáadás",
+    "historySingleDate": "Egy nap",
+    "historyDateRange": "Időszak",
     "historyListView": "Lista",
     "historyCalendarView": "Naptár",
     "search": "Keresés",

@@ -58,6 +58,8 @@
     "appSourceURL": "Izvorni URL aplikacije",
     "error": "Greška",
     "add": "Dodaj",
+    "historySingleDate": "Jedan dan",
+    "historyDateRange": "Raspon datuma",
     "historyListView": "Lista",
     "historyCalendarView": "Kalendar",
     "search": "Pretraživanje",

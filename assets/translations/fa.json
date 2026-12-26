@@ -58,6 +58,8 @@
     "appSourceURL": "آدرس اینترنتی منبع برنامه",
     "error": "خطا",
     "add": "اضافه کردن",
+    "historySingleDate": "یک تاریخ",
+    "historyDateRange": "بازهٔ زمانی",
     "historyListView": "فهرست",
     "historyCalendarView": "تقویم",
     "search": "جستجو کردن",

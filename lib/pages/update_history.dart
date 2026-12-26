@@ -5,11 +5,13 @@ import 'dart:ui' show FlutterView;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/components/app_bottom_sheet.dart';
 import 'package:obtainium/components/app_details_container.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/empty_state_illustration.dart';
 import 'package:obtainium/components/history_calendar.dart';
-import 'package:obtainium/components/ui_widgets.dart' show AppIcon, AppPageFab;
+import 'package:obtainium/components/ui_widgets.dart'
+    show ActionListTile, AppIcon, AppPageFab;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/date_time_format.dart';
 import 'package:obtainium/layout_breakpoints.dart';
@@ -251,6 +253,54 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
     unawaited(_loadEntries());
   }
 
+  Future<void> _chooseView(BuildContext context) async {
+    final view = await showAppModalSheet<_HistoryView>(
+      context: context,
+      builder: (sheet) {
+        final theme = Theme.of(sheet);
+        return AppSheetContent(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
+              child: Text(
+                tr('appsViewOptions'),
+                style: theme.textTheme.titleLarge,
+              ),
+            ),
+            M3eExpressiveSettingsCard(
+              items: [
+                for (final option in _HistoryView.values)
+                  ActionListTile(
+                    icon: option == _HistoryView.list
+                        ? Icons.view_list_rounded
+                        : Icons.calendar_month_rounded,
+                    label: tr(
+                      option == _HistoryView.list
+                          ? 'historyListView'
+                          : 'historyCalendarView',
+                    ),
+                    trailing: option == _view
+                        ? Icon(
+                            Icons.check_rounded,
+                            color: theme.colorScheme.primary,
+                          )
+                        : null,
+                    iconColor: option == _view
+                        ? theme.colorScheme.primary
+                        : null,
+                    onTap: () => Navigator.pop(sheet, option),
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+    if (!mounted || view == null || view == _view) return;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() => _view = view);
+  }
+
   Widget _buildFilterRow(ColorScheme scheme) {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -389,6 +439,16 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
               .toList(growable: false)
         : _groups;
 
+    final filtered = _hasActiveFilters || (calendar && _range != null);
+    final emptyState = AppEmptyState(
+      illustration: filtered
+          ? const AppFilterEmptyIllustration()
+          : const AppUpdateHistoryEmptyIllustration(),
+      title: tr(
+        filtered ? 'updateHistoryNoMatchingEntries' : 'updateHistoryEmpty',
+      ),
+    );
+
     return AnimatedTheme(
       data: effectiveTheme,
       duration: const Duration(milliseconds: 280),
@@ -495,18 +555,7 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                       child: Center(child: ExpressiveLoadingIndicator()),
                     )
                   else if (groups.isEmpty && !calendar)
-                    IgnorePointer(
-                      child: Center(
-                        child: AppEmptyState(
-                          illustration: _hasActiveFilters
-                              ? const AppFilterEmptyIllustration()
-                              : const AppUpdateHistoryEmptyIllustration(),
-                          title: _hasActiveFilters
-                              ? tr('updateHistoryNoMatchingEntries')
-                              : tr('updateHistoryEmpty'),
-                        ),
-                      ),
-                    ),
+                    IgnorePointer(child: Center(child: emptyState)),
                   CustomScrollView(
                     controller: _scroll,
                     slivers: [
@@ -514,34 +563,10 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                         title: tr('updateHistory'),
                         compact: true,
                         actions: [
-                          PopupMenuButton<_HistoryView>(
-                            icon: Icon(
-                              calendar
-                                  ? Icons.calendar_month_rounded
-                                  : Icons.view_list_rounded,
-                            ),
-                            initialValue: _view,
-                            onSelected: (view) {
-                              if (_view == view) return;
-                              // Keep the date controls visible even when switching
-                              // from far down a long history.
-                              if (_scroll.hasClients) _scroll.jumpTo(0);
-                              setState(() => _view = view);
-                            },
-                            itemBuilder: (_) => [
-                              for (final view in _HistoryView.values)
-                                CheckedPopupMenuItem(
-                                  value: view,
-                                  checked: _view == view,
-                                  child: Text(
-                                    tr(
-                                      view == _HistoryView.list
-                                          ? 'historyListView'
-                                          : 'historyCalendarView',
-                                    ),
-                                  ),
-                                ),
-                            ],
+                          IconButton(
+                            tooltip: tr('appsViewOptions'),
+                            icon: const Icon(Icons.more_vert_rounded),
+                            onPressed: () => _chooseView(themedContext),
                           ),
                         ],
                         searchWidget: searchWidget,
@@ -607,16 +632,13 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                         ),
                       ),
                       if (!_loading && calendar && groups.isEmpty)
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 32, 16, 96),
-                            child: Text(
-                              tr(
-                                _hasActiveFilters || _range != null
-                                    ? 'updateHistoryNoMatchingEntries'
-                                    : 'updateHistoryEmpty',
-                              ),
-                              textAlign: TextAlign.center,
+                        SliverSafeArea(
+                          top: false,
+                          sliver: SliverFillRemaining(
+                            hasScrollBody: false,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 24),
+                              child: Center(child: emptyState),
                             ),
                           ),
                         ),

@@ -58,6 +58,8 @@
     "appSourceURL": "URL font de l'aplicació",
     "error": "Error",
     "add": "Afegeix",
+    "historySingleDate": "Un dia",
+    "historyDateRange": "Interval",
     "historyListView": "Llista",
     "historyCalendarView": "Calendari",
     "search": "Cerca",

@@ -58,6 +58,8 @@
     "appSourceURL": "URL-адреса джерела застосунку",
     "error": "Помилка",
     "add": "Додати",
+    "historySingleDate": "Один день",
+    "historyDateRange": "Період",
     "historyListView": "Список",
     "historyCalendarView": "Календар",
     "search": "Пошук",

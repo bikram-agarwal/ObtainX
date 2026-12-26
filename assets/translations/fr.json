@@ -58,6 +58,8 @@
     "appSourceURL": "URL de la source de l'application",
     "error": "Erreur",
     "add": "Ajouter",
+    "historySingleDate": "Date unique",
+    "historyDateRange": "Période",
     "historyListView": "Liste",
     "historyCalendarView": "Calendrier",
     "search": "Rechercher",

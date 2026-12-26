@@ -58,6 +58,8 @@
     "appSourceURL": "Zdrojová adresa URL aplikace",
     "error": "Chyba",
     "add": "Přidat",
+    "historySingleDate": "Jeden den",
+    "historyDateRange": "Období",
     "historyListView": "Seznam",
     "historyCalendarView": "Kalendář",
     "search": "Hledat",

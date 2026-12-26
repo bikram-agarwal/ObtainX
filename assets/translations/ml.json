@@ -58,6 +58,8 @@
     "appSourceURL": "ആപ്പ് ഉറവിട URL",
     "error": "പിശക്",
     "add": "ചേർക്കുക",
+    "historySingleDate": "ഒരു തീയതി",
+    "historyDateRange": "തീയതി പരിധി",
     "historyListView": "പട്ടിക",
     "historyCalendarView": "കലണ്ടർ",
     "search": "തിരയുക",

@@ -58,6 +58,8 @@
     "appSourceURL": "アプリのソースURL",
     "error": "エラー",
     "add": "追加",
+    "historySingleDate": "日付",
+    "historyDateRange": "期間",
     "historyListView": "リスト",
     "historyCalendarView": "カレンダー",
     "search": "検索",

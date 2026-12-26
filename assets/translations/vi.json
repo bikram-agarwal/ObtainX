@@ -58,6 +58,8 @@
     "appSourceURL": "URL nguồn ứng dụng",
     "error": "Lỗi",
     "add": "Thêm",
+    "historySingleDate": "Một ngày",
+    "historyDateRange": "Khoảng ngày",
     "historyListView": "Danh sách",
     "historyCalendarView": "Lịch",
     "search": "Tìm kiếm",

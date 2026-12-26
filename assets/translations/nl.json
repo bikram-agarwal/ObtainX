@@ -58,6 +58,8 @@
     "appSourceURL": "App-bron URL",
     "error": "Foutmelding",
     "add": "Toevoegen",
+    "historySingleDate": "Eén datum",
+    "historyDateRange": "Periode",
     "historyListView": "Lijst",
     "historyCalendarView": "Kalender",
     "search": "Zoeken",

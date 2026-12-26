@@ -58,6 +58,8 @@
     "appSourceURL": "Uygulama kaynak URL'si",
     "error": "Hata",
     "add": "Ekle",
+    "historySingleDate": "Tek gün",
+    "historyDateRange": "Tarih aralığı",
     "historyListView": "Liste",
     "historyCalendarView": "Takvim",
     "search": "Ara",

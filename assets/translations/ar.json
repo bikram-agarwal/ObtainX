@@ -58,6 +58,8 @@
     "appSourceURL": "رابط مصدر التطبيق",
     "error": "خطأ",
     "add": "أضف",
+    "historySingleDate": "تاريخ واحد",
+    "historyDateRange": "نطاق زمني",
     "historyListView": "قائمة",
     "historyCalendarView": "التقويم",
     "search": "بحث",

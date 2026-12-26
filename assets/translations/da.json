@@ -58,6 +58,8 @@
     "appSourceURL": "URL til app-kilde",
     "error": "Fejl",
     "add": "Tilføj",
+    "historySingleDate": "Enkelt dato",
+    "historyDateRange": "Datointerval",
     "historyListView": "Liste",
     "historyCalendarView": "Kalender",
     "search": "Søg",

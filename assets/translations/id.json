@@ -58,6 +58,8 @@
     "appSourceURL": "Tambah sumber URL",
     "error": "Kesalahan",
     "add": "Tambah",
+    "historySingleDate": "Satu tanggal",
+    "historyDateRange": "Rentang tanggal",
     "historyListView": "Daftar",
     "historyCalendarView": "Kalender",
     "search": "Cari",

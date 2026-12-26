@@ -58,6 +58,8 @@
     "appSourceURL": "應用程式來源 URL",
     "error": "錯誤",
     "add": "新增",
+    "historySingleDate": "單一日期",
+    "historyDateRange": "日期範圍",
     "historyListView": "清單",
     "historyCalendarView": "日曆",
     "search": "搜尋",

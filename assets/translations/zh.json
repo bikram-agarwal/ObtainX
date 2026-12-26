@@ -58,6 +58,8 @@
     "appSourceURL": "来源 URL",
     "error": "错误",
     "add": "添加",
+    "historySingleDate": "单个日期",
+    "historyDateRange": "日期范围",
     "historyListView": "列表",
     "historyCalendarView": "日历",
     "search": "搜索",

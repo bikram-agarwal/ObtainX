@@ -354,6 +354,8 @@
     "samsungGalaxyStoreCN": "Samsung Galaxy Store (CN)",
     "samsungGalaxyStoreApiError": "Samsung Galaxy Store API ত্রুটি",
     "samsungGalaxyStoreLoginRequired": "এই Galaxy Store অ্যাপটির জন্য Samsung অ্যাকাউন্ট প্রয়োজন এবং এটি পরিচয়হীনভাবে ডাউনলোড করা সম্ভব নয়।",
+    "historySingleDate": "একটি তারিখ",
+    "historyDateRange": "তারিখের পরিসর",
     "historyListView": "তালিকা",
     "historyCalendarView": "ক্যালেন্ডার",
     "search": "অনুসন্ধান করুন",
