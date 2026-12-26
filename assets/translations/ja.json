@@ -58,6 +58,8 @@
     "appSourceURL": "アプリのソースURL",
     "error": "エラー",
     "add": "追加",
+    "historyListView": "リスト",
+    "historyCalendarView": "カレンダー",
     "search": "検索",
     "additionalOptsFor": "{}の追加オプション",
     "supportedSources": "対応するソース",

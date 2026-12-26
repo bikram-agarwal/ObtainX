@@ -58,6 +58,8 @@
     "appSourceURL": "URL-адреса джерела застосунку",
     "error": "Помилка",
     "add": "Додати",
+    "historyListView": "Список",
+    "historyCalendarView": "Календар",
     "search": "Пошук",
     "additionalOptsFor": "Додаткові опції для {}",
     "supportedSources": "Підтримувані джерела",

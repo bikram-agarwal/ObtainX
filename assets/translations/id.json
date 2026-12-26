@@ -58,6 +58,8 @@
     "appSourceURL": "Tambah sumber URL",
     "error": "Kesalahan",
     "add": "Tambah",
+    "historyListView": "Daftar",
+    "historyCalendarView": "Kalender",
     "search": "Cari",
     "additionalOptsFor": "Opsi tambahan untuk {}",
     "supportedSources": "Sumber yang didukung",

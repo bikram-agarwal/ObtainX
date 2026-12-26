@@ -58,6 +58,8 @@
     "appSourceURL": "Zdrojová adresa URL aplikace",
     "error": "Chyba",
     "add": "Přidat",
+    "historyListView": "Seznam",
+    "historyCalendarView": "Kalendář",
     "search": "Hledat",
     "additionalOptsFor": "Další možnosti pro {}",
     "supportedSources": "Podporované zdroje",

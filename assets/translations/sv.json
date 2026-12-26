@@ -58,6 +58,8 @@
     "appSourceURL": "URL till Appkälla",
     "error": "Fel",
     "add": "Lägg till",
+    "historyListView": "Lista",
+    "historyCalendarView": "Kalender",
     "search": "Sök",
     "additionalOptsFor": "Ytterligare Alternativ för {}",
     "supportedSources": "Stödda Källor",

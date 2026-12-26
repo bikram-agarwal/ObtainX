@@ -58,6 +58,8 @@
     "appSourceURL": "URL nguồn ứng dụng",
     "error": "Lỗi",
     "add": "Thêm",
+    "historyListView": "Danh sách",
+    "historyCalendarView": "Lịch",
     "search": "Tìm kiếm",
     "additionalOptsFor": "Tùy chọn bổ sung cho {}",
     "supportedSources": "Nguồn được hỗ trợ",

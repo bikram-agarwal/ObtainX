@@ -58,6 +58,8 @@
     "appSourceURL": "Alkalmazás forrásának webcíme",
     "error": "Hiba",
     "add": "Hozzáadás",
+    "historyListView": "Lista",
+    "historyCalendarView": "Naptár",
     "search": "Keresés",
     "additionalOptsFor": "További lehetőségek a következőhöz: {}",
     "supportedSources": "Támogatott források",

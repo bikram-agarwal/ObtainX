@@ -58,6 +58,8 @@
     "appSourceURL": "應用程式來源 URL",
     "error": "錯誤",
     "add": "新增",
+    "historyListView": "清單",
+    "historyCalendarView": "日曆",
     "search": "搜尋",
     "additionalOptsFor": "{} 的其他選項",
     "supportedSources": "支援的來源",

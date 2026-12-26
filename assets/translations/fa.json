@@ -58,6 +58,8 @@
     "appSourceURL": "آدرس اینترنتی منبع برنامه",
     "error": "خطا",
     "add": "اضافه کردن",
+    "historyListView": "فهرست",
+    "historyCalendarView": "تقویم",
     "search": "جستجو کردن",
     "additionalOptsFor": "گزینه های اضافی برای {}",
     "supportedSources": "منابع پشتیبانی شده",

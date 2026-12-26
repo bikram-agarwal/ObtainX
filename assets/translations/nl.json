@@ -58,6 +58,8 @@
     "appSourceURL": "App-bron URL",
     "error": "Foutmelding",
     "add": "Toevoegen",
+    "historyListView": "Lijst",
+    "historyCalendarView": "Kalender",
     "search": "Zoeken",
     "additionalOptsFor": "Aanvullende opties voor {}",
     "supportedSources": "Ondersteunde bronnen",

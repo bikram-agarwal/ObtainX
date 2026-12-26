@@ -58,6 +58,8 @@
     "appSourceURL": "Adres URL źródła aplikacji",
     "error": "Błąd",
     "add": "Dodaj",
+    "historyListView": "Lista",
+    "historyCalendarView": "Kalendarz",
     "search": "Szukaj",
     "additionalOptsFor": "Dodatkowe opcje dla {}",
     "supportedSources": "Obsługiwane źródła",

@@ -58,6 +58,8 @@
     "appSourceURL": "Uygulama kaynak URL'si",
     "error": "Hata",
     "add": "Ekle",
+    "historyListView": "Liste",
+    "historyCalendarView": "Takvim",
     "search": "Ara",
     "additionalOptsFor": "{} için ek seçenekler",
     "supportedSources": "Desteklenen kaynaklar",

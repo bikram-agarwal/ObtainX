@@ -354,6 +354,8 @@
     "samsungGalaxyStoreCN": "Samsung Galaxy Store (CN)",
     "samsungGalaxyStoreApiError": "Σφάλμα API Samsung Galaxy Store",
     "samsungGalaxyStoreLoginRequired": "Αυτή η εφαρμογή Galaxy Store απαιτεί λογαριασμό Samsung και δεν μπορεί να ληφθεί ανώνυμα.",
+    "historyListView": "Λίστα",
+    "historyCalendarView": "Ημερολόγιο",
     "search": "Αναζήτηση",
     "searchFailed": "{}: η αναζήτηση απέτυχε ({})",
     "searchQuery": "Ερώτημα αναζήτησης",

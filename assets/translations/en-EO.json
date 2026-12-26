@@ -58,6 +58,8 @@
     "appSourceURL": "URL de la apofonto",
     "error": "Eraro",
     "add": "Aldoni",
+    "historyListView": "Listo",
+    "historyCalendarView": "Kalendaro",
     "search": "Serĉi",
     "additionalOptsFor": "Kromaj opcioj por {}",
     "supportedSources": "Taskiĝata fontoj",

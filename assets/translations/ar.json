@@ -58,6 +58,8 @@
     "appSourceURL": "رابط مصدر التطبيق",
     "error": "خطأ",
     "add": "أضف",
+    "historyListView": "قائمة",
+    "historyCalendarView": "التقويم",
     "search": "بحث",
     "additionalOptsFor": "خيارات إضافية لـ {}",
     "supportedSources": "المصادر المدعومة",

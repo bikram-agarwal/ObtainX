@@ -58,6 +58,8 @@
     "appSourceURL": "Izvorni URL aplikacije",
     "error": "Greška",
     "add": "Dodaj",
+    "historyListView": "Lista",
+    "historyCalendarView": "Kalendar",
     "search": "Pretraživanje",
     "additionalOptsFor": "Dodatne opcije za {}",
     "supportedSources": "Podržani izvori",

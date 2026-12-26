@@ -58,6 +58,8 @@
     "appSourceURL": "앱 소스 URL",
     "error": "오류",
     "add": "추가",
+    "historyListView": "목록",
+    "historyCalendarView": "달력",
     "search": "검색",
     "additionalOptsFor": "{}에 대한 추가 옵션",
     "supportedSources": "지원되는 소스",
