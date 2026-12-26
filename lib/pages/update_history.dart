@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
-import 'dart:ui' show FlutterView, ImageFilter;
+import 'dart:ui' show FlutterView;
 
 import 'package:easy_localization/easy_localization.dart' show tr;
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
@@ -10,10 +10,10 @@ import 'package:obtainium/components/app_details_container.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/empty_state_illustration.dart';
 import 'package:obtainium/components/history_calendar.dart';
-import 'package:obtainium/components/history_dissolve.dart';
 import 'package:obtainium/components/ui_widgets.dart'
     show ActionListTile, AppIcon, AppPageFab;
 import 'package:obtainium/custom_errors.dart';
+import 'package:obtainium/date_time_format.dart';
 import 'package:obtainium/layout_breakpoints.dart';
 import 'package:obtainium/pages/app.dart';
 import 'package:obtainium/pages/apps.dart' show showHistoricalChangeLogDialog;
@@ -24,7 +24,6 @@ import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
 import 'package:obtainium/theme/m3e_expressive_list.dart';
-import 'package:obtainium/widgets/app_toast.dart' show buildAppSnackBar;
 import 'package:provider/provider.dart';
 
 /// Groups [entries] (assumed newest-first) by local calendar day.
@@ -47,14 +46,14 @@ groupUpdateHistoryByDate(List<UpdateHistoryEntry> entries) {
   return groups;
 }
 
-/// Formats a calendar-day section header ("Today", "Yesterday", or full date).
+/// Formats a calendar-day section header ("Today", "Yesterday", or device-ordered date).
 String formatUpdateHistoryDayHeader(DateTime day, {DateTime? now}) {
   final DateTime localNow = (now ?? DateTime.now()).toLocal();
   final DateTime today = DateTime(localNow.year, localNow.month, localNow.day);
   final DateTime yesterday = DateTime(today.year, today.month, today.day - 1);
   if (day == today) return tr('updateHistoryToday');
   if (day == yesterday) return tr('updateHistoryYesterday');
-  return HistoryDateFormatter.format(day).replaceAll('/', '-');
+  return formatDeviceOrderedNumericDate(day, now: localNow);
 }
 
 class UpdateHistoryPage extends StatefulWidget {
@@ -80,10 +79,8 @@ typedef _DayGroup = ({DateTime day, List<UpdateHistoryEntry> entries});
 enum _HistoryView { list, calendar }
 
 class _UpdateHistoryPageState extends State<UpdateHistoryPage>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
-  late final AnimationController _dissolve;
+    with WidgetsBindingObserver {
   bool _clearing = false;
-  bool _showParticles = false;
   final ScrollController _scroll = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
@@ -101,10 +98,8 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
   _HistoryView _view = _HistoryView.list;
   DateTimeRange? _range;
   final _calendarKey = GlobalKey<HistoryCalendarState>();
-  bool _calendarExpanded = false;
   bool _hasDraft = false;
   int _loadedGeneration = -1;
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _notice;
   List<_DayGroup> _groups = const [];
   Map<DateTime, int> _counts = const {};
   bool _loading = true;
@@ -124,10 +119,6 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
   @override
   void initState() {
     super.initState();
-    _dissolve = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 650),
-    );
     WidgetsBinding.instance.addObserver(this);
     _searchFocusNode.addListener(_onSearchFocusChanged);
     _activeListingKeyFilter = widget.filterListingKey;
@@ -174,7 +165,6 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _searchFocusNode.removeListener(_onSearchFocusChanged);
-    _dissolve.dispose();
     _scroll.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
@@ -208,169 +198,139 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
           _range = null;
           _hasDraft = false;
         }
-        _clearing = false;
-        _showParticles = false;
         _lastSeenRevision = revision;
       }
     });
-    if (afterClear && revision != provider.revision) {
-      unawaited(_loadEntries());
-    }
   }
 
   Future<void> _confirmAndClearHistory(
     BuildContext page,
     List<_DayGroup> groups,
   ) async {
-    if (_clearing || _loadedGeneration != _loadGeneration || groups.isEmpty) {
+    final calendar = _view == _HistoryView.calendar;
+    if (_clearing ||
+        _loadedGeneration != _loadGeneration ||
+        (calendar && _hasDraft) ||
+        groups.isEmpty) {
       return;
     }
-    final calendar = _view == _HistoryView.calendar;
-    final range = _range;
+
+    // Freeze both the rows and the wording before opening the dialog. A
+    // refresh while it is open must never expand what the user confirmed.
     final ids = <int>{};
-    String? selection;
-    if (calendar) {
-      if (_hasDraft || range == null) return;
-      // Snapshot the filtered rows before opening the confirmation dialog.
-      for (final group in groups) {
-        if (!historyDayInRange(group.day, range)) return;
-        for (final entry in group.entries) {
-          final id = entry.id;
-          if (id == null) return;
-          ids.add(id);
+    for (final group in groups) {
+      for (final entry in group.entries) {
+        final id = entry.id;
+        if (id == null) return;
+        ids.add(id);
+      }
+    }
+    if (ids.isEmpty) return;
+    final range = calendar ? _range : null;
+    final query = _searchQuery.trim();
+    final filters = [
+      if (_triggerFilter != null)
+        tr(
+          _triggerFilter == UpdateHistoryTrigger.manual
+              ? 'updateHistoryManual'
+              : 'updateHistoryAutomatic',
+        ),
+      if (_eventTypeFilter case final type?) _eventTypeLabel(type),
+    ];
+    final scope = [
+      if (_hasAppFilter)
+        '${tr("app")} · ${_activeAppNameFilter ?? _activePackageIdFilter ?? _activeListingKeyFilter}',
+      if (query.isNotEmpty) '${tr("search")} · “$query”',
+      if (filters.isNotEmpty) '${tr("filter")} · ${filters.join(" · ")}',
+    ];
+    final scoped = range != null || scope.isNotEmpty;
+    final locale = MaterialLocalizations.of(page);
+    final provider = context.read<UpdateHistoryProvider>();
+    final theme = Theme.of(page);
+    FocusScope.of(page).unfocus();
+    // showDialog inherits ObtainX's appDialogTheme and any per-app colors.
+    final confirmed = await showDialog<bool>(
+      context: page,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tr(scoped ? 'updateHistory' : 'clearUpdateHistory')),
+        contentPadding: appDialogContentPadding,
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 8,
+          children: [
+            if (range != null)
+              Text(
+                HistoryDateFormatter.summary(range),
+                textDirection: TextDirection.ltr,
+              ),
+            for (final line in scope) Text(line),
+            Text(
+              tr(
+                'historySelectionCount',
+                args: [locale.formatDecimal(ids.length)],
+              ),
+            ),
+            Text(
+              tr(scoped ? 'historyDeleteWarning' : 'clearUpdateHistoryConfirm'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(tr('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(dialogContext).colorScheme.error,
+            ),
+            child: Text(tr(scoped ? 'delete' : 'clear')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      setState(() => _clearing = true);
+      if (calendar) await _calendarKey.currentState?.collapse();
+      if (!mounted) return;
+      final deleted = await provider.deleteEntries(ids);
+      if (!mounted) return;
+      await _loadEntries(afterClear: true, resetDates: calendar && deleted > 0);
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      // Zero rows can mean another operation already removed the snapshot.
+      // This standalone page has no navigation pill. Scaffold already
+      // clears the FAB or system inset, so use the shared compact gap.
+      showMessage(
+        scoped || deleted != ids.length
+            ? tr('historyDeletedCount', args: [locale.formatDecimal(deleted)])
+            : tr('updateHistoryCleared'),
+        theme: theme,
+        scaffoldHasBottomBar: true,
+      );
+    } on TickerCanceled {
+      // The calendar was disposed while collapsing.
+    } catch (_) {
+      if (mounted) {
+        showMessage(
+          tr('unexpectedError'),
+          isError: true,
+          theme: theme,
+          scaffoldHasBottomBar: true,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _clearing = false);
+        if (provider.revision != _lastSeenRevision) {
+          _lastSeenRevision = provider.revision;
+          unawaited(_loadEntries());
         }
       }
-      if (ids.isEmpty) return;
-      final start = HistoryDateFormatter.format(range.start);
-      selection = range.start == range.end
-          ? start
-          : '$start – ${HistoryDateFormatter.format(range.end)}';
-    }
-    final locale = MaterialLocalizations.of(page);
-    final filteredToApp = _hasAppFilter;
-    final provider = context.read<UpdateHistoryProvider>();
-    final reduce =
-        context.read<SettingsProvider>().reduceVisualEffects ||
-        MediaQuery.disableAnimationsOf(page);
-    final navigator = Navigator.of(page, rootNavigator: true);
-    final scheme = Theme.of(page).colorScheme;
-    FocusScope.of(page).unfocus();
-    final route = DialogRoute<bool>(
-      context: page,
-      themes: InheritedTheme.capture(from: page, to: navigator.context),
-      barrierColor: scheme.scrim.withValues(alpha: reduce ? 0.52 : 0.42),
-      useSafeArea: false,
-      builder: (BuildContext dialogContext) {
-        final dialog = SafeArea(
-          child: AlertDialog(
-            title: Text(tr('clearUpdateHistory')),
-            contentPadding: appDialogContentPadding,
-            scrollable: true,
-            content: selection != null
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        selection,
-                        textDirection: TextDirection.ltr,
-                        style: Theme.of(dialogContext).textTheme.titleMedium
-                            ?.copyWith(color: scheme.primary),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        tr(
-                          'historySelectionCount',
-                          args: [locale.formatDecimal(ids.length)],
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(tr('historyDeleteWarning')),
-                    ],
-                  )
-                : Text(
-                    filteredToApp
-                        ? tr(
-                            'clearUpdateHistoryForAppConfirm',
-                            args: [
-                              _activeAppNameFilter ??
-                                  _activePackageIdFilter ??
-                                  '',
-                            ],
-                          )
-                        : tr('clearUpdateHistoryConfirm'),
-                  ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: Text(tr('cancel')),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                style: FilledButton.styleFrom(
-                  backgroundColor: scheme.error,
-                  foregroundColor: scheme.onError,
-                ),
-                child: Text(tr('delete')),
-              ),
-            ],
-          ),
-        );
-        if (reduce) return dialog;
-        return BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-          child: dialog,
-        );
-      },
-    );
-    if (await navigator.push(route) != true || !mounted) return;
-
-    // Keep the same rows and scroll offset until the single exit completes.
-    setState(() => _clearing = true);
-    ++_loadGeneration;
-    await route.completed;
-    if (!mounted) return;
-    if (calendar) {
-      await _calendarKey.currentState?.collapse();
-      if (!mounted) return;
-    }
-    final deleted = calendar
-        ? await provider.deleteEntries(ids)
-        : await provider.clear(
-            listingKey: _activeListingKeyFilter,
-            packageId: _activePackageIdFilter,
-          );
-    if (!mounted) return;
-    if (deleted > 0 && !reduce) {
-      setState(() => _showParticles = true);
-      try {
-        await _dissolve.forward(from: 0).orCancel;
-      } on TickerCanceled {
-        return;
-      }
-    }
-    if (!mounted) return;
-    await _loadEntries(afterClear: true, resetDates: deleted > 0);
-    // List feedback follows the FAB. Calendar feedback and the empty
-    // state share a frame so compact screens never flash the prompt.
-    if (!calendar) await WidgetsBinding.instance.endOfFrame;
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-    if (deleted > 0 && calendar) {
-      if (!page.mounted) return;
-      final bar = buildAppSnackBar(
-        context,
-        tr('historyDeletedCount', args: [locale.formatDecimal(deleted)]),
-        theme: Theme.of(page),
-        duration: const Duration(seconds: 3),
-      );
-      final notice = ScaffoldMessenger.of(context).showSnackBar(bar);
-      setState(() => _notice = notice);
-      await notice.closed;
-      if (mounted && _notice == notice) setState(() => _notice = null);
-    } else if (deleted > 0) {
-      showMessage(tr('updateHistoryCleared'));
-    } else if (_groups.isNotEmpty) {
-      showMessage(tr('unexpectedError'), isError: true);
     }
   }
 
@@ -445,10 +405,8 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
     );
     if (!mounted || view == null || view == _view) return;
     if (_scroll.hasClients) _scroll.jumpTo(0);
-    _notice?.close();
     setState(() {
       _view = view;
-      _calendarExpanded = false;
       if (_hasDraft) _range = null;
       _hasDraft = false;
     });
@@ -585,34 +543,22 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
         !settingsProvider.alwaysUsePhoneLayout;
 
     final bool calendar = _view == _HistoryView.calendar;
-    final awaitingDate = calendar && (_range == null || _hasDraft);
-    final groups = !calendar
+    watchDeviceDateOrder(context);
+    final range = calendar ? _range : null;
+    final draft = calendar && _hasDraft;
+    final groups = range == null
         ? _groups
-        : awaitingDate
-        ? const <_DayGroup>[]
         : _groups
-              .where((group) => historyDayInRange(group.day, _range))
+              .where((group) => historyDayInRange(group.day, range))
               .toList(growable: false);
-
-    String emptyLabel() {
-      if (calendar && !awaitingDate) {
-        return _range!.start == _range!.end
-            ? 'historyEmptyDay'
-            : 'historyEmptyRange';
-      }
-      if (awaitingDate && _groups.isNotEmpty) return 'historyChooseDate';
-      return _hasActiveFilters
-          ? 'updateHistoryNoMatchingEntries'
-          : 'updateHistoryEmpty';
-    }
-
-    final reduce =
-        reduceVisualEffects || MediaQuery.disableAnimationsOf(context);
-    Widget emptyState({double illustrationSize = 160}) => _HistoryEmptyState(
-      illustrationSize: illustrationSize,
-      title: tr(emptyLabel()),
-      reduceMotion: reduce || calendar,
-    );
+    final filtered = _hasActiveFilters || range != null;
+    final emptyLabel = _hasActiveFilters
+        ? 'updateHistoryNoMatchingEntries'
+        : range == null
+        ? 'updateHistoryEmpty'
+        : range.start == range.end
+        ? 'historyEmptyDay'
+        : 'historyEmptyRange';
 
     return AnimatedTheme(
       data: effectiveTheme,
@@ -658,19 +604,13 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_showParticles)
-                      FadeTransition(
-                        opacity: ReverseAnimation(_dissolve),
-                        child: heading,
-                      )
-                    else
-                      heading,
+                    heading,
                     M3eExpressiveSettingsCard.builder(
                       colorScheme: scheme,
                       itemCount: group.entries.length,
                       itemBuilder: (index, shape, color) {
                         final UpdateHistoryEntry entry = group.entries[index];
-                        final row = _UpdateHistoryRow(
+                        return _UpdateHistoryRow(
                           key: ValueKey<String>(
                             'history-${entry.id ?? entry.dedupeKey}',
                           ),
@@ -679,12 +619,6 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                           color: color,
                           canNavigateToApp: !_hasAppFilter,
                           reduceVisualEffects: reduceVisualEffects,
-                        );
-                        if (!_showParticles) return row;
-                        return HistoryDissolve(
-                          animation: _dissolve,
-                          seed: entry.id ?? entry.dedupeKey.hashCode,
-                          child: row,
                         );
                       },
                     ),
@@ -707,18 +641,25 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
               child: Scaffold(
                 resizeToAvoidBottomInset: false,
                 backgroundColor: scheme.surface,
+                // Keep the existing button in place during the transaction.
+                // AbsorbPointer already blocks repeat taps. A zero-size slot
+                // releases its space immediately when the last row is gone.
                 floatingActionButton:
                     groups.isNotEmpty &&
-                        !_clearing &&
-                        _loadedGeneration == _loadGeneration
+                        !draft &&
+                        (_clearing || _loadedGeneration == _loadGeneration)
                     ? AppPageFab(
                         heroTag: 'update_history_clear',
-                        tooltip: tr(calendar ? 'delete' : 'clearUpdateHistory'),
+                        tooltip: tr(
+                          filtered || _hasAppFilter
+                              ? 'delete'
+                              : 'clearUpdateHistory',
+                        ),
                         onPressed: () =>
                             _confirmAndClearHistory(themedContext, groups),
                         child: const Icon(Icons.delete_sweep_outlined),
                       )
-                    : null,
+                    : const SizedBox.shrink(),
                 floatingActionButtonLocation:
                     FloatingActionButtonLocation.endFloat,
                 floatingActionButtonAnimator:
@@ -737,9 +678,7 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                     if (_loading)
                       const IgnorePointer(
                         child: Center(child: ExpressiveLoadingIndicator()),
-                      )
-                    else if (groups.isEmpty && !calendar)
-                      IgnorePointer(child: Center(child: emptyState())),
+                      ),
                     CustomScrollView(
                       controller: _scroll,
                       slivers: [
@@ -811,15 +750,6 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                                                     );
                                                   }
                                                 },
-                                                onExpandedChanged: (expanded) {
-                                                  if (expanded) {
-                                                    _notice?.close();
-                                                  }
-                                                  setState(
-                                                    () => _calendarExpanded =
-                                                        expanded,
-                                                  );
-                                                },
                                                 counts: _counts,
                                                 range: _range,
                                                 reduceMotion:
@@ -838,56 +768,25 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                             ),
                           ),
                         ),
-                        if (!_loading && calendar && groups.isEmpty)
+                        if (!_loading && !draft && groups.isEmpty)
                           SliverSafeArea(
                             top: false,
-                            sliver: SliverLayoutBuilder(
-                              builder: (context, constraints) {
-                                // Use the space below the calendar, independent
-                                // of scroll offset, leaving room for the label.
-                                final space =
-                                    constraints.viewportMainAxisExtent -
-                                    constraints.precedingScrollExtent -
-                                    MediaQuery.paddingOf(context).bottom;
-                                final size = (space - 112)
-                                    .clamp(80.0, 160.0)
-                                    .toDouble();
-                                // On short screens wait for the message to
-                                // leave instead of drawing a label beneath it.
-                                final show =
-                                    !(_calendarExpanded && awaitingDate) &&
-                                    (_notice == null || space >= 540);
-                                final content = show
-                                    ? emptyState(illustrationSize: size)
-                                    : const SizedBox.shrink();
-                                return SliverFillRemaining(
-                                  hasScrollBody: false,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 16,
-                                    ),
-                                    child: Center(
-                                      child: reduce
-                                          ? content
-                                          : AnimatedSwitcher(
-                                              duration: const Duration(
-                                                milliseconds: 300,
-                                              ),
-                                              reverseDuration: const Duration(
-                                                milliseconds: 220,
-                                              ),
-                                              switchInCurve:
-                                                  kM3eGroupTransitionCurve,
-                                              switchOutCurve: Curves.easeInOut,
-                                              child: content,
-                                            ),
-                                    ),
+                            sliver: SliverFillRemaining(
+                              hasScrollBody: false,
+                              child: Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: AppEmptyState(
+                                    illustration: filtered
+                                        ? const AppFilterEmptyIllustration()
+                                        : const AppUpdateHistoryEmptyIllustration(),
+                                    title: tr(emptyLabel),
                                   ),
-                                );
-                              },
+                                ),
+                              ),
                             ),
                           ),
-                        if (!_loading && groups.isNotEmpty)
+                        if (!_loading && !draft && groups.isNotEmpty)
                           SliverSafeArea(
                             top: false,
                             sliver: SliverPadding(
@@ -911,52 +810,13 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
   }
 }
 
-/// Share the same themed illustration and one-line label in both views.
-class _HistoryEmptyState extends StatelessWidget {
-  const _HistoryEmptyState({
-    required this.title,
-    required this.reduceMotion,
-    required this.illustrationSize,
-  });
-
-  final double illustrationSize;
-
-  final String title;
-  final bool reduceMotion;
-
-  @override
-  Widget build(BuildContext context) {
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AppUpdateHistoryEmptyIllustration(size: illustrationSize),
-          SizedBox(height: illustrationSize * 0.15),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              title,
-              maxLines: 1,
-              softWrap: false,
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-          ),
-        ],
-      ),
-    );
-    if (reduceMotion || MediaQuery.disableAnimationsOf(context)) return content;
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0.0, end: 1.0),
-      duration: const Duration(milliseconds: 420),
-      curve: kM3eGroupTransitionCurve,
-      child: content,
-      builder: (context, value, child) => Opacity(
-        opacity: value,
-        child: Transform.scale(scale: 0.85 + 0.15 * value, child: child),
-      ),
-    );
-  }
+String _eventTypeLabel(UpdateHistoryEventType type) {
+  return switch (type) {
+    UpdateHistoryEventType.install => tr('updateHistoryTypeInstall'),
+    UpdateHistoryEventType.update => tr('updateHistoryTypeUpdate'),
+    UpdateHistoryEventType.downgrade => tr('updateHistoryTypeDowngrade'),
+    UpdateHistoryEventType.trackOnly => tr('updateHistoryTypeTrackOnly'),
+  };
 }
 
 class _UpdateHistoryRow extends StatelessWidget {
@@ -974,15 +834,6 @@ class _UpdateHistoryRow extends StatelessWidget {
   final Color color;
   final bool canNavigateToApp;
   final bool reduceVisualEffects;
-
-  String _eventTypeLabel(UpdateHistoryEventType type) {
-    return switch (type) {
-      UpdateHistoryEventType.install => tr('updateHistoryTypeInstall'),
-      UpdateHistoryEventType.update => tr('updateHistoryTypeUpdate'),
-      UpdateHistoryEventType.downgrade => tr('updateHistoryTypeDowngrade'),
-      UpdateHistoryEventType.trackOnly => tr('updateHistoryTypeTrackOnly'),
-    };
-  }
 
   (Color bg, Color fg) _eventTypeColors(
     UpdateHistoryEventType type,

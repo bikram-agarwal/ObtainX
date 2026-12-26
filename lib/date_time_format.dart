@@ -8,6 +8,10 @@ final ValueNotifier<String> _systemDateOrder = ValueNotifier<String>(
   _isoDateOrder,
 );
 
+/// Android's validated field order, shared by numeric input and display.
+/// Call [watchDeviceDateOrder] in widgets that read it.
+String get deviceDateOrder => _systemDateOrder.value;
+
 /// Sets the order [formatDeviceOrderedNumericDate] uses, as Android's
 /// `DateFormat.getDateFormatOrder` reports it (e.g. "dMy") for ObtainX's
 /// language from Android's per-app setting, with the phone's region when that

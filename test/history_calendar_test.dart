@@ -1,11 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/components/history_calendar.dart';
+import 'package:obtainium/date_time_format.dart';
 import 'package:obtainium/pages/update_history.dart'
     show formatUpdateHistoryDayHeader;
 import 'package:obtainium/theme/app_segmented_button_theme.dart';
 
 void main() {
+  setUp(() => setSystemDateOrder('dMy'));
+  tearDown(() => setSystemDateOrder(null));
   final march = DateTime(2026, 3, 29);
   final april = DateTime(2026, 4, 2);
 
@@ -63,12 +66,9 @@ void main() {
         '29/02/2028',
       );
       for (final invalid in [
-        '05032026',
-        '01012026',
         '27122026',
         '31125666',
         '1112566',
-        '29022024',
         '06032027',
         '00',
         '32',
@@ -155,7 +155,7 @@ void main() {
         '00082026': 'historyDayLimit',
         '01132026': 'historyMonthLimit',
         '11125666': 'historyFuture',
-        '05032026': 'historyEarliest',
+        '01010000': 'historyEarliest',
       }.entries) {
         key = null;
         final value = formatter.formatEditUpdate(
@@ -168,7 +168,7 @@ void main() {
     },
   );
 
-  test('year is always shown except on today and yesterday', () {
+  test('headers retain the system order and shared year rules', () {
     final now = DateTime(2026, 12, 26);
     expect(formatUpdateHistoryDayHeader(now, now: now), 'Today');
     expect(
@@ -177,7 +177,7 @@ void main() {
     );
     expect(
       formatUpdateHistoryDayHeader(DateTime(2026, 12, 24), now: now),
-      '24-12-2026',
+      '24-12',
     );
     expect(
       formatUpdateHistoryDayHeader(DateTime(2025, 12, 24), now: now),
@@ -195,24 +195,26 @@ void main() {
     selection = null;
     draft = false;
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData.dark(),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: MediaQuery(
-              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
-              child: SizedBox(
-                width: 310,
-                child: StatefulBuilder(
-                  builder: (context, setState) {
-                    return HistoryCalendar(
-                      range: selection,
-                      onDraftChanged: (value) => draft = value,
-                      counts: {april: 6, march: 127},
-                      reduceMotion: reduced,
-                      onChanged: (range) => setState(() => selection = range),
-                    );
-                  },
+      DeviceDateOrderScope(
+        child: MaterialApp(
+          theme: ThemeData.dark(),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: MediaQuery(
+                data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                child: SizedBox(
+                  width: 310,
+                  child: StatefulBuilder(
+                    builder: (context, setState) {
+                      return HistoryCalendar(
+                        range: selection,
+                        onDraftChanged: (value) => draft = value,
+                        counts: {april: 6, march: 127},
+                        reduceMotion: reduced,
+                        onChanged: (range) => setState(() => selection = range),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
@@ -381,55 +383,149 @@ void main() {
     },
   );
 
-  testWidgets('both modes enforce the first release and local today', (
-    tester,
-  ) async {
-    await mount(tester);
-    await tap(tester, find.byIcon(Icons.expand_more_rounded));
-    final fields = find.byType(TextField);
-    final today = DateUtils.dateOnly(DateTime.now());
-    final tomorrow = DateTime(today.year, today.month, today.day + 1);
-    Future<void> enter(Finder field, String input) async {
-      await tester.enterText(field, input);
-      await tester.pumpAndSettle();
-    }
+  test(
+    'round-trip supported Android date orders, including year-first entry',
+    () {
+      final date = DateTime(2024, 2, 29);
+      for (final sample in {
+        'dMy': '29/02/2024',
+        'Mdy': '02/29/2024',
+        'yMd': '2024/02/29',
+        'ydM': '2024/29/02',
+        'dyM': '29/2024/02',
+        'Myd': '02/2024/29',
+      }.entries) {
+        setSystemDateOrder(sample.key);
+        final formatter = HistoryDateFormatter(today: DateTime(2025, 1, 1));
+        var current = TextEditingValue.empty;
+        for (final digit in sample.value.replaceAll('/', '').split('')) {
+          current = formatter.formatEditUpdate(
+            current,
+            TextEditingValue(text: current.text + digit),
+          );
+        }
+        expect(current.text, sample.value);
+        expect(HistoryDateFormatter.parse(current.text), date);
+        expect(HistoryDateFormatter.format(date), sample.value);
+        expect(
+          formatUpdateHistoryDayHeader(date, now: DateTime(2025)),
+          sample.value.replaceAll('/', '-'),
+        );
+        expect(
+          formatter.formatEditUpdate(
+            current,
+            TextEditingValue(
+              text: HistoryDateFormatter.format(DateTime(2025, 1, 2)),
+            ),
+          ),
+          current,
+        );
+      }
+    },
+  );
 
-    await enter(fields.first, '11125666');
-    expect(selection, isNull);
-    await enter(fields.first, '05032026');
-    expect(selection, isNull);
-    await enter(fields.first, '06032026');
-    expect(selection, historySelection(null, firstHistoryDay));
-    expect(
-      tester
-          .widget<IconButton>(
-            find.widgetWithIcon(IconButton, Icons.chevron_left_rounded),
-          )
-          .onPressed,
-      isNull,
-    );
-    await tap(tester, find.text('5'));
-    expect(selection, historySelection(null, firstHistoryDay));
-    await tap(tester, modes.last);
-    await enter(fields.first, '31125666');
-    expect(tester.widget<TextField>(fields.first).controller!.text, isEmpty);
-    await enter(fields.first, '06032026');
-    await enter(fields.last, HistoryDateFormatter.format(tomorrow));
-    expect(selection, isNull);
-    await enter(fields.last, HistoryDateFormatter.format(today));
-    expect(selection, historySelection(firstHistoryDay, today));
-    await tap(tester, modes.first);
-    await enter(fields.first, HistoryDateFormatter.format(today));
-    expect(
-      tester
-          .widget<IconButton>(
-            find.widgetWithIcon(IconButton, Icons.chevron_right_rounded),
-          )
-          .onPressed,
-      isNull,
-    );
-    expect(selection, historySelection(null, today));
-  });
+  test(
+    'an incomplete segment does not reject edits to a neighboring field',
+    () {
+      final formatter = HistoryDateFormatter(today: DateTime(2026, 12, 26));
+      for (final pair in {
+        '06/4/2026': '07/4/2026',
+        '6/04/2026': '6/05/2026',
+      }.entries) {
+        expect(
+          formatter
+              .formatEditUpdate(
+                TextEditingValue(text: pair.key),
+                TextEditingValue(text: pair.value),
+              )
+              .text,
+          pair.value,
+        );
+      }
+      setSystemDateOrder('yMd');
+      expect(
+        formatter
+            .formatEditUpdate(
+              const TextEditingValue(text: '2026/4/06'),
+              const TextEditingValue(text: '2026/4/07'),
+            )
+            .text,
+        '2026/4/07',
+      );
+    },
+  );
+
+  testWidgets(
+    'a rejected edit leaves a valid selection active even after collapse',
+    (tester) async {
+      await mount(tester);
+      final toggle = find.byIcon(Icons.expand_more_rounded);
+      await tap(tester, toggle);
+      final field = find.byType(TextField);
+      await tester.enterText(field, '29022024');
+      await tester.pumpAndSettle();
+      final valid = historySelection(null, DateTime(2024, 2, 29));
+      expect(selection, valid);
+      await tester.enterText(field, '31022024');
+      await tester.pumpAndSettle();
+      expect(draft, isFalse);
+      expect(selection, valid);
+      expect(tester.widget<TextField>(field).controller!.text, '29/02/2024');
+      await tap(tester, toggle);
+      expect(selection, valid);
+      expect(find.text('29/02/2024'), findsOneWidget);
+      await tap(tester, toggle);
+      expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
+      setSystemDateOrder('Mdy');
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(field).decoration!.hintText,
+        'MM/DD/YYYY',
+      );
+      expect(tester.widget<TextField>(field).controller!.text, '02/29/2024');
+      expect(selection, valid);
+    },
+  );
+
+  testWidgets(
+    'older imports are reachable and both modes stop at local today',
+    (tester) async {
+      await mount(tester);
+      await tap(tester, find.byIcon(Icons.expand_more_rounded));
+      final fields = find.byType(TextField);
+      final today = DateUtils.dateOnly(DateTime.now());
+      final tomorrow = DateTime(today.year, today.month, today.day + 1);
+      final earlier = DateTime(2020, 2, 29);
+      Future<void> enter(Finder field, String input) async {
+        await tester.enterText(field, input);
+        await tester.pumpAndSettle();
+      }
+
+      await enter(fields.first, '11125666');
+      expect(selection, isNull);
+      await enter(fields.first, '29022020');
+      expect(selection, historySelection(null, earlier));
+      await tap(tester, find.byIcon(Icons.chevron_left_rounded));
+      expect(find.text('January 2020'), findsOneWidget);
+      await tap(tester, modes.last);
+      await enter(fields.first, '29022020');
+      await enter(fields.last, HistoryDateFormatter.format(tomorrow));
+      expect(selection, isNull);
+      await enter(fields.last, HistoryDateFormatter.format(today));
+      expect(selection, historySelection(earlier, today));
+      await tap(tester, modes.first);
+      await enter(fields.first, HistoryDateFormatter.format(today));
+      expect(
+        tester
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, Icons.chevron_right_rounded),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(selection, historySelection(null, today));
+    },
+  );
 
   testWidgets('large text on a narrow screen keeps badges and fields usable', (
     tester,

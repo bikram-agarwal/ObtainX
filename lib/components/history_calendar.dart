@@ -3,38 +3,71 @@ import 'dart:async';
 import 'package:easy_localization/easy_localization.dart' show tr;
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:flutter/services.dart' show TextInputFormatter;
+import 'package:obtainium/date_time_format.dart';
 import 'package:obtainium/theme/app_segmented_button_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
 import 'package:obtainium/theme/m3e_expressive_list.dart';
 
-/// Local calendar boundaries for the history filter only. Keep all records
-/// in storage, including imported entries outside the selectable window.
-final firstHistoryDay = DateTime(2026, 3, 6);
+/// The full positive four-digit Gregorian year range, including imports
+/// that predate this installation. Use local calendar days through today.
+final firstHistoryDay = DateTime(1);
 
 bool selectableHistoryDay(DateTime day, DateTime today) =>
     !day.isBefore(firstHistoryDay) && !day.isAfter(today);
 
-/// Keep slashes as boundaries. Deleting a month digit must never consume a
-/// year digit. Whole-date paste accepts both DDMMYYYY and DD/MM/YYYY.
+/// Slashes keep each segment independent when editing an existing date.
 class HistoryDateFormatter extends TextInputFormatter {
   const HistoryDateFormatter({required this.today, this.onInvalid});
 
   final DateTime today;
   final ValueChanged<HistoryDateError>? onInvalid;
 
-  static String format(DateTime date) =>
-      '${date.day.toString().padLeft(2, '0')}/'
-      '${date.month.toString().padLeft(2, '0')}/'
-      '${date.year.toString().padLeft(4, '0')}';
+  static const _labels = {'d': 'DD', 'M': 'MM', 'y': 'YYYY'};
+  static String get hint =>
+      deviceDateOrder.split('').map((f) => _labels[f]!).join('/');
 
-  static final _full = RegExp(r'^[0-9]{2}/[0-9]{2}/[0-9]{4}$');
+  static String summary(DateTimeRange range) => range.start == range.end
+      ? format(range.start)
+      : '${format(range.start)} – ${format(range.end)}';
+
+  static String format(DateTime date) {
+    final fields = {'d': date.day, 'M': date.month, 'y': date.year};
+    return deviceDateOrder
+        .split('')
+        .map(
+          (field) =>
+              fields[field].toString().padLeft(_labels[field]!.length, '0'),
+        )
+        .join('/');
+  }
+
+  static Map<String, String> _parts(String text, String order) {
+    final segments = text.split('/');
+    return {
+      for (var i = 0; i < 3; i++)
+        order[i]: i < segments.length ? segments[i] : '',
+    };
+  }
+
+  static String reorder(String text, String previousOrder) {
+    if (text.isEmpty) return text;
+    final fields = _parts(text, previousOrder);
+    return deviceDateOrder.split('').map((f) => fields[f]!).join('/');
+  }
 
   static DateTime? parse(String text) {
-    if (!_full.hasMatch(text)) return null;
-    final day = int.parse(text.substring(0, 2));
-    final month = int.parse(text.substring(3, 5));
-    final year = int.parse(text.substring(6));
+    if (text.length != 10 || text.split('/').length != 3) return null;
+    final fields = _parts(text, deviceDateOrder);
+    for (final field in _labels.keys) {
+      if (fields[field]!.length != _labels[field]!.length ||
+          fields[field]!.contains(RegExp('[^0-9]'))) {
+        return null;
+      }
+    }
+    final day = int.parse(fields['d']!);
+    final month = int.parse(fields['M']!);
+    final year = int.parse(fields['y']!);
     if (year == 0 ||
         month < 1 ||
         month > 12 ||
@@ -64,7 +97,7 @@ class HistoryDateFormatter extends TextInputFormatter {
         ? newValue.selection.extentOffset.clamp(0, raw.length)
         : raw.length;
     cursor = raw.substring(0, cursor).replaceAll(RegExp(r'[^0-9/]'), '').length;
-    if (text.isEmpty) return oldValue;
+    if (text.isEmpty) return reject('historyComplete');
 
     // A backspace beside a separator erases the preceding digit. Forward
     // delete erases the next digit. Preserve the separator if a year follows.
@@ -98,34 +131,50 @@ class HistoryDateFormatter extends TextInputFormatter {
       text = old.replaceRange(selection.start, selection.end, slashes);
       cursor = selection.start;
     }
+    final order = deviceDateOrder;
+    final firstWidth = _labels[order[0]]!.length;
+    final secondWidth = _labels[order[1]]!.length;
     if (!text.contains('/')) {
       if (text.length > 8) return reject('historyComplete');
-      final length = text.length;
-      if (length >= 4) text = text.replaceRange(4, 4, '/');
-      if (length >= 2) text = text.replaceRange(2, 2, '/');
-      cursor += (cursor >= 2 ? 1 : 0) + (cursor >= 4 ? 1 : 0);
+      final secondBreak = firstWidth + secondWidth;
+      if (text.length >= secondBreak) {
+        text = text.replaceRange(secondBreak, secondBreak, '/');
+      }
+      if (text.length >= firstWidth) {
+        text = text.replaceRange(firstWidth, firstWidth, '/');
+      }
+      cursor +=
+          (cursor >= firstWidth ? 1 : 0) + (cursor >= secondBreak ? 1 : 0);
     } else if (text.split('/').length == 2 &&
-        text.split('/').last.length == 2 &&
+        text.split('/').last.length == secondWidth &&
         cursor == text.length &&
         text.length > old.length) {
       text += '/';
       cursor++;
     }
     if (text.replaceAll('/', '').isEmpty) return TextEditingValue.empty;
-    final parts = text.split('/');
-    if (parts.length > 3) return oldValue;
-    final d = parts.first;
-    final m = parts.length > 1 ? parts[1] : '';
-    final y = parts.length > 2 ? parts.last : '';
-    if (d.length > 2 || m.length > 2 || y.length > 4) return oldValue;
+    if (text.split('/').length > 3) return reject('historyComplete');
+    final before = _parts(old, order);
+    final parts = _parts(text, order);
+    final d = parts['d']!;
+    final m = parts['M']!;
+    final y = parts['y']!;
+    if (d.length > 2 || m.length > 2 || y.length > 4) {
+      return reject('historyComplete');
+    }
+    // Deletion can leave an incomplete fragment (04 -> 4). It must not
+    // block editing a different field, even for a same-length replacement.
+    bool entering(String field) =>
+        before[field] != parts[field] &&
+        parts[field]!.length >= before[field]!.length;
     final day = int.tryParse(d) ?? 0;
     final month = int.tryParse(m) ?? 0;
     if (d.length == 2 && (day == 0 || day > 31) ||
-        d.length == 1 && day > 3 && text.length >= old.length) {
+        d.length == 1 && day > 3 && entering('d')) {
       return reject('historyDayLimit');
     }
     if (m.length == 2 && (month == 0 || month > 12) ||
-        m.length == 1 && month > 1 && text.length >= old.length) {
+        m.length == 1 && month > 1 && entering('M')) {
       return reject('historyMonthLimit');
     }
     final year = y.length == 4 ? int.parse(y) : null;
@@ -141,17 +190,13 @@ class HistoryDateFormatter extends TextInputFormatter {
         ]);
       }
     }
-    if (y.isNotEmpty && y.length < 4 && text.length > old.length) {
+    if (y.isNotEmpty && y.length < 4 && entering('y')) {
       if (int.parse(y.padRight(4, '0')) > today.year) {
         return reject('historyFuture');
       }
-      if (int.parse(y.padRight(4, '9')) < firstHistoryDay.year) {
-        return reject('historyEarliest');
-      }
     }
     final value = parse(text);
-    if (value != null && value.isBefore(firstHistoryDay) ||
-        year != null && year < firstHistoryDay.year) {
+    if (year == 0) {
       return reject('historyEarliest');
     }
     if (value != null && value.isAfter(today) ||
@@ -171,8 +216,8 @@ class HistoryDateError {
   final List<String> args;
 
   String message(BuildContext context, MaterialLocalizations locale) {
-    if (key == 'historyEarliest' || key == 'historyAvailable') {
-      return tr(key, args: [locale.formatShortDate(firstHistoryDay)]);
+    if (key == 'historyEarliest') {
+      return tr(key, args: [HistoryDateFormatter.format(firstHistoryDay)]);
     }
     if (key == 'historyMonthDays') {
       final withYear = args.length == 3;
@@ -187,7 +232,9 @@ class HistoryDateError {
                 .format(month);
       return tr(key, args: [label, args.last]);
     }
-    if (key == 'historyComplete') return '${tr(key)} (DD/MM/YYYY)';
+    if (key == 'historyComplete') {
+      return '${tr(key)} (${HistoryDateFormatter.hint})';
+    }
     return tr(key, args: args);
   }
 }
@@ -211,7 +258,6 @@ class HistoryCalendar extends StatefulWidget {
     required this.range,
     required this.reduceMotion,
     required this.onChanged,
-    this.onExpandedChanged,
     this.onDraftChanged,
   });
 
@@ -219,7 +265,6 @@ class HistoryCalendar extends StatefulWidget {
   final DateTimeRange? range;
   final bool reduceMotion;
   final ValueChanged<DateTimeRange?> onChanged;
-  final ValueChanged<bool>? onExpandedChanged;
   final ValueChanged<bool>? onDraftChanged;
 
   @override
@@ -265,6 +310,7 @@ class HistoryCalendarState extends State<HistoryCalendar>
   TextEditingController? _invalidField;
   final _startFocus = FocusNode();
   MaterialLocalizations? _locale;
+  String? _order;
 
   @override
   void initState() {
@@ -290,10 +336,20 @@ class HistoryCalendarState extends State<HistoryCalendar>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final locale = MaterialLocalizations.of(context);
-    if (_locale != locale) {
-      _locale = locale;
+    watchDeviceDateOrder(context);
+    _locale = MaterialLocalizations.of(context);
+    final previous = _order;
+    _order = deviceDateOrder;
+    if (previous == null) {
       _syncFields(widget.range);
+    } else if (previous != _order) {
+      for (final controller in [_start, _end]) {
+        controller.text = HistoryDateFormatter.reorder(
+          controller.text,
+          previous,
+        );
+      }
+      _error = null;
     }
   }
 
@@ -325,6 +381,7 @@ class HistoryCalendarState extends State<HistoryCalendar>
         ? ''
         : HistoryDateFormatter.format(range.end);
     _error = null;
+    _invalidField = null;
     _editing = false;
   }
 
@@ -339,7 +396,8 @@ class HistoryCalendarState extends State<HistoryCalendar>
   }
 
   void _showError(TextEditingController controller, HistoryDateError error) {
-    widget.onDraftChanged?.call(true);
+    // A formatter rejection returns the previous value. Only onChanged
+    // may start a draft, otherwise a valid applied filter would disappear.
     setState(() {
       _error = error;
       _invalidField = controller;
@@ -349,12 +407,11 @@ class HistoryCalendarState extends State<HistoryCalendar>
   void _validatePartial(TextEditingController controller) {
     final value = controller.text;
     if (value.isEmpty || HistoryDateFormatter.parse(value) != null) return;
-    final parts = value.split('/');
+    final parts = HistoryDateFormatter._parts(value, deviceDateOrder);
     final needsYear =
-        parts.length == 3 &&
-        parts[0].length == 2 &&
-        parts[1].length == 2 &&
-        parts[2].length < 4;
+        parts['d']!.length == 2 &&
+        parts['M']!.length == 2 &&
+        parts['y']!.length < 4;
     _showError(
       controller,
       HistoryDateError(needsYear ? 'historyYear' : 'historyComplete'),
@@ -363,6 +420,12 @@ class HistoryCalendarState extends State<HistoryCalendar>
 
   void _focusChanged() {
     if (!mounted) return;
+    if (!_editing &&
+        _invalidField != null &&
+        !(_invalidField == _start ? _startFocus : _endFocus).hasFocus) {
+      _error = null;
+      _invalidField = null;
+    }
     if (_editing && _error == null) {
       if (!_startFocus.hasFocus) _validatePartial(_start);
       if (_rangeMode && !_endFocus.hasFocus) _validatePartial(_end);
@@ -409,7 +472,7 @@ class HistoryCalendarState extends State<HistoryCalendar>
     final decoration = appPageOutlinedInputDecoration(
       context,
       labelText: label,
-      hintText: 'DD/MM/YYYY',
+      hintText: HistoryDateFormatter.hint,
       isDense: true,
       showOutline: invalid,
     );
@@ -442,6 +505,7 @@ class HistoryCalendarState extends State<HistoryCalendar>
           _anchor = null;
         });
         if (_start.text.isEmpty && _end.text.isEmpty) {
+          _editing = false;
           widget.onDraftChanged?.call(false);
           widget.onChanged(null);
           return;
@@ -504,8 +568,8 @@ class HistoryCalendarState extends State<HistoryCalendar>
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        (error ?? const HistoryDateError('historyAvailable'))
-                            .message(context, locale),
+                        error?.message(context, locale) ??
+                            '${HistoryDateFormatter.hint} · ${tr("updateHistoryToday")} ${HistoryDateFormatter.format(_today)}',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: color,
                         ),
@@ -532,10 +596,8 @@ class HistoryCalendarState extends State<HistoryCalendar>
     final dayLabel = tr('historySingleDate');
     final rangeLabel = tr('historyDateRange');
     final summary = range == null
-        ? tr('historyCalendarView')
-        : range.start == range.end
-        ? HistoryDateFormatter.format(range.start)
-        : '${HistoryDateFormatter.format(range.start)} – ${HistoryDateFormatter.format(range.end)}';
+        ? tr('historyChooseDate')
+        : HistoryDateFormatter.summary(range);
     final expandButton = IconButton(
       tooltip: _expanded
           ? locale.expandedIconTapHint
@@ -693,7 +755,6 @@ class HistoryCalendarState extends State<HistoryCalendar>
     }
     FocusScope.of(context).unfocus();
     setState(() => _expanded = true);
-    widget.onExpandedChanged?.call(true);
     if (_reduce) {
       _expansion.value = 1;
     } else {
@@ -701,13 +762,14 @@ class HistoryCalendarState extends State<HistoryCalendar>
     }
   }
 
-  /// Finish closing before the parent starts deleting or animating rows.
+  /// Finish closing before the parent deletes the selected rows.
   Future<void> collapse() async {
     if (!_expanded) return;
     FocusScope.of(context).unfocus();
-    if (_anchor != null || _editing || _error != null) _select(null);
+    if (_anchor != null || _editing) _select(null);
+    _error = null;
+    _invalidField = null;
     setState(() => _expanded = false);
-    widget.onExpandedChanged?.call(false);
     if (_reduce) {
       _expansion.value = 0;
     } else {
