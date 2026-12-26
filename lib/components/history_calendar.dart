@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart' show tr;
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:flutter/services.dart' show TextInputFormatter;
 import 'package:obtainium/theme/app_segmented_button_theme.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,42 +15,23 @@ final firstHistoryDay = DateTime(2026, 3, 6);
 bool selectableHistoryDay(DateTime day, DateTime today) =>
     !day.isBefore(firstHistoryDay) && !day.isAfter(today);
 
-/// Fixed numeric input for this page only. Keep the cursor anchored to digits
-/// when the separators are inserted, including after paste or selection edits.
+/// Keep slashes as boundaries. Deleting a month digit must never consume a
+/// year digit. Whole-date paste accepts both DDMMYYYY and DD/MM/YYYY.
 class HistoryDateFormatter extends TextInputFormatter {
   const HistoryDateFormatter({required this.today, this.onInvalid});
 
   final DateTime today;
-  final VoidCallback? onInvalid;
-
-  // Only allow a year prefix if the entered day and month could still
-  // produce a real date within the selectable window.
-  bool _hasValidYear(String digits) {
-    final day = int.parse(digits.substring(0, 2));
-    final month = int.parse(digits.substring(2, 4));
-    final prefix = digits.substring(4);
-    final low = int.parse(prefix.padRight(4, '0'));
-    final high = int.parse(prefix.padRight(4, '9'));
-    for (
-      int year = low < firstHistoryDay.year ? firstHistoryDay.year : low;
-      year <= high && year <= today.year;
-      year++
-    ) {
-      if (day <= DateUtils.getDaysInMonth(year, month) &&
-          selectableHistoryDay(DateTime(year, month, day), today)) {
-        return true;
-      }
-    }
-    return false;
-  }
+  final ValueChanged<HistoryDateError>? onInvalid;
 
   static String format(DateTime date) =>
       '${date.day.toString().padLeft(2, '0')}/'
       '${date.month.toString().padLeft(2, '0')}/'
       '${date.year.toString().padLeft(4, '0')}';
 
+  static final _full = RegExp(r'^[0-9]{2}/[0-9]{2}/[0-9]{4}$');
+
   static DateTime? parse(String text) {
-    if (!RegExp(r'^[0-9]{2}/[0-9]{2}/[0-9]{4}$').hasMatch(text)) return null;
+    if (!_full.hasMatch(text)) return null;
     final day = int.parse(text.substring(0, 2));
     final month = int.parse(text.substring(3, 5));
     final year = int.parse(text.substring(6));
@@ -63,66 +45,150 @@ class HistoryDateFormatter extends TextInputFormatter {
     return DateTime(year, month, day);
   }
 
-  static final _nonDigits = RegExp('[^0-9]');
-
   @override
   TextEditingValue formatEditUpdate(
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    TextEditingValue reject() {
-      onInvalid?.call();
+    TextEditingValue reject(String key, [List<String> args = const []]) {
+      onInvalid?.call(HistoryDateError(key, args));
       return oldValue;
     }
 
+    final old = oldValue.text;
     final raw = newValue.text;
-    var digits = raw.replaceAll(_nonDigits, '');
-    final deleting =
-        digits.length < oldValue.text.replaceAll(_nonDigits, '').length;
-    if (digits.length > 8) return reject();
-    if (digits.isEmpty) return TextEditingValue.empty;
+    if (raw.isEmpty) return TextEditingValue.empty;
+    if (raw == old) return newValue;
+    var text = raw.replaceAll(RegExp(r'[^0-9/]'), '');
+    int cursor = newValue.selection.isValid
+        ? newValue.selection.extentOffset.clamp(0, raw.length)
+        : raw.length;
+    cursor = raw.substring(0, cursor).replaceAll(RegExp(r'[^0-9/]'), '').length;
+    if (text.isEmpty) return oldValue;
 
-    // Backspace after an automatic slash must also delete the preceding digit.
-    if (oldValue.text.endsWith('/') &&
-        raw == oldValue.text.substring(0, oldValue.text.length - 1)) {
-      digits = digits.substring(0, digits.length - 1);
+    // A backspace beside a separator erases the preceding digit. Forward
+    // delete erases the next digit. Preserve the separator if a year follows.
+    if (old.length == raw.length + 1 &&
+        cursor < old.length &&
+        old[cursor] == '/' &&
+        old.replaceRange(cursor, cursor + 1, '') == raw) {
+      final forward =
+          oldValue.selection.isCollapsed && oldValue.selection.start == cursor;
+      final index = forward ? cursor + 1 : cursor - 1;
+      if (index < 0 || index >= old.length || old[index] == '/') {
+        return oldValue.copyWith(
+          selection: TextSelection.collapsed(offset: cursor),
+        );
+      }
+      text = old.replaceRange(index, index + 1, '');
+      if (!forward && cursor == old.length - 1) {
+        text = text.substring(0, text.length - 1);
+      }
+      cursor = index;
+    } else if (oldValue.selection.isValid &&
+        !oldValue.selection.isCollapsed &&
+        old.replaceRange(
+              oldValue.selection.start,
+              oldValue.selection.end,
+              '',
+            ) ==
+            raw) {
+      final selection = oldValue.selection;
+      final slashes = selection.textInside(old).replaceAll(RegExp('[0-9]'), '');
+      text = old.replaceRange(selection.start, selection.end, slashes);
+      cursor = selection.start;
     }
-    if (!deleting || digits.length == 8) {
-      if (digits.startsWith(RegExp('[4-9]'))) return oldValue;
-      if (digits.length >= 2) {
-        final day = int.parse(digits.substring(0, 2));
-        if (day < 1 || day > 31) return oldValue;
-        if (digits.length >= 3 && int.parse(digits[2]) > 1) return oldValue;
-        if (digits.length >= 4) {
-          final month = int.parse(digits.substring(2, 4));
-          if (month < 1 ||
-              month > 12 ||
-              day > DateUtils.getDaysInMonth(2000, month) ||
-              (digits.length > 4 && !_hasValidYear(digits))) {
-            return reject();
-          }
-        }
+    if (!text.contains('/')) {
+      if (text.length > 8) return reject('historyComplete');
+      final length = text.length;
+      if (length >= 4) text = text.replaceRange(4, 4, '/');
+      if (length >= 2) text = text.replaceRange(2, 2, '/');
+      cursor += (cursor >= 2 ? 1 : 0) + (cursor >= 4 ? 1 : 0);
+    } else if (text.split('/').length == 2 &&
+        text.split('/').last.length == 2 &&
+        cursor == text.length &&
+        text.length > old.length) {
+      text += '/';
+      cursor++;
+    }
+    if (text.replaceAll('/', '').isEmpty) return TextEditingValue.empty;
+    final parts = text.split('/');
+    if (parts.length > 3) return oldValue;
+    final d = parts.first;
+    final m = parts.length > 1 ? parts[1] : '';
+    final y = parts.length > 2 ? parts.last : '';
+    if (d.length > 2 || m.length > 2 || y.length > 4) return oldValue;
+    final day = int.tryParse(d) ?? 0;
+    final month = int.tryParse(m) ?? 0;
+    if (d.length == 2 && (day == 0 || day > 31) ||
+        d.length == 1 && day > 3 && text.length >= old.length) {
+      return reject('historyDayLimit');
+    }
+    if (m.length == 2 && (month == 0 || month > 12) ||
+        m.length == 1 && month > 1 && text.length >= old.length) {
+      return reject('historyMonthLimit');
+    }
+    final year = y.length == 4 ? int.parse(y) : null;
+    if (d.length == 2 && m.length == 2) {
+      // Year 2000 permits 29 February until the actual year is known.
+      final max = DateUtils.getDaysInMonth(year ?? 2000, month);
+      if (day > max) {
+        if (month == 2 && day == 29) return reject('historyLeap', [y]);
+        return reject('historyMonthDays', [
+          '$month',
+          if (month == 2 && year != null) y,
+          '$max',
+        ]);
       }
     }
-    final buffer = StringBuffer();
-    for (int i = 0; i < digits.length; i++) {
-      buffer.write(digits[i]);
-      if (i == 1 || i == 3) buffer.write('/');
+    if (y.isNotEmpty && y.length < 4 && text.length > old.length) {
+      if (int.parse(y.padRight(4, '0')) > today.year) {
+        return reject('historyFuture');
+      }
+      if (int.parse(y.padRight(4, '9')) < firstHistoryDay.year) {
+        return reject('historyEarliest');
+      }
     }
-    final text = buffer.toString();
-    int offset(int value) {
-      if (value < 0 || value >= raw.length) return text.length;
-      final n = raw.substring(0, value).replaceAll(_nonDigits, '').length;
-      return (n + (n >= 2 ? 1 : 0) + (n >= 4 ? 1 : 0)).clamp(0, text.length);
+    final value = parse(text);
+    if (value != null && value.isBefore(firstHistoryDay) ||
+        year != null && year < firstHistoryDay.year) {
+      return reject('historyEarliest');
     }
-
+    if (value != null && value.isAfter(today) ||
+        year != null && year > today.year) {
+      return reject('historyFuture');
+    }
     return TextEditingValue(
       text: text,
-      selection: TextSelection(
-        baseOffset: offset(newValue.selection.baseOffset),
-        extentOffset: offset(newValue.selection.extentOffset),
-      ),
+      selection: TextSelection.collapsed(offset: cursor.clamp(0, text.length)),
     );
+  }
+}
+
+class HistoryDateError {
+  const HistoryDateError(this.key, [this.args = const []]);
+  final String key;
+  final List<String> args;
+
+  String message(BuildContext context, MaterialLocalizations locale) {
+    if (key == 'historyEarliest' || key == 'historyAvailable') {
+      return tr(key, args: [locale.formatShortDate(firstHistoryDay)]);
+    }
+    if (key == 'historyMonthDays') {
+      final withYear = args.length == 3;
+      final month = DateTime(
+        withYear ? int.parse(args[1]) : 2000,
+        int.parse(args.first),
+      );
+      final language = Localizations.localeOf(context).languageCode;
+      final label = withYear
+          ? locale.formatMonthYear(month)
+          : DateFormat.MMMM(DateFormat.localeExists(language) ? language : 'en')
+                .format(month);
+      return tr(key, args: [label, args.last]);
+    }
+    if (key == 'historyComplete') return '${tr(key)} (DD/MM/YYYY)';
+    return tr(key, args: args);
   }
 }
 
@@ -186,12 +252,16 @@ class _HistoryCalendarState extends State<HistoryCalendar>
   bool _expanded = false;
   bool _rangeMode = false;
   bool _editing = false;
-  String? _error;
+  HistoryDateError? _error;
+  TextEditingController? _invalidField;
+  final _startFocus = FocusNode();
   MaterialLocalizations? _locale;
 
   @override
   void initState() {
     super.initState();
+    _startFocus.addListener(_focusChanged);
+    _endFocus.addListener(_focusChanged);
     _rangeMode = widget.range?.start != widget.range?.end;
     _month =
         widget.range?.start ?? widget.counts.keys.firstOrNull ?? DateTime.now();
@@ -221,6 +291,7 @@ class _HistoryCalendarState extends State<HistoryCalendar>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _midnight?.cancel();
+    _startFocus.dispose();
     _start.dispose();
     _end.dispose();
     _endFocus.dispose();
@@ -245,85 +316,180 @@ class _HistoryCalendarState extends State<HistoryCalendar>
     widget.onChanged(range);
   }
 
-  void _submit() {
-    final locale = _locale!;
-    final from = _start.text.trim();
-    final to = _end.text.trim();
-    if (from.isEmpty && to.isEmpty) {
-      _select(null);
-      return;
-    }
-    final start = HistoryDateFormatter.parse(from);
-    final end = _rangeMode ? HistoryDateFormatter.parse(to) : start;
-    if (start == null || end == null) {
-      setState(() => _error = locale.invalidDateFormatLabel);
-    } else if (!selectableHistoryDay(start, _today) ||
-        !selectableHistoryDay(end, _today)) {
-      _showBounds();
-    } else if (end.isBefore(start)) {
-      setState(() => _error = locale.invalidDateRangeLabel);
-    } else {
-      _month = start;
-      _select(DateTimeRange(start: start, end: end));
-    }
+  void _showError(TextEditingController controller, HistoryDateError error) {
+    setState(() {
+      _error = error;
+      _invalidField = controller;
+    });
   }
 
-  void _showBounds() {
-    final bounds =
-        '${HistoryDateFormatter.format(firstHistoryDay)} – ${HistoryDateFormatter.format(_today)}';
-    if (_error != bounds) setState(() => _error = bounds);
+  void _validatePartial(TextEditingController controller) {
+    final value = controller.text;
+    if (value.isEmpty || HistoryDateFormatter.parse(value) != null) return;
+    final parts = value.split('/');
+    final needsYear =
+        parts.length == 3 &&
+        parts[0].length == 2 &&
+        parts[1].length == 2 &&
+        parts[2].length < 4;
+    _showError(
+      controller,
+      HistoryDateError(needsYear ? 'historyYear' : 'historyComplete'),
+    );
+  }
+
+  void _focusChanged() {
+    if (!mounted) return;
+    if (_editing && _error == null) {
+      if (!_startFocus.hasFocus) _validatePartial(_start);
+      if (_rangeMode && !_endFocus.hasFocus) _validatePartial(_end);
+    }
+    setState(() {});
+  }
+
+  bool get _canApply {
+    if (_error != null) return false;
+    final start = HistoryDateFormatter.parse(_start.text);
+    final end = _rangeMode ? HistoryDateFormatter.parse(_end.text) : start;
+    return start != null &&
+        end != null &&
+        selectableHistoryDay(start, _today) &&
+        selectableHistoryDay(end, _today) &&
+        !end.isBefore(start);
+  }
+
+  void _submit() {
+    final start = HistoryDateFormatter.parse(_start.text);
+    final end = _rangeMode ? HistoryDateFormatter.parse(_end.text) : start;
+    if (start == null || end == null) {
+      final field = start == null ? _start : _end;
+      if (field.text.isEmpty) {
+        _showError(field, const HistoryDateError('historyComplete'));
+      } else {
+        _validatePartial(field);
+      }
+      return;
+    }
+    if (end.isBefore(start)) {
+      _showError(_end, const HistoryDateError('historyEndOrder'));
+      return;
+    }
+    if (!_canApply) return;
+    _month = start;
+    _select(DateTimeRange(start: start, end: end));
   }
 
   Widget _field(TextEditingController controller, String label) {
     final from = _rangeMode && controller == _start;
+    final invalid = _error != null && _invalidField == controller;
+    final theme = Theme.of(context);
+    final decoration = appPageOutlinedInputDecoration(
+      context,
+      labelText: label,
+      hintText: 'DD/MM/YYYY',
+      isDense: true,
+      showOutline: invalid,
+    );
     return TextField(
       controller: controller,
-      focusNode: controller == _end ? _endFocus : null,
+      focusNode: controller == _end ? _endFocus : _startFocus,
       keyboardType: TextInputType.number,
       inputFormatters: [
-        HistoryDateFormatter(today: _today, onInvalid: _showBounds),
+        HistoryDateFormatter(
+          today: _today,
+          onInvalid: (error) => _showError(controller, error),
+        ),
       ],
       textDirection: TextDirection.ltr,
       onTapOutside: (_) => FocusScope.of(context).unfocus(),
       textInputAction: from ? TextInputAction.next : TextInputAction.done,
-      style: Theme.of(context).textTheme.bodyMedium,
-      decoration: appPageOutlinedInputDecoration(
-        context,
-        labelText: label,
-        hintText: 'DD/MM/YYYY',
-        isDense: true,
-      ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.always),
+      style: theme.textTheme.bodyMedium,
+      decoration: decoration.copyWith(
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+        floatingLabelStyle: invalid
+            ? TextStyle(color: theme.colorScheme.error)
+            : null,
+        enabledBorder: invalid ? decoration.errorBorder : null,
+        focusedBorder: invalid ? decoration.focusedErrorBorder : null,
+      ),
       onChanged: (value) {
-        if (from && value.length == 10 && _end.text.isEmpty) {
-          final date = HistoryDateFormatter.parse(value);
-          if (date == null || !selectableHistoryDay(date, _today)) {
-            _showBounds();
-            return;
-          }
+        setState(() {
+          _editing = true;
+          _error = null;
+          _anchor = null;
+        });
+        if (_start.text.isEmpty && _end.text.isEmpty) {
+          widget.onChanged(null);
+          return;
+        }
+        final date = HistoryDateFormatter.parse(value);
+        if (date == null) return;
+        if (from && _end.text.isEmpty) {
           _month = date;
+          _anchor = date;
           _endFocus.requestFocus();
-          setState(() {
-            _editing = true;
-            _error = null;
-          });
           return;
         }
-        if (value.length == 10 &&
-            (!_rangeMode ||
-                (_start.text.length == 10 && _end.text.length == 10))) {
+        if (!_rangeMode ||
+            (_start.text.length == 10 && _end.text.length == 10)) {
           _submit();
-          return;
-        }
-        if (!_editing || _error != null) {
-          setState(() {
-            _editing = true;
-            _error = null;
-          });
         }
       },
       onSubmitted: (_) {
-        if (!from || _end.text.isNotEmpty) _submit();
+        if (_error != null) return;
+        if (from && _end.text.isEmpty) {
+          _validatePartial(_start);
+        } else {
+          _submit();
+        }
       },
+    );
+  }
+
+  Widget _feedback(ThemeData theme, MaterialLocalizations locale, bool reduce) {
+    final error = _error;
+    final visible = error != null || _startFocus.hasFocus || _endFocus.hasFocus;
+    final color = error == null
+        ? theme.colorScheme.onSurfaceVariant
+        : theme.colorScheme.error;
+    return AnimatedSize(
+      duration: reduce ? Duration.zero : kM3eGroupExpandDuration,
+      curve: kM3eGroupTransitionCurve,
+      alignment: AlignmentDirectional.topStart,
+      child: !visible
+          ? const SizedBox(width: double.infinity)
+          : Semantics(
+              liveRegion: error != null,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(
+                  top: 8,
+                  start: 8,
+                  end: 8,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      error == null
+                          ? Icons.info_outline_rounded
+                          : Icons.error_outline_rounded,
+                      color: color,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        (error ?? const HistoryDateError('historyAvailable'))
+                            .message(context, locale),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: color,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 
@@ -455,11 +621,13 @@ class _HistoryCalendarState extends State<HistoryCalendar>
                               ],
                             ),
                     ),
-                    if (_editing)
+                    if (_editing ||
+                        (range == null &&
+                            (_startFocus.hasFocus || _endFocus.hasFocus)))
                       IconButton(
                         tooltip: locale.okButtonLabel,
                         icon: const Icon(Icons.check_rounded),
-                        onPressed: _submit,
+                        onPressed: _canApply ? _submit : null,
                       )
                     else if (range != null)
                       IconButton(
@@ -472,16 +640,7 @@ class _HistoryCalendarState extends State<HistoryCalendar>
               },
             ),
           ],
-          if (_expanded && _error != null)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                _error!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
-            ),
+          if (_expanded) _feedback(theme, locale, reduce),
           if (reduce) ...[
             if (_expanded) _calendar(locale),
           ] else

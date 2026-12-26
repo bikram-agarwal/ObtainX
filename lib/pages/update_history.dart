@@ -13,7 +13,6 @@ import 'package:obtainium/components/history_calendar.dart';
 import 'package:obtainium/components/ui_widgets.dart'
     show ActionListTile, AppIcon, AppPageFab;
 import 'package:obtainium/custom_errors.dart';
-import 'package:obtainium/date_time_format.dart';
 import 'package:obtainium/layout_breakpoints.dart';
 import 'package:obtainium/pages/app.dart';
 import 'package:obtainium/pages/apps.dart' show showHistoricalChangeLogDialog;
@@ -46,14 +45,14 @@ groupUpdateHistoryByDate(List<UpdateHistoryEntry> entries) {
   return groups;
 }
 
-/// Formats a calendar-day section header ("Today", "Yesterday", or device date).
+/// Formats a calendar-day section header ("Today", "Yesterday", or full date).
 String formatUpdateHistoryDayHeader(DateTime day, {DateTime? now}) {
   final DateTime localNow = (now ?? DateTime.now()).toLocal();
   final DateTime today = DateTime(localNow.year, localNow.month, localNow.day);
-  final DateTime yesterday = today.subtract(const Duration(days: 1));
+  final DateTime yesterday = DateTime(today.year, today.month, today.day - 1);
   if (day == today) return tr('updateHistoryToday');
   if (day == yesterday) return tr('updateHistoryYesterday');
-  return formatDeviceOrderedNumericDate(day, now: localNow);
+  return HistoryDateFormatter.format(day).replaceAll('/', '-');
 }
 
 class UpdateHistoryPage extends StatefulWidget {
@@ -410,7 +409,6 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
 
   @override
   Widget build(BuildContext context) {
-    watchDeviceDateOrder(context);
     context.select<SettingsProvider, int>(
       (SettingsProvider s) => Object.hash(
         s.useGradientBackground,
