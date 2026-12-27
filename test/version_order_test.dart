@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:obtainium/app_sources/apkmirror.dart';
 import 'package:obtainium/app_sources/fdroid.dart';
+import 'package:obtainium/components/generated_form_model.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/http/obtainx_user_agent.dart';
 import 'package:obtainium/pages/app.dart';
@@ -1263,11 +1264,16 @@ void main() {
   );
 
   test('apk mirror title filter can be inverted', () async {
+    final Iterable<GeneratedFormItem> formItems = APKMirror()
+        .additionalSourceAppSpecificSettingFormItems
+        .expand((row) => row);
     expect(
-      APKMirror().additionalSourceAppSpecificSettingFormItems
-          .expand((row) => row)
-          .map((item) => item.key),
-      contains('invertReleaseTitlesFilter'),
+      formItems.whereType<GeneratedFormTextField>().any(
+        (field) =>
+            field.key == 'filterReleaseTitlesByRegEx' &&
+            field.invertToggleKey == 'invertReleaseTitlesFilter',
+      ),
+      isTrue,
     );
     final feed = apkMirrorFeedWithReleases([
       ('2.0-beta', const Duration(days: 1)),

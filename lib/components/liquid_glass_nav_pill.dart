@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/components/liquid_glass_surface.dart';
-import 'package:obtainium/providers/settings_provider.dart' show hapticSelection;
+import 'package:obtainium/providers/settings_provider.dart'
+    show hapticSelection;
 import 'package:obtainium/theme.dart';
 
 /// Descriptor for a single tab inside [LiquidGlassNavPill].
@@ -425,10 +426,7 @@ class _LiquidGlassNavPillState extends State<LiquidGlassNavPill>
 }
 
 class _PillRimBorderPainter extends CustomPainter {
-  const _PillRimBorderPainter({
-    required this.gradient,
-    this.strokeWidth = 1.0,
-  });
+  const _PillRimBorderPainter({required this.gradient, this.strokeWidth = 1.0});
 
   final LinearGradient gradient;
   final double strokeWidth;

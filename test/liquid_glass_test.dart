@@ -34,21 +34,24 @@ void main() {
       expect(settings.prefs?.getBool('liquidGlassEnabled'), isFalse);
     });
 
-    test('is forced off by reduceVisualEffects without erasing preference', () async {
-      final SettingsProvider settings = SettingsProvider()
-        ..prefs = await SharedPreferences.getInstance();
-      addTearDown(settings.dispose);
+    test(
+      'is forced off by reduceVisualEffects without erasing preference',
+      () async {
+        final SettingsProvider settings = SettingsProvider()
+          ..prefs = await SharedPreferences.getInstance();
+        addTearDown(settings.dispose);
 
-      settings.liquidGlassEnabled = true;
-      expect(settings.liquidGlassEnabled, isTrue);
+        settings.liquidGlassEnabled = true;
+        expect(settings.liquidGlassEnabled, isTrue);
 
-      settings.reduceVisualEffects = true;
-      expect(settings.liquidGlassEnabled, isFalse);
-      expect(settings.prefs?.getBool('liquidGlassEnabled'), isTrue);
+        settings.reduceVisualEffects = true;
+        expect(settings.liquidGlassEnabled, isFalse);
+        expect(settings.prefs?.getBool('liquidGlassEnabled'), isTrue);
 
-      settings.reduceVisualEffects = false;
-      expect(settings.liquidGlassEnabled, isTrue);
-    });
+        settings.reduceVisualEffects = false;
+        expect(settings.liquidGlassEnabled, isTrue);
+      },
+    );
 
     test('exports under settingsObtainX only', () {
       final SplitExportSettings split = splitSettingsForExport(
@@ -64,193 +67,194 @@ void main() {
   });
 
   group('LiquidGlassSurface & chrome widgets', () {
-    testWidgets('passes through when disabled and clips + renders glass layer when enabled', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: LiquidGlassSurface(
-              enabled: false,
-              child: Text('Plain'),
+    testWidgets(
+      'passes through when disabled and clips + renders glass layer when enabled',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: LiquidGlassSurface(enabled: false, child: Text('Plain')),
             ),
           ),
-        ),
-      );
-      expect(find.text('Plain'), findsOneWidget);
-      expect(find.byType(BackdropFilter), findsNothing);
+        );
+        expect(find.text('Plain'), findsOneWidget);
+        expect(find.byType(BackdropFilter), findsNothing);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData(
-            useMaterial3: true,
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: Colors.blue,
-              brightness: Brightness.dark,
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(
+              useMaterial3: true,
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: Colors.blue,
+                brightness: Brightness.dark,
+              ),
             ),
-          ),
-          home: const Scaffold(
-            body: Center(
-              child: LiquidGlassSurface(
-                enabled: true,
-                child: Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text('Glass'),
+            home: const Scaffold(
+              body: Center(
+                child: LiquidGlassSurface(
+                  enabled: true,
+                  child: Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Text('Glass'),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pump();
-      expect(find.text('Glass'), findsOneWidget);
-      expect(find.byType(BackdropFilter), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+        );
+        await tester.pump();
+        expect(find.text('Glass'), findsOneWidget);
+        expect(find.byType(BackdropFilter), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
-    testWidgets('LiquidGlassNavPill switches tabs via tap and horizontal drag', (
-      WidgetTester tester,
-    ) async {
-      int selected = 0;
-      const List<LiquidGlassNavItem> items = <LiquidGlassNavItem>[
-        LiquidGlassNavItem(label: 'Apps', icon: Icons.apps, badgeCount: 2),
-        LiquidGlassNavItem(label: 'Add', icon: Icons.add),
-        LiquidGlassNavItem(label: 'Backup', icon: Icons.backup_outlined),
-        LiquidGlassNavItem(label: 'Settings', icon: Icons.settings),
-      ];
+    testWidgets(
+      'LiquidGlassNavPill switches tabs via tap and horizontal drag',
+      (WidgetTester tester) async {
+        int selected = 0;
+        const List<LiquidGlassNavItem> items = <LiquidGlassNavItem>[
+          LiquidGlassNavItem(label: 'Apps', icon: Icons.apps, badgeCount: 2),
+          LiquidGlassNavItem(label: 'Add', icon: Icons.add),
+          LiquidGlassNavItem(label: 'Backup', icon: Icons.backup_outlined),
+          LiquidGlassNavItem(label: 'Settings', icon: Icons.settings),
+        ];
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: StatefulBuilder(
-              builder: (BuildContext context, StateSetter setState) {
-                return Center(
-                  child: LiquidGlassNavPill(
-                    items: items,
-                    selectedIndex: selected,
-                    onItemSelected: (int next) {
-                      setState(() => selected = next);
-                    },
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
-      );
-
-      // Tap the Settings tab.
-      await tester.tap(find.text('Settings'));
-      await tester.pumpAndSettle();
-      expect(selected, 3);
-
-      // Drag left back toward Apps.
-      final Offset settingsCenter = tester.getCenter(find.text('Settings'));
-      final Offset appsCenter = tester.getCenter(find.text('Apps'));
-      await tester.dragFrom(settingsCenter, appsCenter - settingsCenter);
-      await tester.pumpAndSettle();
-      expect(selected, 0);
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('showAppModalSheet, AppAlertDialog, and SnackBar render with Liquid Glass on', (
-      WidgetTester tester,
-    ) async {
-      SharedPreferences.setMockInitialValues(<String, Object>{
-        'liquidGlassEnabled': true,
-      });
-      final SettingsProvider settings = SettingsProvider()
-        ..prefs = await SharedPreferences.getInstance();
-      addTearDown(settings.dispose);
-
-      await tester.pumpWidget(
-        ChangeNotifierProvider<SettingsProvider>.value(
-          value: settings,
-          child: MaterialApp(
+        await tester.pumpWidget(
+          MaterialApp(
             home: Scaffold(
-              body: Builder(
-                builder: (BuildContext context) {
-                  return Column(
-                    children: <Widget>[
-                      TextButton(
-                        onPressed: () {
-                          showAppModalSheet<void>(
-                            context: context,
-                            builder: (_) => const AppSheetContent(
-                              children: <Widget>[Text('Glass Sheet')],
-                            ),
-                          );
-                        },
-                        child: const Text('Open Sheet'),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          showAppDialog<void>(
-                            context: context,
-                            builder: (_) => AppAlertDialog(
-                              title: const Text('Glass Dialog'),
-                              content: const Text('Dialog Body'),
-                              actions: <Widget>[
-                                TextButton(
-                                  onPressed: () => Navigator.of(context).pop(),
-                                  child: const Text('OK'),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                        child: const Text('Open Dialog'),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            buildAppSnackBar(
-                              context,
-                              'Glass Snack',
-                              actionLabel: 'Undo',
-                              onAction: () {},
-                            ),
-                          );
-                        },
-                        child: const Text('Open Snack'),
-                      ),
-                    ],
+              body: StatefulBuilder(
+                builder: (BuildContext context, StateSetter setState) {
+                  return Center(
+                    child: LiquidGlassNavPill(
+                      items: items,
+                      selectedIndex: selected,
+                      onItemSelected: (int next) {
+                        setState(() => selected = next);
+                      },
+                    ),
                   );
                 },
               ),
             ),
           ),
-        ),
-      );
+        );
 
-      await tester.tap(find.text('Open Sheet'));
-      await tester.pumpAndSettle();
-      expect(find.text('Glass Sheet'), findsOneWidget);
-      expect(find.byType(LiquidGlassSurface), findsWidgets);
-      Navigator.of(tester.element(find.text('Glass Sheet'))).pop();
-      await tester.pumpAndSettle();
+        // Tap the Settings tab.
+        await tester.tap(find.text('Settings'));
+        await tester.pumpAndSettle();
+        expect(selected, 3);
 
-      await tester.tap(find.text('Open Dialog'));
-      await tester.pumpAndSettle();
-      expect(find.text('Glass Dialog'), findsOneWidget);
-      expect(find.byType(LiquidGlassSurface), findsWidgets);
-      // Full-screen background blur + dialog card blur are both active.
-      expect(find.byType(BackdropFilter), findsNWidgets(2));
-      // Dialog must hug its content tightly rather than stretching to full height.
-      final Size dialogSize = tester.getSize(find.byType(LiquidGlassSurface));
-      expect(dialogSize.height, lessThan(300));
-      // Tapping outside the dialog still passes through IgnorePointer to dismiss.
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
-      expect(find.text('Glass Dialog'), findsNothing);
+        // Drag left back toward Apps.
+        final Offset settingsCenter = tester.getCenter(find.text('Settings'));
+        final Offset appsCenter = tester.getCenter(find.text('Apps'));
+        await tester.dragFrom(settingsCenter, appsCenter - settingsCenter);
+        await tester.pumpAndSettle();
+        expect(selected, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
-      await tester.tap(find.text('Open Snack'));
-      await tester.pumpAndSettle();
-      expect(find.text('Glass Snack'), findsOneWidget);
-      expect(find.text('Undo'), findsOneWidget);
-      expect(find.byType(LiquidGlassSurface), findsWidgets);
-      expect(tester.takeException(), isNull);
-    });
+    testWidgets(
+      'showAppModalSheet, AppAlertDialog, and SnackBar render with Liquid Glass on',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          'liquidGlassEnabled': true,
+        });
+        final SettingsProvider settings = SettingsProvider()
+          ..prefs = await SharedPreferences.getInstance();
+        addTearDown(settings.dispose);
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider<SettingsProvider>.value(
+            value: settings,
+            child: MaterialApp(
+              home: Scaffold(
+                body: Builder(
+                  builder: (BuildContext context) {
+                    return Column(
+                      children: <Widget>[
+                        TextButton(
+                          onPressed: () {
+                            showAppModalSheet<void>(
+                              context: context,
+                              builder: (_) => const AppSheetContent(
+                                children: <Widget>[Text('Glass Sheet')],
+                              ),
+                            );
+                          },
+                          child: const Text('Open Sheet'),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            showAppDialog<void>(
+                              context: context,
+                              builder: (_) => AppAlertDialog(
+                                title: const Text('Glass Dialog'),
+                                content: const Text('Dialog Body'),
+                                actions: <Widget>[
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.of(context).pop(),
+                                    child: const Text('OK'),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                          child: const Text('Open Dialog'),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              buildAppSnackBar(
+                                context,
+                                'Glass Snack',
+                                actionLabel: 'Undo',
+                                onAction: () {},
+                              ),
+                            );
+                          },
+                          child: const Text('Open Snack'),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open Sheet'));
+        await tester.pumpAndSettle();
+        expect(find.text('Glass Sheet'), findsOneWidget);
+        expect(find.byType(LiquidGlassSurface), findsWidgets);
+        Navigator.of(tester.element(find.text('Glass Sheet'))).pop();
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open Dialog'));
+        await tester.pumpAndSettle();
+        expect(find.text('Glass Dialog'), findsOneWidget);
+        expect(find.byType(LiquidGlassSurface), findsWidgets);
+        // Full-screen background blur + dialog card blur are both active.
+        expect(find.byType(BackdropFilter), findsNWidgets(2));
+        // Dialog must hug its content tightly rather than stretching to full height.
+        final Size dialogSize = tester.getSize(find.byType(LiquidGlassSurface));
+        expect(dialogSize.height, lessThan(300));
+        // Tapping outside the dialog still passes through IgnorePointer to dismiss.
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        expect(find.text('Glass Dialog'), findsNothing);
+
+        await tester.tap(find.text('Open Snack'));
+        await tester.pumpAndSettle();
+        expect(find.text('Glass Snack'), findsOneWidget);
+        expect(find.text('Undo'), findsOneWidget);
+        expect(find.byType(LiquidGlassSurface), findsWidgets);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets(
       'appDropdownField inside a modal sheet using an outer context does not assert',

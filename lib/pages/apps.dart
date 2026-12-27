@@ -22,9 +22,8 @@ import 'package:flutter/rendering.dart'
         SliverPhysicalParentData,
         RenderSliver;
 import 'package:flutter/services.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:progress_indicator_m3e/progress_indicator_m3e.dart';
-import 'package:obtainium/components/legacy_material_bridge.dart';
+import 'package:obtainium/components/changelog_markdown.dart';
 import 'package:obtainium/components/liquid_glass_surface.dart'
     show AppAlertDialog, LiquidGlassFab, showAppDialog;
 import 'package:obtainium/app_sources/apkmirror.dart';
@@ -79,7 +78,6 @@ import 'package:obtainium/widgets/help_hint_icon.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher_string.dart';
-import 'package:markdown/markdown.dart' as md;
 
 enum CategoryFilterIntent { neutral, include, exclude }
 
@@ -2317,19 +2315,27 @@ void showChangeLogDialog(
   String? changeLog, {
   String? versionOverride,
 }) {
-  String? processedChangeLog = changeLog;
-  if (changeLog != null && appSource.changeLogIfAnyIsMarkDown) {
+  String preprocessMarkdown(String rawChangeLog) {
     // Release notes from some stores (APKMirror, Google apps) separate lines
     // with literal <br> tags on a single line. flutter_markdown ignores raw
     // HTML, so those render as visible "<br>" text — convert them to Markdown
     // hard line breaks first.
-    processedChangeLog = processedChangeLog!.replaceAll(
+    String processed = rawChangeLog.replaceAll(
       RegExp(r'<br\s*/?>', caseSensitive: false),
       '  \n',
     );
-    final htmlImgRegex = RegExp(r'<img\s+([^>]+)\/?>', caseSensitive: false);
-    final srcRegex = RegExp("src=[\"']([^\"']+)[\"']", caseSensitive: false);
-    final altRegex = RegExp("alt=[\"']([^\"']+)[\"']", caseSensitive: false);
+    final RegExp htmlImgRegex = RegExp(
+      r'<img\s+([^>]+)\/?>',
+      caseSensitive: false,
+    );
+    final RegExp srcRegex = RegExp(
+      "src=[\"']([^\"']+)[\"']",
+      caseSensitive: false,
+    );
+    final RegExp altRegex = RegExp(
+      "alt=[\"']([^\"']+)[\"']",
+      caseSensitive: false,
+    );
 
     String resolveUrl(String src) => resolveChangeLogImageSrc(
       src: src,
@@ -2337,27 +2343,23 @@ void showChangeLogDialog(
       appSource: appSource,
     );
 
-    processedChangeLog = processedChangeLog.replaceAllMapped(htmlImgRegex, (
-      match,
-    ) {
-      final attrs = match.group(1) ?? '';
-      final srcMatch = srcRegex.firstMatch(attrs);
-      final altMatch = altRegex.firstMatch(attrs);
+    processed = processed.replaceAllMapped(htmlImgRegex, (Match match) {
+      final String attrs = match.group(1) ?? '';
+      final Match? srcMatch = srcRegex.firstMatch(attrs);
+      final Match? altMatch = altRegex.firstMatch(attrs);
       if (srcMatch != null) {
-        final src = resolveUrl(srcMatch.group(1)!);
-        final alt = altMatch?.group(1) ?? '';
+        final String src = resolveUrl(srcMatch.group(1)!);
+        final String alt = altMatch?.group(1) ?? '';
         return '![$alt]($src)';
       }
       return match.group(0)!;
     });
 
-    final mdImgRegex = RegExp(r'!\[([^\]]*)\]\(([^)]+)\)');
-    processedChangeLog = processedChangeLog.replaceAllMapped(mdImgRegex, (
-      match,
-    ) {
-      final alt = match.group(1) ?? '';
-      final src = match.group(2)!;
-      final absoluteSrc = resolveUrl(src);
+    final RegExp mdImgRegex = RegExp(r'!\[([^\]]*)\]\(([^)]+)\)');
+    processed = processed.replaceAllMapped(mdImgRegex, (Match match) {
+      final String alt = match.group(1) ?? '';
+      final String src = match.group(2)!;
+      final String absoluteSrc = resolveUrl(src);
       return '![$alt]($absoluteSrc)';
     });
 
@@ -2368,14 +2370,17 @@ void showChangeLogDialog(
     // the structural wrapper tags (the images survive) so each screenshot
     // renders — stacked vertically rather than in columns, since
     // flutter_markdown can't lay out HTML tables.
-    processedChangeLog = processedChangeLog.replaceAll(
+    processed = processed.replaceAll(
       RegExp(
         r'</?(?:table|thead|tbody|tfoot|tr|td|th|picture|source|div|center|p)\b[^>]*>',
         caseSensitive: false,
       ),
       '\n\n',
     );
+
+    return normalizeChangeLogSubscriptBlocks(processed);
   }
+
   final Future<String?>? linkedChangeLogFuture =
       changeLog == null && changesUrl != null
       ? _loadLinkedChangeLog(appSource, app, changesUrl)
@@ -2401,58 +2406,27 @@ void showChangeLogDialog(
             // `selectable` would wrap each block in a separate SelectableText,
             // which cannot select across blocks.
             ? SelectionArea(
-                // flutter_markdown_plus is still on flutter/material.
-                child: LegacyMaterialBridge(
-                  child: MarkdownBody(
-                    styleSheet: MarkdownStyleSheet(
-                      a: TextStyle(
-                        color: colorScheme.primary,
-                        fontWeight: FontWeight.w500,
-                      ),
-                      // MarkdownStyleSheet.fromTheme sets code.backgroundColor
-                      // to theme.cardTheme.color, which is opaque in ObtainX's
-                      // theme. RenderParagraph paints selection highlights
-                      // behind TextStyle.backgroundColor, so an opaque code
-                      // background hides the selection highlight on inline
-                      // code and fenced code blocks (#468).
-                      code: const TextStyle(
-                        backgroundColor: Colors.transparent,
-                      ),
-                      blockquoteDecoration: BoxDecoration(
-                        color: Theme.of(sheetContext).cardColor,
-                      ),
-                    ),
-                    data: displayChangeLog,
-                    // Single newlines are line breaks in release notes
-                    // (upstream #2101, ad1c208e).
-                    softLineBreak: true,
-                    onTapLink: (text, href, title) {
-                      if (href != null) {
-                        launchUrlString(
-                          resolveChangeLogLink(
-                            href: href,
-                            appUrl: app.url,
-                            appSource: appSource,
-                          ),
-                          mode: LaunchMode.externalApplication,
-                        );
-                      }
-                    },
-                    extensionSet: md.ExtensionSet(
-                      md.ExtensionSet.gitHubFlavored.blockSyntaxes,
-                      [
-                        md.EmojiSyntax(),
-                        ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
-                      ],
-                    ),
-                  ),
+                child: ChangeLogMarkdown(
+                  data: preprocessMarkdown(displayChangeLog),
+                  onTapLink: (String text, String? href, String title) {
+                    if (href != null) {
+                      launchUrlString(
+                        resolveChangeLogLink(
+                          href: href,
+                          appUrl: app.url,
+                          appSource: appSource,
+                        ),
+                        mode: LaunchMode.externalApplication,
+                      );
+                    }
+                  },
                 ),
               )
             : SelectableText(displayChangeLog, style: textTheme.bodyMedium);
       }
 
       final Widget changeLogContent = linkedChangeLogFuture == null
-          ? buildChangeLogContent(processedChangeLog)
+          ? buildChangeLogContent(changeLog)
           : FutureBuilder<String?>(
               future: linkedChangeLogFuture,
               builder: (context, snapshot) {
@@ -3317,9 +3291,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                     clipBehavior: Clip.none,
                     children: [
                       LiquidGlassFab(
-                        tintBaseColor: Theme.of(
-                          context,
-                        ).colorScheme.primaryContainer,
+                        tintBaseColor: Theme.of(context)
+                            .colorScheme
+                            .primaryContainer,
                         builder: (BuildContext context, bool liquidGlass) =>
                             FloatingActionButton.small(
                               heroTag: '${heroScope}_update_all_fab',
@@ -3329,12 +3303,12 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                               highlightElevation: liquidGlass ? 0 : 8,
                               backgroundColor: liquidGlass
                                   ? Colors.transparent
-                                  : Theme.of(
-                                      context,
-                                    ).colorScheme.primaryContainer,
-                              foregroundColor: Theme.of(
-                                context,
-                              ).colorScheme.onPrimaryContainer,
+                                  : Theme.of(context)
+                                        .colorScheme
+                                        .primaryContainer,
+                              foregroundColor: Theme.of(context)
+                                  .colorScheme
+                                  .onPrimaryContainer,
                               onPressed: () {
                                 hapticSelection();
                                 runMassObtain();
@@ -3353,9 +3327,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                           bottom: -4,
                           child: Badge(
                             label: Text(pageUpdateCount.toString()),
-                            backgroundColor: Theme.of(
-                              context,
-                            ).colorScheme.error,
+                            backgroundColor: Theme.of(context)
+                                .colorScheme
+                                .error,
                             textColor: Theme.of(context).colorScheme.onError,
                           ),
                         ),
@@ -3376,9 +3350,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                           backgroundColor: liquidGlass
                               ? Colors.transparent
                               : Theme.of(context).colorScheme.primary,
-                          foregroundColor: Theme.of(
-                            context,
-                          ).colorScheme.onPrimary,
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onPrimary,
                           onPressed: () {
                             hapticSelection();
                             openSelectionActionsSheet();
@@ -3393,9 +3367,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                   )
                 else
                   LiquidGlassFab(
-                    tintBaseColor: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest,
+                    tintBaseColor: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest,
                     builder: (BuildContext context, bool liquidGlass) =>
                         FloatingActionButton.small(
                           heroTag: '${heroScope}_view_options_fab',
@@ -3405,12 +3379,12 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                           highlightElevation: liquidGlass ? 0 : 8,
                           backgroundColor: liquidGlass
                               ? Colors.transparent
-                              : Theme.of(
-                                  context,
-                                ).colorScheme.surfaceContainerHighest,
-                          foregroundColor: Theme.of(
-                            context,
-                          ).colorScheme.onSurfaceVariant,
+                              : Theme.of(context)
+                                    .colorScheme
+                                    .surfaceContainerHighest,
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onSurfaceVariant,
                           onPressed: () {
                             hapticSelection();
                             openViewOptionsSheet();
@@ -3963,7 +3937,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     final chips = <Widget>[];
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final bool liquidGlass = context.read<SettingsProvider>().liquidGlassEnabled;
+    final bool liquidGlass = context
+        .read<SettingsProvider>()
+        .liquidGlassEnabled;
 
     Widget filterChip(String label, VoidCallback onDelete) {
       final Color foregroundColor = scheme.onPrimaryContainer;
