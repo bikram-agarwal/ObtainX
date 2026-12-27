@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:easy_localization/easy_localization.dart';
@@ -14,6 +15,7 @@ import 'package:obtainium/pages/app.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/theme/app_page_icon_colors.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,14 +25,37 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   final AppListings apps = AppListings();
   @override
   final Map<String, AppPageError> appPageErrors = {};
-
   @override
-  bool hasUserAppIconOverride(String appId) => false;
+  final Directory userAppIconsDir = Directory(
+    '${Directory.systemTemp.path}/reduced_effects_no_user_icons',
+  );
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
     return super.noSuchMethod(invocation);
   }
+}
+
+class _EmptyUpdateHistory extends UpdateHistoryProvider {
+  @override
+  Future<List<UpdateHistoryEntry>> getEntries({
+    String? query,
+    String? packageId,
+    String? listingKey,
+    UpdateHistoryTrigger? trigger,
+    UpdateHistoryEventType? eventType,
+    int? limit,
+  }) async => const <UpdateHistoryEntry>[];
+}
+
+class _InMemoryAssetLoader extends AssetLoader {
+  const _InMemoryAssetLoader(this.translations);
+
+  final Map<String, dynamic> translations;
+
+  @override
+  Future<Map<String, dynamic>> load(String path, Locale locale) async =>
+      translations;
 }
 
 void main() {
@@ -100,19 +125,36 @@ void main() {
             ),
           );
           expect(iconColors.primary, isNot(globalColors.primary));
+          await tester.runAsync(EasyLocalization.ensureInitialized);
           await tester.pumpWidget(
             MultiProvider(
               providers: [
                 ChangeNotifierProvider<SettingsProvider>.value(value: settings),
                 ChangeNotifierProvider<AppsProvider>.value(value: provider),
+                ChangeNotifierProvider<UpdateHistoryProvider>(
+                  create: (_) => _EmptyUpdateHistory(),
+                ),
               ],
-              child: MaterialApp(
-                theme: ThemeData(colorScheme: globalColors),
-                home: switch (page) {
-                  'options' => AdditionalOptionsPage(appId: model.id),
-                  'edit' => AppPage(appId: model.id, openInEditMode: true),
-                  _ => AppPage(appId: model.id),
-                },
+              child: EasyLocalization(
+                supportedLocales: const [Locale('en')],
+                path: 'assets/translations',
+                fallbackLocale: const Locale('en'),
+                startLocale: const Locale('en'),
+                useOnlyLangCode: true,
+                assetLoader: _InMemoryAssetLoader(translations),
+                child: Builder(
+                  builder: (BuildContext context) => MaterialApp(
+                    localizationsDelegates: context.localizationDelegates,
+                    supportedLocales: context.supportedLocales,
+                    locale: context.locale,
+                    theme: ThemeData(colorScheme: globalColors),
+                    home: switch (page) {
+                      'options' => AdditionalOptionsPage(appId: model.id),
+                      'edit' => AppPage(appId: model.id, openInEditMode: true),
+                      _ => AppPage(appId: model.id),
+                    },
+                  ),
+                ),
               ),
             ),
           );

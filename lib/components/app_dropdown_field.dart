@@ -3,7 +3,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/components/liquid_glass_surface.dart';
-import 'package:obtainium/providers/settings_provider.dart' show hapticSelection;
+import 'package:obtainium/providers/settings_provider.dart'
+    show hapticSelection;
 import 'package:obtainium/theme.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
 
@@ -171,9 +172,8 @@ class _LiquidGlassDropdownTrigger<T> extends StatelessWidget {
             menuWidth: menuWidth ?? anchorRect.width,
             textStyle: dropdownTextStyle,
             theme: inheritedTheme,
-            barrierLabel: MaterialLocalizations.of(
-              triggerContext,
-            ).modalBarrierDismissLabel,
+            barrierLabel: MaterialLocalizations.of(triggerContext)
+                .modalBarrierDismissLabel,
           ),
         );
 
@@ -195,8 +195,8 @@ class _LiquidGlassDropdownTrigger<T> extends StatelessWidget {
           orElse: () => null,
         );
 
-    final TextStyle effectiveStyle =
-        (dropdownTextStyle ?? const TextStyle()).copyWith(
+    final TextStyle effectiveStyle = (dropdownTextStyle ?? const TextStyle())
+        .copyWith(
           color: enabled
               ? scheme.onSurface
               : scheme.onSurface.withValues(alpha: 0.38),
@@ -437,100 +437,105 @@ class _LiquidGlassMenuCard<T> extends StatelessWidget {
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
               child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: items.map((DropdownMenuItem<T> item) {
-                final bool isSelected = item.value == selectedValue;
-                final bool itemEnabled = item.enabled;
-                final Color labelColor = !itemEnabled
-                    ? scheme.onSurface.withValues(alpha: 0.38)
-                    : isSelected
-                    ? scheme.onSurface
-                    : scheme.onSurface.withValues(alpha: isDark ? 0.86 : 0.84);
-                final TextStyle itemTextStyle =
-                    (textStyle ??
-                            Theme.of(context).textTheme.bodyLarge ??
-                            const TextStyle())
-                        .copyWith(
-                          color: labelColor,
-                          fontWeight: isSelected
-                              ? FontWeight.w600
-                              : FontWeight.w400,
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: items.map((DropdownMenuItem<T> item) {
+                  final bool isSelected = item.value == selectedValue;
+                  final bool itemEnabled = item.enabled;
+                  final Color labelColor = !itemEnabled
+                      ? scheme.onSurface.withValues(alpha: 0.38)
+                      : isSelected
+                      ? scheme.onSurface
+                      : scheme.onSurface.withValues(
+                          alpha: isDark ? 0.86 : 0.84,
                         );
+                  final TextStyle itemTextStyle =
+                      (textStyle ??
+                              Theme.of(context).textTheme.bodyLarge ??
+                              const TextStyle())
+                          .copyWith(
+                            color: labelColor,
+                            fontWeight: isSelected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          );
 
-                Widget rowContent = Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 11,
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      SizedBox(
-                        width: 24,
-                        child: isSelected
-                            ? Icon(
-                                Icons.check_rounded,
-                                size: 18,
-                                color: scheme.primary,
-                              )
-                            : null,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: DefaultTextStyle(
-                          style: itemTextStyle,
-                          child: item.child,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-
-                if (isSelected) {
-                  rowContent = CustomPaint(
-                    foregroundPainter: _GlassMenuPillBorderPainter(
-                      gradient: pillRim,
-                      radius: 14,
+                  Widget rowContent = Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
                     ),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: <Color>[selectedFillTop, selectedFillBottom],
+                    child: Row(
+                      children: <Widget>[
+                        SizedBox(
+                          width: 24,
+                          child: isSelected
+                              ? Icon(
+                                  Icons.check_rounded,
+                                  size: 18,
+                                  color: scheme.primary,
+                                )
+                              : null,
                         ),
-                      ),
-                      child: rowContent,
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: DefaultTextStyle(
+                            style: itemTextStyle,
+                            child: item.child,
+                          ),
+                        ),
+                      ],
                     ),
                   );
-                }
 
-                return Semantics(
-                  selected: isSelected,
-                  enabled: itemEnabled,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: itemEnabled
-                        ? () {
-                            hapticSelection();
-                            Navigator.of(context).pop(
-                              _DropdownSelectionResult<T>(
-                                value: item.value,
-                                onTap: item.onTap,
-                              ),
-                            );
-                          }
-                        : null,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      child: rowContent,
+                  if (isSelected) {
+                    rowContent = CustomPaint(
+                      foregroundPainter: _GlassMenuPillBorderPainter(
+                        gradient: pillRim,
+                        radius: 14,
+                      ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: <Color>[
+                              selectedFillTop,
+                              selectedFillBottom,
+                            ],
+                          ),
+                        ),
+                        child: rowContent,
+                      ),
+                    );
+                  }
+
+                  return Semantics(
+                    selected: isSelected,
+                    enabled: itemEnabled,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: itemEnabled
+                          ? () {
+                              hapticSelection();
+                              Navigator.of(context).pop(
+                                _DropdownSelectionResult<T>(
+                                  value: item.value,
+                                  onTap: item.onTap,
+                                ),
+                              );
+                            }
+                          : null,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        child: rowContent,
+                      ),
                     ),
-                  ),
-                );
-              }).toList(),
+                  );
+                }).toList(),
+              ),
             ),
-          ),
           ),
         ),
       ),

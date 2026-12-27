@@ -3031,10 +3031,7 @@ class AddAppPageState extends State<AddAppPage> {
                     width: 32,
                     child: starCount != null
                         ? Semantics(
-                            label: plural(
-                              'starCountSemanticLabel',
-                              starCount,
-                            ),
+                            label: plural('starCountSemanticLabel', starCount),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               mainAxisAlignment: MainAxisAlignment.center,
@@ -3150,8 +3147,8 @@ class AddAppPageState extends State<AddAppPage> {
                               : Icon(
                                   Icons.arrow_forward_ios_rounded,
                                   size: 16,
-                                  color: searchResultColorScheme
-                                      .onSurfaceVariant,
+                                  color:
+                                      searchResultColorScheme.onSurfaceVariant,
                                 ),
                         ),
                       ),

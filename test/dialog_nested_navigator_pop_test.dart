@@ -11,6 +11,7 @@ import 'package:obtainium/models/app.dart';
 import 'package:obtainium/pages/app.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,6 +21,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 // dialog button that pops the *page* context pops the page and leaves the
 // dialog on screen (the next tap then throws on a defunct context). Popping
 // the dialog's own context closes the dialog and keeps the page.
+
+class _EmptyUpdateHistory extends UpdateHistoryProvider {
+  @override
+  Future<List<UpdateHistoryEntry>> getEntries({
+    String? query,
+    String? packageId,
+    String? listingKey,
+    UpdateHistoryTrigger? trigger,
+    UpdateHistoryEventType? eventType,
+    int? limit,
+  }) async => const <UpdateHistoryEntry>[];
+}
 
 class _Apps extends ChangeNotifier implements AppsProvider {
   @override
@@ -102,6 +115,9 @@ void main() {
         providers: [
           ChangeNotifierProvider<AppsProvider>.value(value: provider),
           ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+          ChangeNotifierProvider<UpdateHistoryProvider>(
+            create: (_) => _EmptyUpdateHistory(),
+          ),
         ],
         child: MaterialApp(
           theme: buildObtainiumTheme(const ColorScheme.light(), null),

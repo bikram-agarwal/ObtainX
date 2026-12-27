@@ -695,17 +695,18 @@ class SourceProvider {
         ? null
         : apk.assetUploadedAtByName[currentPreferredAsset.key];
     final bool samePreferredAssetAsPrevious =
-        previousPreferredAsset != null &&
-        currentPreferredAsset != null &&
-        previousPreferredAsset.key == currentPreferredAsset.key &&
-        normalizeAssetUrlForComparison(previousPreferredAsset.value) ==
-            normalizeAssetUrlForComparison(currentPreferredAsset.value) &&
-        (previousDigest == null ||
-            currentDigest == null ||
-            previousDigest == currentDigest) &&
-        (previousUploadedAt == null ||
-            currentUploadedAt == null ||
-            previousUploadedAt == currentUploadedAt);
+        (previousPreferredAsset == null && currentPreferredAsset == null) ||
+        (previousPreferredAsset != null &&
+            currentPreferredAsset != null &&
+            previousPreferredAsset.key == currentPreferredAsset.key &&
+            normalizeAssetUrlForComparison(previousPreferredAsset.value) ==
+                normalizeAssetUrlForComparison(currentPreferredAsset.value) &&
+            (previousDigest == null ||
+                currentDigest == null ||
+                previousDigest == currentDigest) &&
+            (previousUploadedAt == null ||
+                currentUploadedAt == null ||
+                previousUploadedAt == currentUploadedAt));
     final bool sameVersionAndAssetAsPrevious =
         sameVersionAsPrevious && samePreferredAssetAsPrevious;
     final String? resolvedReproducibleStatus =

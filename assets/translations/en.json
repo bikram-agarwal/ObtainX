@@ -78,6 +78,7 @@
     "historyDateRange": "Date range",
     "historyListView": "List",
     "historyCalendarView": "Calendar",
+    "historyCalendarHint": "Tap a date, or drag for a range.",
     "search": "Search",
     "additionalOptsFor": "Additional options for {}",
     "supportedSources": "Supported sources",
@@ -609,7 +610,7 @@
     "settingsProgressiveBlur": "Progressive blur",
     "settingsProgressiveBlurSubtitle": "May reduce frame rate on older devices.",
     "settingsLiquidGlass": "Liquid Glass",
-    "settingsLiquidGlassSubtitle": "Refractive frosted glass for floating bars, sheets, and dialogs.",
+    "settingsLiquidGlassSubtitle": "Refractive frosted glass UI for floating bars, sheets, dialogs and more.",
     "settingsReduceVisualEffects": "Reduce visual effects",
     "settingsReduceVisualEffectsSubtitle": "Disables blur, gradients, and icon-based page colors, reduces shadows, and simplifies some animations.",
     "accentSource_appDefault": "Default",
@@ -1092,6 +1093,7 @@
     "updateHistory": "Update history",
     "updateHistoryToday": "Today",
     "updateHistoryYesterday": "Yesterday",
+    "updateHistoryDate": "Date",
     "updateHistoryManual": "Manual",
     "updateHistoryAutomatic": "Automatic",
     "updateHistoryTypeInstall": "Install",
@@ -1107,5 +1109,10 @@
     "updateHistoryCleared": "Update history cleared",
     "fixActionFix": "Fix",
     "fixActionSetUp": "Set up",
-    "fixActionAddToken": "Add token"
+    "fixActionAddToken": "Add token",
+    "markdownAlertNote": "Note",
+    "markdownAlertTip": "Tip",
+    "markdownAlertImportant": "Important",
+    "markdownAlertWarning": "Warning",
+    "markdownAlertCaution": "Caution"
 }

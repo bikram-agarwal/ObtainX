@@ -165,6 +165,40 @@ class BulkImportService {
     }
   }
 
+  /// Android's first day of the week (0 = Sunday .. 6 = Saturday), honoring
+  /// Android 14+ Regional preferences, or null when unavailable.
+  static Future<int?> firstDayOfWeek() async {
+    try {
+      return await _deviceAppsChannel.invokeMethod<int>('firstDayOfWeek');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// Listens for live configuration changes pushed from MainActivity when the
+  /// user changes system regional preferences (such as "First day of week" or
+  /// date order) without restarting ObtainX.
+  static void setSystemDateSettingsListener({
+    required void Function(String? dateOrder) onDateOrder,
+    required void Function(int? firstDayOfWeek) onFirstDayOfWeek,
+  }) {
+    _deviceAppsChannel.setMethodCallHandler((MethodCall call) async {
+      if (call.method != 'onSystemDateSettingsChanged') return;
+      final Object? rawArgs = call.arguments;
+      if (rawArgs is! Map) return;
+      final Object? dateOrder = rawArgs['dateFormatOrder'];
+      final Object? firstDay = rawArgs['firstDayOfWeek'];
+      if (dateOrder is String || dateOrder == null) {
+        onDateOrder(dateOrder as String?);
+      }
+      if (firstDay is int || firstDay == null) {
+        onFirstDayOfWeek(firstDay as int?);
+      }
+    });
+  }
+
   /// Returns all installed apps, filtered by system/user.
   ///
   /// Backed by the app's own `getInstalledAppsLight` platform method, which

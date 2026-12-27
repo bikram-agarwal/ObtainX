@@ -14,7 +14,7 @@ import 'package:obtainium/components/tv_focus.dart'
 import 'package:obtainium/pages/home.dart';
 import 'package:obtainium/custom_errors.dart' show setAppLocale;
 import 'package:obtainium/date_time_format.dart'
-    show DeviceDateOrderScope, setSystemDateOrder;
+    show DeviceDateOrderScope, setSystemDateOrder, setSystemFirstDayOfWeek;
 import 'package:obtainium/services/app_language.dart';
 import 'package:obtainium/services/bulk_import_service.dart'
     show BulkImportService;
@@ -319,6 +319,7 @@ void main() async {
     Workmanager().initialize(callbackDispatcher),
     // Before the first frame, so no date is drawn in the wrong order (#355).
     BulkImportService.dateFormatOrder().then(setSystemDateOrder),
+    BulkImportService.firstDayOfWeek().then(setSystemFirstDayOfWeek),
     AppLanguage.init(),
   ]);
   // Before the first frame, so a language picked in the in-app list shows
@@ -445,9 +446,24 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    BulkImportService.setSystemDateSettingsListener(
+      onDateOrder: setSystemDateOrder,
+      onFirstDayOfWeek: setSystemFirstDayOfWeek,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       requestNonOptionalPermissions();
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed) {
+      unawaited(BulkImportService.dateFormatOrder().then(setSystemDateOrder));
+      unawaited(
+        BulkImportService.firstDayOfWeek().then(setSystemFirstDayOfWeek),
+      );
+    }
   }
 
   /// The phone's language or region, or ObtainX's language in Android's
@@ -459,6 +475,7 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
   void didChangeLocales(List<Locale>? locales) {
     super.didChangeLocales(locales);
     unawaited(BulkImportService.dateFormatOrder().then(setSystemDateOrder));
+    unawaited(BulkImportService.firstDayOfWeek().then(setSystemFirstDayOfWeek));
     final SettingsProvider settings = context.read<SettingsProvider>();
     AppLanguage.onSystemLocaleChanged(settings);
     if (settings.forcedLocale == null) {

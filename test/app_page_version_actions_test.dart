@@ -9,6 +9,7 @@ import 'package:obtainium/pages/app.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/services/bulk_scan_cache.dart';
 import 'package:obtainium/store_source_icons.dart';
 import 'package:obtainium/theme.dart';
@@ -30,6 +31,18 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   dynamic noSuchMethod(Invocation invocation) {
     return super.noSuchMethod(invocation);
   }
+}
+
+class _EmptyUpdateHistory extends UpdateHistoryProvider {
+  @override
+  Future<List<UpdateHistoryEntry>> getEntries({
+    String? query,
+    String? packageId,
+    String? listingKey,
+    UpdateHistoryTrigger? trigger,
+    UpdateHistoryEventType? eventType,
+    int? limit,
+  }) async => const <UpdateHistoryEntry>[];
 }
 
 class _InstalledPackage extends PackageInfo {
@@ -211,6 +224,9 @@ void main() {
           providers: [
             ChangeNotifierProvider<AppsProvider>.value(value: provider),
             ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+            ChangeNotifierProvider<UpdateHistoryProvider>(
+              create: (_) => _EmptyUpdateHistory(),
+            ),
           ],
           // The app theme, so snackbars float with the app's insets.
           child: MaterialApp(
@@ -289,6 +305,9 @@ void main() {
         providers: [
           ChangeNotifierProvider<AppsProvider>.value(value: provider),
           ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+          ChangeNotifierProvider<UpdateHistoryProvider>(
+            create: (_) => _EmptyUpdateHistory(),
+          ),
         ],
         child: MaterialApp(
           theme: buildObtainiumTheme(const ColorScheme.light(), null),
@@ -340,6 +359,9 @@ void main() {
           providers: [
             ChangeNotifierProvider<AppsProvider>.value(value: provider),
             ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+            ChangeNotifierProvider<UpdateHistoryProvider>(
+              create: (_) => _EmptyUpdateHistory(),
+            ),
           ],
           child: MaterialApp(home: AppPage(appId: model.id)),
         ),
@@ -418,6 +440,9 @@ void main() {
             providers: [
               ChangeNotifierProvider<AppsProvider>.value(value: provider),
               ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+              ChangeNotifierProvider<UpdateHistoryProvider>(
+                create: (_) => _EmptyUpdateHistory(),
+              ),
             ],
             child: MaterialApp(home: AppPage(appId: model.id)),
           ),
@@ -488,6 +513,9 @@ void main() {
           providers: [
             ChangeNotifierProvider<AppsProvider>.value(value: provider),
             ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+            ChangeNotifierProvider<UpdateHistoryProvider>(
+              create: (_) => _EmptyUpdateHistory(),
+            ),
           ],
           child: MaterialApp(home: AppPage(appId: model.id)),
         ),
@@ -532,6 +560,9 @@ void main() {
         providers: [
           ChangeNotifierProvider<AppsProvider>.value(value: provider),
           ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+          ChangeNotifierProvider<UpdateHistoryProvider>(
+            create: (_) => _EmptyUpdateHistory(),
+          ),
         ],
         child: MaterialApp(home: AppPage(appId: model.id)),
       ),
@@ -588,6 +619,9 @@ void main() {
         providers: [
           ChangeNotifierProvider<AppsProvider>.value(value: provider),
           ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+          ChangeNotifierProvider<UpdateHistoryProvider>(
+            create: (_) => _EmptyUpdateHistory(),
+          ),
         ],
         child: MaterialApp(home: AppPage(appId: model.listingKey)),
       ),
@@ -649,6 +683,9 @@ void main() {
         providers: [
           ChangeNotifierProvider<AppsProvider>.value(value: provider),
           ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+          ChangeNotifierProvider<UpdateHistoryProvider>(
+            create: (_) => _EmptyUpdateHistory(),
+          ),
         ],
         child: MaterialApp(home: AppPage(appId: fdroidListing.listingKey)),
       ),
@@ -700,6 +737,9 @@ void main() {
         providers: [
           ChangeNotifierProvider<AppsProvider>.value(value: provider),
           ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+          ChangeNotifierProvider<UpdateHistoryProvider>(
+            create: (_) => _EmptyUpdateHistory(),
+          ),
         ],
         child: MaterialApp(
           theme: buildObtainiumTheme(const ColorScheme.light(), null),
@@ -750,6 +790,9 @@ void main() {
         providers: [
           ChangeNotifierProvider<AppsProvider>.value(value: provider),
           ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+          ChangeNotifierProvider<UpdateHistoryProvider>(
+            create: (_) => _EmptyUpdateHistory(),
+          ),
         ],
         child: MaterialApp(
           theme: buildObtainiumTheme(const ColorScheme.light(), null),
@@ -792,6 +835,9 @@ void main() {
         providers: [
           ChangeNotifierProvider<AppsProvider>.value(value: provider),
           ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+          ChangeNotifierProvider<UpdateHistoryProvider>(
+            create: (_) => _EmptyUpdateHistory(),
+          ),
         ],
         child: MaterialApp(
           theme: buildObtainiumTheme(const ColorScheme.light(), null),
@@ -951,6 +997,9 @@ void main() {
           providers: [
             ChangeNotifierProvider<AppsProvider>.value(value: provider),
             ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+            ChangeNotifierProvider<UpdateHistoryProvider>(
+              create: (_) => _EmptyUpdateHistory(),
+            ),
           ],
           child: MaterialApp(
             theme: buildObtainiumTheme(const ColorScheme.light(), null),
@@ -1005,6 +1054,9 @@ void main() {
           providers: [
             ChangeNotifierProvider<AppsProvider>.value(value: provider),
             ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+            ChangeNotifierProvider<UpdateHistoryProvider>(
+              create: (_) => _EmptyUpdateHistory(),
+            ),
           ],
           child: MaterialApp(
             theme: buildObtainiumTheme(const ColorScheme.light(), null),
