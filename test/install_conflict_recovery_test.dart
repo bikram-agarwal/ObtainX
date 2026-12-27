@@ -6,10 +6,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:obtainium/installers/install_utils.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
+
+class _NoOpUpdateHistory extends UpdateHistoryProvider {
+  @override
+  Future<bool> record(UpdateHistoryEntry entry) async => false;
+}
 
 class _TestAppsProvider implements AppsProvider {
   @override
   bool get isBg => false;
+
+  @override
+  final UpdateHistoryProvider updateHistory = _NoOpUpdateHistory();
 
   @override
   dynamic noSuchMethod(Invocation invocation) {

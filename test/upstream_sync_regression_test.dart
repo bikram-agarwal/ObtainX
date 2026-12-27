@@ -163,6 +163,7 @@ void main() {
     final App liveApp = requestedApp.copyWith(
       installedVersion: '1.1',
       latestVersion: '2.0',
+      apkUrls: const [MapEntry('new.apk', 'https://example.com/new.apk')],
       pinned: true,
       categories: const ['Live category'],
       additionalSettings: const {

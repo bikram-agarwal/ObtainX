@@ -4,16 +4,15 @@ import 'dart:ui' show FlutterView;
 
 import 'package:easy_localization/easy_localization.dart' show tr;
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
-import 'package:obtainium/components/app_bottom_sheet.dart';
 import 'package:obtainium/components/app_details_container.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/empty_state_illustration.dart';
 import 'package:obtainium/components/history_calendar.dart';
 import 'package:obtainium/components/liquid_glass_surface.dart'
     show AppAlertDialog, showAppDialog;
-import 'package:obtainium/components/ui_widgets.dart'
-    show ActionListTile, AppIcon, AppPageFab;
+import 'package:obtainium/components/ui_widgets.dart' show AppIcon, AppPageFab;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/date_time_format.dart';
 import 'package:obtainium/layout_breakpoints.dart';
@@ -48,14 +47,35 @@ groupUpdateHistoryByDate(List<UpdateHistoryEntry> entries) {
   return groups;
 }
 
-/// Formats a calendar-day section header ("Today", "Yesterday", or device-ordered date).
-String formatUpdateHistoryDayHeader(DateTime day, {DateTime? now}) {
+/// Formats a calendar-day section header ("Today", "Yesterday", or a
+/// descriptive month/day date such as "December 23" / "December 23, 2025").
+String formatUpdateHistoryDayHeader(
+  DateTime day, {
+  DateTime? now,
+  Locale? locale,
+}) {
   final DateTime localNow = (now ?? DateTime.now()).toLocal();
   final DateTime today = DateTime(localNow.year, localNow.month, localNow.day);
   final DateTime yesterday = DateTime(today.year, today.month, today.day - 1);
   if (day == today) return tr('updateHistoryToday');
   if (day == yesterday) return tr('updateHistoryYesterday');
-  return formatDeviceOrderedNumericDate(day, now: localNow);
+  String? localeName;
+  if (locale != null) {
+    try {
+      final String languageTag = locale.toLanguageTag();
+      if (DateFormat.localeExists(languageTag)) {
+        localeName = languageTag;
+      } else if (DateFormat.localeExists(locale.languageCode)) {
+        localeName = locale.languageCode;
+      }
+    } catch (_) {
+      // intl date symbols may not be initialized in standalone tests; fall back
+      // to DateFormat's built-in default locale.
+    }
+  }
+  return day.year == localNow.year
+      ? DateFormat.MMMMd(localeName).format(day)
+      : DateFormat.yMMMMd(localeName).format(day);
 }
 
 class UpdateHistoryPage extends StatefulWidget {
@@ -78,8 +98,6 @@ class UpdateHistoryPage extends StatefulWidget {
 
 typedef _DayGroup = ({DateTime day, List<UpdateHistoryEntry> entries});
 
-enum _HistoryView { list, calendar }
-
 class _UpdateHistoryPageState extends State<UpdateHistoryPage>
     with WidgetsBindingObserver {
   bool _clearing = false;
@@ -97,10 +115,9 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
   String? _activePackageIdFilter;
   String? _activeAppNameFilter;
 
-  _HistoryView _view = _HistoryView.list;
+  bool _dateFilterVisible = false;
   DateTimeRange? _range;
   final _calendarKey = GlobalKey<HistoryCalendarState>();
-  bool _hasDraft = false;
   int _loadedGeneration = -1;
   List<_DayGroup> _groups = const [];
   Map<DateTime, int> _counts = const {};
@@ -198,7 +215,6 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
       if (afterClear) {
         if (resetDates) {
           _range = null;
-          _hasDraft = false;
         }
         _lastSeenRevision = revision;
       }
@@ -209,11 +225,7 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
     BuildContext page,
     List<_DayGroup> groups,
   ) async {
-    final calendar = _view == _HistoryView.calendar;
-    if (_clearing ||
-        _loadedGeneration != _loadGeneration ||
-        (calendar && _hasDraft) ||
-        groups.isEmpty) {
+    if (_clearing || _loadedGeneration != _loadGeneration || groups.isEmpty) {
       return;
     }
 
@@ -228,7 +240,7 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
       }
     }
     if (ids.isEmpty) return;
-    final range = calendar ? _range : null;
+    final range = _range;
     final query = _searchQuery.trim();
     final filters = [
       if (_triggerFilter != null)
@@ -298,11 +310,14 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
 
     try {
       setState(() => _clearing = true);
-      if (calendar) await _calendarKey.currentState?.collapse();
+      if (_dateFilterVisible) _calendarKey.currentState?.collapse();
       if (!mounted) return;
       final deleted = await provider.deleteEntries(ids);
       if (!mounted) return;
-      await _loadEntries(afterClear: true, resetDates: calendar && deleted > 0);
+      await _loadEntries(
+        afterClear: true,
+        resetDates: range != null && deleted > 0,
+      );
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       // Zero rows can mean another operation already removed the snapshot.
       // This standalone page has no navigation pill. Scaffold already
@@ -314,8 +329,6 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
         theme: theme,
         scaffoldHasBottomBar: true,
       );
-    } on TickerCanceled {
-      // The calendar was disposed while collapsing.
     } catch (_) {
       if (mounted) {
         showMessage(
@@ -362,139 +375,123 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
     unawaited(_loadEntries());
   }
 
-  Future<void> _chooseView(BuildContext context) async {
-    final view = await showAppModalSheet<_HistoryView>(
-      context: context,
-      builder: (sheet) {
-        final theme = Theme.of(sheet);
-        return AppSheetContent(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
-              child: Text(
-                tr('appsViewOptions'),
-                style: theme.textTheme.titleLarge,
-              ),
-            ),
-            M3eExpressiveSettingsCard(
-              items: [
-                for (final option in _HistoryView.values)
-                  ActionListTile(
-                    icon: option == _HistoryView.list
-                        ? Icons.view_list_rounded
-                        : Icons.calendar_month_rounded,
-                    label: tr(
-                      option == _HistoryView.list
-                          ? 'historyListView'
-                          : 'historyCalendarView',
-                    ),
-                    trailing: option == _view
-                        ? Icon(
-                            Icons.check_rounded,
-                            color: theme.colorScheme.primary,
-                          )
-                        : null,
-                    iconColor: option == _view
-                        ? theme.colorScheme.primary
-                        : null,
-                    onTap: () => Navigator.pop(sheet, option),
-                  ),
-              ],
-            ),
-          ],
-        );
-      },
-    );
-    if (!mounted || view == null || view == _view) return;
+  void _toggleDateFilter() {
     if (_scroll.hasClients) _scroll.jumpTo(0);
-    setState(() {
-      _view = view;
-      if (_hasDraft) _range = null;
-      _hasDraft = false;
-    });
+    setState(() => _dateFilterVisible = !_dateFilterVisible);
   }
 
-  Widget _buildFilterRow(ColorScheme scheme) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
-      child: Row(
-        children: [
-          if (_hasAppFilter) ...[
+  void _clearDateFilter() {
+    setState(() => _range = null);
+  }
+
+  Widget _buildFilterRow(BuildContext context, ColorScheme scheme) {
+    final bool hasDateRange = _range != null;
+    final bool dateChipSelected = _dateFilterVisible || hasDateRange;
+    final String dateChipLabel = hasDateRange
+        ? HistoryDateFormatter.chipLabel(
+            _range!,
+            Localizations.localeOf(context),
+          )
+        : tr('updateHistoryDate');
+    return ChipTheme(
+      data: ChipTheme.of(context).copyWith(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
+        child: Row(
+          spacing: 6,
+          children: [
+            if (_hasAppFilter)
+              InputChip(
+                avatar: Icon(
+                  Icons.apps_rounded,
+                  size: 16,
+                  color: scheme.onSecondaryContainer,
+                ),
+                label: Text(
+                  _activeAppNameFilter ?? _activePackageIdFilter ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                selected: true,
+                showCheckmark: false,
+                onDeleted: () {
+                  setState(() {
+                    _activeListingKeyFilter = null;
+                    _activePackageIdFilter = null;
+                    _activeAppNameFilter = null;
+                  });
+                  unawaited(_loadEntries());
+                },
+              ),
             InputChip(
               avatar: Icon(
-                Icons.apps_rounded,
+                Icons.calendar_month_rounded,
                 size: 16,
-                color: scheme.onSecondaryContainer,
+                color: dateChipSelected ? scheme.onSecondaryContainer : null,
               ),
-              label: Text(
-                _activeAppNameFilter ?? _activePackageIdFilter ?? '',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              selected: true,
               showCheckmark: false,
-              onDeleted: () {
-                setState(() {
-                  _activeListingKeyFilter = null;
-                  _activePackageIdFilter = null;
-                  _activeAppNameFilter = null;
-                });
-                unawaited(_loadEntries());
-              },
+              label: Text(dateChipLabel),
+              selected: dateChipSelected,
+              onSelected: (_) => _toggleDateFilter(),
+              onDeleted: hasDateRange ? _clearDateFilter : null,
+              deleteIcon: const Icon(Icons.close_rounded, size: 16),
+              deleteIconColor: scheme.onSecondaryContainer,
+              deleteButtonTooltipMessage: MaterialLocalizations.of(context)
+                  .clearButtonTooltip,
             ),
-            const SizedBox(width: 8),
+            FilterChip(
+              avatar: const Icon(Icons.touch_app_rounded, size: 16),
+              showCheckmark: false,
+              label: Text(tr('updateHistoryManual')),
+              selected: _triggerFilter == UpdateHistoryTrigger.manual,
+              onSelected: (_) => _toggleTrigger(UpdateHistoryTrigger.manual),
+            ),
+            FilterChip(
+              avatar: const Icon(Icons.sync_rounded, size: 16),
+              showCheckmark: false,
+              label: Text(tr('updateHistoryAutomatic')),
+              selected: _triggerFilter == UpdateHistoryTrigger.background,
+              onSelected: (_) =>
+                  _toggleTrigger(UpdateHistoryTrigger.background),
+            ),
+            FilterChip(
+              avatar: const Icon(Icons.download_done_rounded, size: 16),
+              showCheckmark: false,
+              label: Text(tr('updateHistoryTypeInstall')),
+              selected: _eventTypeFilter == UpdateHistoryEventType.install,
+              onSelected: (_) =>
+                  _toggleEventType(UpdateHistoryEventType.install),
+            ),
+            FilterChip(
+              avatar: const Icon(Icons.system_update_alt_rounded, size: 16),
+              showCheckmark: false,
+              label: Text(tr('updateHistoryTypeUpdate')),
+              selected: _eventTypeFilter == UpdateHistoryEventType.update,
+              onSelected: (_) =>
+                  _toggleEventType(UpdateHistoryEventType.update),
+            ),
+            FilterChip(
+              avatar: const Icon(Icons.arrow_downward_rounded, size: 16),
+              showCheckmark: false,
+              label: Text(tr('updateHistoryTypeDowngrade')),
+              selected: _eventTypeFilter == UpdateHistoryEventType.downgrade,
+              onSelected: (_) =>
+                  _toggleEventType(UpdateHistoryEventType.downgrade),
+            ),
+            FilterChip(
+              avatar: const Icon(Icons.bookmark_added_outlined, size: 16),
+              showCheckmark: false,
+              label: Text(tr('updateHistoryTypeTrackOnly')),
+              selected: _eventTypeFilter == UpdateHistoryEventType.trackOnly,
+              onSelected: (_) =>
+                  _toggleEventType(UpdateHistoryEventType.trackOnly),
+            ),
           ],
-          FilterChip(
-            avatar: const Icon(Icons.touch_app_rounded, size: 16),
-            showCheckmark: false,
-            label: Text(tr('updateHistoryManual')),
-            selected: _triggerFilter == UpdateHistoryTrigger.manual,
-            onSelected: (_) => _toggleTrigger(UpdateHistoryTrigger.manual),
-          ),
-          const SizedBox(width: 8),
-          FilterChip(
-            avatar: const Icon(Icons.sync_rounded, size: 16),
-            showCheckmark: false,
-            label: Text(tr('updateHistoryAutomatic')),
-            selected: _triggerFilter == UpdateHistoryTrigger.background,
-            onSelected: (_) => _toggleTrigger(UpdateHistoryTrigger.background),
-          ),
-          const SizedBox(width: 8),
-          FilterChip(
-            avatar: const Icon(Icons.download_done_rounded, size: 16),
-            showCheckmark: false,
-            label: Text(tr('updateHistoryTypeInstall')),
-            selected: _eventTypeFilter == UpdateHistoryEventType.install,
-            onSelected: (_) => _toggleEventType(UpdateHistoryEventType.install),
-          ),
-          const SizedBox(width: 8),
-          FilterChip(
-            avatar: const Icon(Icons.system_update_alt_rounded, size: 16),
-            showCheckmark: false,
-            label: Text(tr('updateHistoryTypeUpdate')),
-            selected: _eventTypeFilter == UpdateHistoryEventType.update,
-            onSelected: (_) => _toggleEventType(UpdateHistoryEventType.update),
-          ),
-          const SizedBox(width: 8),
-          FilterChip(
-            avatar: const Icon(Icons.arrow_downward_rounded, size: 16),
-            showCheckmark: false,
-            label: Text(tr('updateHistoryTypeDowngrade')),
-            selected: _eventTypeFilter == UpdateHistoryEventType.downgrade,
-            onSelected: (_) =>
-                _toggleEventType(UpdateHistoryEventType.downgrade),
-          ),
-          const SizedBox(width: 8),
-          FilterChip(
-            avatar: const Icon(Icons.bookmark_added_outlined, size: 16),
-            showCheckmark: false,
-            label: Text(tr('updateHistoryTypeTrackOnly')),
-            selected: _eventTypeFilter == UpdateHistoryEventType.trackOnly,
-            onSelected: (_) =>
-                _toggleEventType(UpdateHistoryEventType.trackOnly),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -504,7 +501,7 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
       padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
       child: Row(
         children: [
-          Icon(Icons.calendar_today_rounded, color: scheme.primary, size: 15),
+          Icon(Icons.today_rounded, color: scheme.primary, size: 15),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -544,10 +541,8 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
         MediaQuery.sizeOf(context).width >= kLargeScreenWidthBreakpoint &&
         !settingsProvider.alwaysUsePhoneLayout;
 
-    final bool calendar = _view == _HistoryView.calendar;
     watchDeviceDateOrder(context);
-    final range = calendar ? _range : null;
-    final draft = calendar && _hasDraft;
+    final range = _range;
     final groups = range == null
         ? _groups
         : _groups
@@ -595,7 +590,10 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
           Widget buildDay(BuildContext context, int dayIndex) {
             final group = groups[dayIndex];
             final heading = _buildSectionTitle(
-              formatUpdateHistoryDayHeader(group.day),
+              formatUpdateHistoryDayHeader(
+                group.day,
+                locale: Localizations.localeOf(themedContext),
+              ),
               scheme,
             );
             return Center(
@@ -648,7 +646,6 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                 // releases its space immediately when the last row is gone.
                 floatingActionButton:
                     groups.isNotEmpty &&
-                        !draft &&
                         (_clearing || _loadedGeneration == _loadGeneration)
                     ? AppPageFab(
                         heroTag: 'update_history_clear',
@@ -687,13 +684,6 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                         CustomAppBar(
                           title: tr('updateHistory'),
                           compact: true,
-                          actions: [
-                            IconButton(
-                              tooltip: tr('appsViewOptions'),
-                              icon: const Icon(Icons.more_vert_rounded),
-                              onPressed: () => _chooseView(themedContext),
-                            ),
-                          ],
                           searchWidget: searchWidget,
                           searchExpanded: _searchExpanded,
                           onSearchOpened: _searchFocusNode.requestFocus,
@@ -736,8 +726,8 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
-                                      _buildFilterRow(scheme),
-                                      if (calendar && !_loading)
+                                      _buildFilterRow(themedContext, scheme),
+                                      if (_dateFilterVisible && !_loading)
                                         M3eExpressiveSettingsCard(
                                           items: [
                                             // The card forwards each item's key to its Material.
@@ -745,13 +735,6 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                                             KeyedSubtree(
                                               child: HistoryCalendar(
                                                 key: _calendarKey,
-                                                onDraftChanged: (draft) {
-                                                  if (_hasDraft != draft) {
-                                                    setState(
-                                                      () => _hasDraft = draft,
-                                                    );
-                                                  }
-                                                },
                                                 counts: _counts,
                                                 range: _range,
                                                 reduceMotion:
@@ -770,7 +753,7 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                             ),
                           ),
                         ),
-                        if (!_loading && !draft && groups.isEmpty)
+                        if (!_loading && groups.isEmpty)
                           SliverSafeArea(
                             top: false,
                             sliver: SliverFillRemaining(
@@ -779,16 +762,15 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
                                 child: Padding(
                                   padding: const EdgeInsets.all(16),
                                   child: AppEmptyState(
-                                    illustration: filtered
-                                        ? const AppFilterEmptyIllustration()
-                                        : const AppUpdateHistoryEmptyIllustration(),
+                                    illustration:
+                                        const AppUpdateHistoryEmptyIllustration(),
                                     title: tr(emptyLabel),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        if (!_loading && !draft && groups.isNotEmpty)
+                        if (!_loading && groups.isNotEmpty)
                           SliverSafeArea(
                             top: false,
                             sliver: SliverPadding(

@@ -384,7 +384,8 @@ Future<T?> showAppDialog<T>({
   );
   final bool isDark = Theme.of(context).brightness == Brightness.dark;
   final String resolvedBarrierLabel =
-      barrierLabel ?? MaterialLocalizations.of(context).modalBarrierDismissLabel;
+      barrierLabel ??
+      MaterialLocalizations.of(context).modalBarrierDismissLabel;
 
   return showGeneralDialog<T>(
     context: context,
@@ -538,9 +539,7 @@ class AppAlertDialog extends StatelessWidget {
                   left: 24,
                   top: 24,
                   right: 24,
-                  bottom: title != null
-                      ? 16
-                      : (content != null ? 0 : 24),
+                  bottom: title != null ? 16 : (content != null ? 0 : 24),
                 ),
             child: IconTheme(
               data: IconThemeData(
@@ -576,8 +575,7 @@ class AppAlertDialog extends StatelessWidget {
         ? null
         : Padding(
             padding:
-                contentPadding ??
-                const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                contentPadding ?? const EdgeInsets.fromLTRB(24, 16, 24, 24),
             child: DefaultTextStyle(
               style:
                   dialogTheme.contentTextStyle ??

@@ -54,11 +54,13 @@ class AppPageSectionSurface extends StatelessWidget {
         boxShadow: liquidGlass
             ? [
                 for (final shadow in shadows)
-                  shadow.scale(0.75).copyWith(
-                    color: shadow.color.withValues(
-                      alpha: shadow.color.a * 0.55,
-                    ),
-                  ),
+                  shadow
+                      .scale(0.75)
+                      .copyWith(
+                        color: shadow.color.withValues(
+                          alpha: shadow.color.a * 0.55,
+                        ),
+                      ),
               ]
             : shadows,
         liquidGlass: liquidGlass,

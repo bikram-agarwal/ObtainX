@@ -2,240 +2,81 @@ import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart' show tr;
 import 'package:intl/intl.dart' show DateFormat;
-import 'package:flutter/services.dart' show TextInputFormatter;
-import 'package:obtainium/date_time_format.dart';
-import 'package:obtainium/theme/app_segmented_button_theme.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:obtainium/theme/app_form_field_styles.dart';
+import 'package:obtainium/date_time_format.dart';
+import 'package:obtainium/providers/settings_provider.dart'
+    show hapticSelection;
 import 'package:obtainium/theme/m3e_expressive_list.dart';
 
 /// The full positive four-digit Gregorian year range, including imports
 /// that predate this installation. Use local calendar days through today.
-final firstHistoryDay = DateTime(1);
+final DateTime firstHistoryDay = DateTime(1);
 
 bool selectableHistoryDay(DateTime day, DateTime today) =>
     !day.isBefore(firstHistoryDay) && !day.isAfter(today);
 
-/// Slashes keep each segment independent when editing an existing date.
-class HistoryDateFormatter extends TextInputFormatter {
-  const HistoryDateFormatter({required this.today, this.onInvalid});
+/// Formats numeric dates and ranges for history summaries and confirmation
+/// dialogs using the device's configured date order.
+class HistoryDateFormatter {
+  const HistoryDateFormatter._();
 
-  final DateTime today;
-  final ValueChanged<HistoryDateError>? onInvalid;
-
-  static const _labels = {'d': 'DD', 'M': 'MM', 'y': 'YYYY'};
-  static String get hint =>
-      deviceDateOrder.split('').map((f) => _labels[f]!).join('/');
+  static const Map<String, int> _fieldWidths = {'d': 2, 'M': 2, 'y': 4};
 
   static String summary(DateTimeRange range) => range.start == range.end
       ? format(range.start)
       : '${format(range.start)} – ${format(range.end)}';
 
   static String format(DateTime date) {
-    final fields = {'d': date.day, 'M': date.month, 'y': date.year};
+    final Map<String, int> fields = {
+      'd': date.day,
+      'M': date.month,
+      'y': date.year,
+    };
     return deviceDateOrder
         .split('')
         .map(
-          (field) =>
-              fields[field].toString().padLeft(_labels[field]!.length, '0'),
+          (String field) =>
+              fields[field].toString().padLeft(_fieldWidths[field]!, '0'),
         )
         .join('/');
   }
 
-  static Map<String, String> _parts(String text, String order) {
-    final segments = text.split('/');
-    return {
-      for (var i = 0; i < 3; i++)
-        order[i]: i < segments.length ? segments[i] : '',
-    };
-  }
-
-  static String reorder(String text, String previousOrder) {
-    if (text.isEmpty) return text;
-    final fields = _parts(text, previousOrder);
-    return deviceDateOrder.split('').map((f) => fields[f]!).join('/');
-  }
-
-  static DateTime? parse(String text) {
-    if (text.length != 10 || text.split('/').length != 3) return null;
-    final fields = _parts(text, deviceDateOrder);
-    for (final field in _labels.keys) {
-      if (fields[field]!.length != _labels[field]!.length ||
-          fields[field]!.contains(RegExp('[^0-9]'))) {
-        return null;
+  /// Compact label for the top Date filter chip (e.g. "Dec 23" or "Dec 16–24").
+  static String chipLabel(DateTimeRange range, Locale locale, {DateTime? now}) {
+    final DateTime localNow = (now ?? DateTime.now()).toLocal();
+    String? localeName;
+    try {
+      final String languageTag = locale.toLanguageTag();
+      if (DateFormat.localeExists(languageTag)) {
+        localeName = languageTag;
+      } else if (DateFormat.localeExists(locale.languageCode)) {
+        localeName = locale.languageCode;
       }
+    } catch (_) {
+      // intl date symbols may not be initialized in standalone tests; fall back
+      // to DateFormat's built-in default locale.
     }
-    final day = int.parse(fields['d']!);
-    final month = int.parse(fields['M']!);
-    final year = int.parse(fields['y']!);
-    if (year == 0 ||
-        month < 1 ||
-        month > 12 ||
-        day < 1 ||
-        day > DateUtils.getDaysInMonth(year, month)) {
-      return null;
-    }
-    return DateTime(year, month, day);
-  }
+    final DateTime start = range.start;
+    final DateTime end = range.end;
+    final DateFormat monthDay = DateFormat.MMMd(localeName);
+    final DateFormat yearMonthDay = DateFormat.yMMMd(localeName);
 
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    TextEditingValue reject(String key, [List<String> args = const []]) {
-      onInvalid?.call(HistoryDateError(key, args));
-      return oldValue;
+    if (start == end) {
+      return start.year == localNow.year
+          ? monthDay.format(start)
+          : yearMonthDay.format(start);
     }
-
-    final old = oldValue.text;
-    final raw = newValue.text;
-    if (raw.isEmpty) return TextEditingValue.empty;
-    if (raw == old) return newValue;
-    var text = raw.replaceAll(RegExp(r'[^0-9/]'), '');
-    int cursor = newValue.selection.isValid
-        ? newValue.selection.extentOffset.clamp(0, raw.length)
-        : raw.length;
-    cursor = raw.substring(0, cursor).replaceAll(RegExp(r'[^0-9/]'), '').length;
-    if (text.isEmpty) return reject('historyComplete');
-
-    // A backspace beside a separator erases the preceding digit. Forward
-    // delete erases the next digit. Preserve the separator if a year follows.
-    if (old.length == raw.length + 1 &&
-        cursor < old.length &&
-        old[cursor] == '/' &&
-        old.replaceRange(cursor, cursor + 1, '') == raw) {
-      final forward =
-          oldValue.selection.isCollapsed && oldValue.selection.start == cursor;
-      final index = forward ? cursor + 1 : cursor - 1;
-      if (index < 0 || index >= old.length || old[index] == '/') {
-        return oldValue.copyWith(
-          selection: TextSelection.collapsed(offset: cursor),
-        );
-      }
-      text = old.replaceRange(index, index + 1, '');
-      if (!forward && cursor == old.length - 1) {
-        text = text.substring(0, text.length - 1);
-      }
-      cursor = index;
-    } else if (oldValue.selection.isValid &&
-        !oldValue.selection.isCollapsed &&
-        old.replaceRange(
-              oldValue.selection.start,
-              oldValue.selection.end,
-              '',
-            ) ==
-            raw) {
-      final selection = oldValue.selection;
-      final slashes = selection.textInside(old).replaceAll(RegExp('[0-9]'), '');
-      text = old.replaceRange(selection.start, selection.end, slashes);
-      cursor = selection.start;
+    if (start.year == end.year && start.month == end.month) {
+      return start.year == localNow.year
+          ? '${monthDay.format(start)}–${end.day}'
+          : '${monthDay.format(start)}–${end.day}, ${start.year}';
     }
-    final order = deviceDateOrder;
-    final firstWidth = _labels[order[0]]!.length;
-    final secondWidth = _labels[order[1]]!.length;
-    if (!text.contains('/')) {
-      if (text.length > 8) return reject('historyComplete');
-      final secondBreak = firstWidth + secondWidth;
-      if (text.length >= secondBreak) {
-        text = text.replaceRange(secondBreak, secondBreak, '/');
-      }
-      if (text.length >= firstWidth) {
-        text = text.replaceRange(firstWidth, firstWidth, '/');
-      }
-      cursor +=
-          (cursor >= firstWidth ? 1 : 0) + (cursor >= secondBreak ? 1 : 0);
-    } else if (text.split('/').length == 2 &&
-        text.split('/').last.length == secondWidth &&
-        cursor == text.length &&
-        text.length > old.length) {
-      text += '/';
-      cursor++;
+    if (start.year == end.year) {
+      return start.year == localNow.year
+          ? '${monthDay.format(start)}–${monthDay.format(end)}'
+          : '${monthDay.format(start)}–${yearMonthDay.format(end)}';
     }
-    if (text.replaceAll('/', '').isEmpty) return TextEditingValue.empty;
-    if (text.split('/').length > 3) return reject('historyComplete');
-    final before = _parts(old, order);
-    final parts = _parts(text, order);
-    final d = parts['d']!;
-    final m = parts['M']!;
-    final y = parts['y']!;
-    if (d.length > 2 || m.length > 2 || y.length > 4) {
-      return reject('historyComplete');
-    }
-    // Deletion can leave an incomplete fragment (04 -> 4). It must not
-    // block editing a different field, even for a same-length replacement.
-    bool entering(String field) =>
-        before[field] != parts[field] &&
-        parts[field]!.length >= before[field]!.length;
-    final day = int.tryParse(d) ?? 0;
-    final month = int.tryParse(m) ?? 0;
-    if (d.length == 2 && (day == 0 || day > 31) ||
-        d.length == 1 && day > 3 && entering('d')) {
-      return reject('historyDayLimit');
-    }
-    if (m.length == 2 && (month == 0 || month > 12) ||
-        m.length == 1 && month > 1 && entering('M')) {
-      return reject('historyMonthLimit');
-    }
-    final year = y.length == 4 ? int.parse(y) : null;
-    if (d.length == 2 && m.length == 2) {
-      // Year 2000 permits 29 February until the actual year is known.
-      final max = DateUtils.getDaysInMonth(year ?? 2000, month);
-      if (day > max) {
-        if (month == 2 && day == 29) return reject('historyLeap', [y]);
-        return reject('historyMonthDays', [
-          '$month',
-          if (month == 2 && year != null) y,
-          '$max',
-        ]);
-      }
-    }
-    if (y.isNotEmpty && y.length < 4 && entering('y')) {
-      if (int.parse(y.padRight(4, '0')) > today.year) {
-        return reject('historyFuture');
-      }
-    }
-    final value = parse(text);
-    if (year == 0) {
-      return reject('historyEarliest');
-    }
-    if (value != null && value.isAfter(today) ||
-        year != null && year > today.year) {
-      return reject('historyFuture');
-    }
-    return TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: cursor.clamp(0, text.length)),
-    );
-  }
-}
-
-class HistoryDateError {
-  const HistoryDateError(this.key, [this.args = const []]);
-  final String key;
-  final List<String> args;
-
-  String message(BuildContext context, MaterialLocalizations locale) {
-    if (key == 'historyEarliest') {
-      return tr(key, args: [HistoryDateFormatter.format(firstHistoryDay)]);
-    }
-    if (key == 'historyMonthDays') {
-      final withYear = args.length == 3;
-      final month = DateTime(
-        withYear ? int.parse(args[1]) : 2000,
-        int.parse(args.first),
-      );
-      final language = Localizations.localeOf(context).languageCode;
-      final label = withYear
-          ? locale.formatMonthYear(month)
-          : DateFormat.MMMM(DateFormat.localeExists(language) ? language : 'en')
-                .format(month);
-      return tr(key, args: [label, args.last]);
-    }
-    if (key == 'historyComplete') {
-      return '${tr(key)} (${HistoryDateFormatter.hint})';
-    }
-    return tr(key, args: args);
+    return '${yearMonthDay.format(start)}–${yearMonthDay.format(end)}';
   }
 }
 
@@ -244,8 +85,7 @@ class HistoryDateError {
 bool historyDayInRange(DateTime day, DateTimeRange? range) =>
     range != null && !day.isBefore(range.start) && !day.isAfter(range.end);
 
-/// In range mode a second tap completes the selection, in either
-/// direction, even if the user paged to a different month in between.
+/// Builds an inclusive, order-independent date range between [anchor] and [day].
 DateTimeRange historySelection(DateTime? anchor, DateTime day) =>
     anchor != null && anchor.isBefore(day)
     ? DateTimeRange(start: anchor, end: day)
@@ -258,77 +98,56 @@ class HistoryCalendar extends StatefulWidget {
     required this.range,
     required this.reduceMotion,
     required this.onChanged,
-    this.onDraftChanged,
+    this.initiallyExpanded = true,
   });
 
   final Map<DateTime, int> counts;
   final DateTimeRange? range;
   final bool reduceMotion;
   final ValueChanged<DateTimeRange?> onChanged;
-  final ValueChanged<bool>? onDraftChanged;
+  final bool initiallyExpanded;
 
   @override
   State<HistoryCalendar> createState() => HistoryCalendarState();
 }
 
 class HistoryCalendarState extends State<HistoryCalendar>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
-  late final AnimationController _expansion;
-  late final CurvedAnimation _height;
+    with WidgetsBindingObserver {
+  static const double _cellHeight = 38;
+  static const double _pillHeight = 36;
+
+  final GlobalKey _gridKey = GlobalKey();
+
+  Timer? _midnightTimer;
+  late DateTime _today;
+  late DateTime _cursor;
+  late bool _expanded;
+  DateTime? _dragAnchor;
+  DateTime? _dragLastDay;
+  MaterialLocalizations? _locale;
+
   bool get _reduce =>
       widget.reduceMotion || MediaQuery.disableAnimationsOf(context);
 
-  Timer? _midnight;
-  late DateTime _today;
-
   void _refreshBounds() {
-    final now = DateTime.now();
+    final DateTime now = DateTime.now();
     _today = DateUtils.dateOnly(now);
-    _midnight?.cancel();
-    final tomorrow = DateTime(now.year, now.month, now.day + 1);
-    _midnight = Timer(tomorrow.difference(now), () {
+    _midnightTimer?.cancel();
+    final DateTime tomorrow = DateTime(now.year, now.month, now.day + 1);
+    _midnightTimer = Timer(tomorrow.difference(now), () {
       if (mounted) setState(_refreshBounds);
     });
-    if (_month.isAfter(_today)) _month = _today;
-    if (_month.isBefore(firstHistoryDay)) _month = firstHistoryDay;
+    if (_cursor.isAfter(_today)) _cursor = _today;
+    if (_cursor.isBefore(firstHistoryDay)) _cursor = firstHistoryDay;
   }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) setState(_refreshBounds);
-  }
-
-  final _start = TextEditingController();
-  final _end = TextEditingController();
-  final _endFocus = FocusNode();
-  late DateTime _month;
-  DateTime? _anchor;
-  bool _expanded = false;
-  bool _rangeMode = false;
-  bool _editing = false;
-  HistoryDateError? _error;
-  TextEditingController? _invalidField;
-  final _startFocus = FocusNode();
-  MaterialLocalizations? _locale;
-  String? _order;
 
   @override
   void initState() {
     super.initState();
-    _expansion = AnimationController(
-      vsync: this,
-      duration: kM3eGroupExpandDuration,
-      reverseDuration: kM3eGroupCollapseDuration,
-    );
-    _height = CurvedAnimation(
-      parent: _expansion,
-      curve: kM3eGroupTransitionCurve,
-    );
-    _startFocus.addListener(_focusChanged);
-    _endFocus.addListener(_focusChanged);
-    _rangeMode = widget.range?.start != widget.range?.end;
-    _month =
-        widget.range?.start ?? widget.counts.keys.firstOrNull ?? DateTime.now();
+    _expanded = widget.initiallyExpanded;
+    final DateTime initial =
+        widget.range?.end ?? widget.counts.keys.firstOrNull ?? DateTime.now();
+    _cursor = DateUtils.dateOnly(initial);
     WidgetsBinding.instance.addObserver(this);
     _refreshBounds();
   }
@@ -338,657 +157,622 @@ class HistoryCalendarState extends State<HistoryCalendar>
     super.didChangeDependencies();
     watchDeviceDateOrder(context);
     _locale = MaterialLocalizations.of(context);
-    final previous = _order;
-    _order = deviceDateOrder;
-    if (previous == null) {
-      _syncFields(widget.range);
-    } else if (previous != _order) {
-      for (final controller in [_start, _end]) {
-        controller.text = HistoryDateFormatter.reorder(
-          controller.text,
-          previous,
-        );
-      }
-      _error = null;
-    }
   }
 
   @override
-  void didUpdateWidget(HistoryCalendar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.range != oldWidget.range && !_editing) {
-      if (widget.range == null) _anchor = null;
-      _syncFields(widget.range);
-    }
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) setState(_refreshBounds);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _midnight?.cancel();
-    _height.dispose();
-    _expansion.dispose();
-    _startFocus.dispose();
-    _start.dispose();
-    _end.dispose();
-    _endFocus.dispose();
+    _midnightTimer?.cancel();
     super.dispose();
   }
 
-  void _syncFields(DateTimeRange? range) {
-    _start.text = range == null ? '' : HistoryDateFormatter.format(range.start);
-    _end.text = !_rangeMode || range == null || _anchor != null
-        ? ''
-        : HistoryDateFormatter.format(range.end);
-    _error = null;
-    _invalidField = null;
-    _editing = false;
+  /// Collapses the month grid to the compact 7-day week strip.
+  void collapse() {
+    if (!_expanded || !mounted) return;
+    setState(() => _expanded = false);
   }
 
-  void _select(DateTimeRange? range, {DateTime? anchor}) {
-    FocusScope.of(context).unfocus();
+  void _toggleExpanded() {
     setState(() {
-      _anchor = anchor;
-      _syncFields(range);
-    });
-    widget.onDraftChanged?.call(anchor != null);
-    widget.onChanged(range);
-  }
-
-  void _showError(TextEditingController controller, HistoryDateError error) {
-    // A formatter rejection returns the previous value. Only onChanged
-    // may start a draft, otherwise a valid applied filter would disappear.
-    setState(() {
-      _error = error;
-      _invalidField = controller;
-    });
-  }
-
-  void _validatePartial(TextEditingController controller) {
-    final value = controller.text;
-    if (value.isEmpty || HistoryDateFormatter.parse(value) != null) return;
-    final parts = HistoryDateFormatter._parts(value, deviceDateOrder);
-    final needsYear =
-        parts['d']!.length == 2 &&
-        parts['M']!.length == 2 &&
-        parts['y']!.length < 4;
-    _showError(
-      controller,
-      HistoryDateError(needsYear ? 'historyYear' : 'historyComplete'),
-    );
-  }
-
-  void _focusChanged() {
-    if (!mounted) return;
-    if (!_editing &&
-        _invalidField != null &&
-        !(_invalidField == _start ? _startFocus : _endFocus).hasFocus) {
-      _error = null;
-      _invalidField = null;
-    }
-    if (_editing && _error == null) {
-      if (!_startFocus.hasFocus) _validatePartial(_start);
-      if (_rangeMode && !_endFocus.hasFocus) _validatePartial(_end);
-    }
-    setState(() {});
-  }
-
-  bool get _canApply {
-    if (_error != null) return false;
-    final start = HistoryDateFormatter.parse(_start.text);
-    final end = _rangeMode ? HistoryDateFormatter.parse(_end.text) : start;
-    return start != null &&
-        end != null &&
-        selectableHistoryDay(start, _today) &&
-        selectableHistoryDay(end, _today) &&
-        !end.isBefore(start);
-  }
-
-  void _submit() {
-    final start = HistoryDateFormatter.parse(_start.text);
-    final end = _rangeMode ? HistoryDateFormatter.parse(_end.text) : start;
-    if (start == null || end == null) {
-      final field = start == null ? _start : _end;
-      if (field.text.isEmpty) {
-        _showError(field, const HistoryDateError('historyComplete'));
-      } else {
-        _validatePartial(field);
+      if (_expanded && widget.range != null) {
+        final DateTime rangeEnd = widget.range!.end;
+        if (DateUtils.isSameMonth(rangeEnd, _cursor)) {
+          _cursor = rangeEnd;
+        }
       }
-      return;
-    }
-    if (end.isBefore(start)) {
-      _showError(_end, const HistoryDateError('historyEndOrder'));
-      return;
-    }
-    if (!_canApply) return;
-    _month = start;
-    _select(DateTimeRange(start: start, end: end));
+      _expanded = !_expanded;
+    });
   }
 
-  Widget _field(TextEditingController controller, String label) {
-    final from = _rangeMode && controller == _start;
-    final invalid = _error != null && _invalidField == controller;
-    final theme = Theme.of(context);
-    final decoration = appPageOutlinedInputDecoration(
-      context,
-      labelText: label,
-      hintText: HistoryDateFormatter.hint,
-      isDense: true,
-      showOutline: invalid,
-    );
-    return TextField(
-      controller: controller,
-      focusNode: controller == _end ? _endFocus : _startFocus,
-      keyboardType: TextInputType.number,
-      inputFormatters: [
-        HistoryDateFormatter(
-          today: _today,
-          onInvalid: (error) => _showError(controller, error),
-        ),
-      ],
-      textDirection: TextDirection.ltr,
-      onTapOutside: (_) => FocusScope.of(context).unfocus(),
-      textInputAction: from ? TextInputAction.next : TextInputAction.done,
-      style: theme.textTheme.bodyMedium,
-      decoration: decoration.copyWith(
-        floatingLabelBehavior: FloatingLabelBehavior.always,
-        floatingLabelStyle: invalid
-            ? TextStyle(color: theme.colorScheme.error)
-            : null,
-        enabledBorder: invalid ? decoration.errorBorder : null,
-        focusedBorder: invalid ? decoration.focusedErrorBorder : null,
-      ),
-      onChanged: (value) {
-        setState(() {
-          _editing = true;
-          _error = null;
-          _anchor = null;
-        });
-        if (_start.text.isEmpty && _end.text.isEmpty) {
-          _editing = false;
-          widget.onDraftChanged?.call(false);
-          widget.onChanged(null);
-          return;
-        }
-        widget.onDraftChanged?.call(true);
-        final date = HistoryDateFormatter.parse(value);
-        if (date == null) return;
-        if (from && _end.text.isEmpty) {
-          _month = date;
-          _anchor = date;
-          _endFocus.requestFocus();
-          return;
-        }
-        if (!_rangeMode ||
-            (_start.text.length == 10 && _end.text.length == 10)) {
-          _submit();
-        }
-      },
-      onSubmitted: (_) {
-        if (_error != null) return;
-        if (from && _end.text.isEmpty) {
-          _validatePartial(_start);
-        } else {
-          _submit();
-        }
-      },
-    );
+  DateTime _weekStartFor(DateTime date, int firstDayOfWeekIndex) {
+    final int offset = (date.weekday % 7 - firstDayOfWeekIndex + 7) % 7;
+    return DateTime(date.year, date.month, date.day - offset);
   }
 
-  Widget _feedback(ThemeData theme, MaterialLocalizations locale, bool reduce) {
-    final error = _error;
-    final visible = error != null || _startFocus.hasFocus || _endFocus.hasFocus;
-    final color = error == null
-        ? theme.colorScheme.onSurfaceVariant
-        : theme.colorScheme.error;
-    return AnimatedSize(
-      duration: reduce ? Duration.zero : kM3eGroupExpandDuration,
-      curve: kM3eGroupTransitionCurve,
-      alignment: AlignmentDirectional.topStart,
-      child: !visible
-          ? const SizedBox(width: double.infinity)
-          : Semantics(
-              liveRegion: error != null,
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(
-                  top: 8,
-                  start: 8,
-                  end: 8,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      error == null
-                          ? Icons.info_outline_rounded
-                          : Icons.error_outline_rounded,
-                      color: color,
-                      size: 16,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        error?.message(context, locale) ??
-                            '${HistoryDateFormatter.hint} · ${tr("updateHistoryToday")} ${HistoryDateFormatter.format(_today)}',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: color,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+  List<List<DateTime?>> _buildRows(
+    MaterialLocalizations locale,
+    int firstDayOfWeekIndex,
+  ) {
+    if (!_expanded) {
+      final DateTime weekStart = _weekStartFor(_cursor, firstDayOfWeekIndex);
+      return <List<DateTime?>>[
+        <DateTime?>[
+          for (int dayOffset = 0; dayOffset < 7; dayOffset++)
+            DateTime(
+              weekStart.year,
+              weekStart.month,
+              weekStart.day + dayOffset,
             ),
+        ],
+      ];
+    }
+
+    final int firstOfMonthWeekday =
+        DateTime(_cursor.year, _cursor.month).weekday % 7;
+    final int firstOffset = (firstOfMonthWeekday - firstDayOfWeekIndex + 7) % 7;
+    final int daysInMonth = DateUtils.getDaysInMonth(
+      _cursor.year,
+      _cursor.month,
     );
+    return <List<DateTime?>>[
+      for (
+        int weekStartDay = 1 - firstOffset;
+        weekStartDay <= daysInMonth;
+        weekStartDay += 7
+      )
+        <DateTime?>[
+          for (
+            int dayNumber = weekStartDay;
+            dayNumber < weekStartDay + 7;
+            dayNumber++
+          )
+            dayNumber < 1 || dayNumber > daysInMonth
+                ? null
+                : DateTime(_cursor.year, _cursor.month, dayNumber),
+        ],
+    ];
+  }
+
+  bool _canStepBackward(int firstDayOfWeekIndex) {
+    if (_expanded) {
+      return !DateUtils.isSameMonth(_cursor, firstHistoryDay);
+    }
+    final DateTime weekStart = _weekStartFor(_cursor, firstDayOfWeekIndex);
+    return weekStart.isAfter(firstHistoryDay);
+  }
+
+  bool _canStepForward(int firstDayOfWeekIndex) {
+    if (_expanded) {
+      return !DateUtils.isSameMonth(_cursor, _today);
+    }
+    final DateTime weekStart = _weekStartFor(_cursor, firstDayOfWeekIndex);
+    final DateTime weekEnd = DateTime(
+      weekStart.year,
+      weekStart.month,
+      weekStart.day + 6,
+    );
+    return weekEnd.isBefore(_today);
+  }
+
+  void _stepPeriod(int delta) {
+    if (_expanded) {
+      final DateTime targetMonth = DateUtils.addMonthsToMonthDate(
+        _cursor,
+        delta,
+      );
+      final DateTime earliestMonth = DateTime(
+        firstHistoryDay.year,
+        firstHistoryDay.month,
+      );
+      if (targetMonth.isAfter(_today) || targetMonth.isBefore(earliestMonth)) {
+        return;
+      }
+      setState(() {
+        _cursor = DateUtils.isSameMonth(targetMonth, _today)
+            ? _today
+            : targetMonth;
+      });
+      return;
+    }
+
+    DateTime targetWeekDay = DateTime(
+      _cursor.year,
+      _cursor.month,
+      _cursor.day + (delta * 7),
+    );
+    if (targetWeekDay.isAfter(_today)) targetWeekDay = _today;
+    if (targetWeekDay.isBefore(firstHistoryDay)) {
+      targetWeekDay = firstHistoryDay;
+    }
+    if (targetWeekDay == _cursor) return;
+    setState(() => _cursor = targetWeekDay);
+  }
+
+  DateTime? _dayAt(
+    Offset localPosition,
+    List<List<DateTime?>> rows,
+    TextDirection textDirection,
+  ) {
+    final RenderBox? gridBox =
+        _gridKey.currentContext?.findRenderObject() as RenderBox?;
+    if (gridBox == null || rows.isEmpty) return null;
+    final Size gridSize = gridBox.size;
+    if (gridSize.width <= 0 ||
+        gridSize.height <= 0 ||
+        localPosition.dx < 0 ||
+        localPosition.dx >= gridSize.width ||
+        localPosition.dy < 0 ||
+        localPosition.dy >= gridSize.height) {
+      return null;
+    }
+    final int rawColumn = (localPosition.dx / (gridSize.width / 7))
+        .floor()
+        .clamp(0, 6);
+    final int column = textDirection == TextDirection.rtl
+        ? 6 - rawColumn
+        : rawColumn;
+    final int row = (localPosition.dy / (gridSize.height / rows.length))
+        .floor()
+        .clamp(0, rows.length - 1);
+    final DateTime? candidate = rows[row][column];
+    if (candidate == null || !selectableHistoryDay(candidate, _today)) {
+      return null;
+    }
+    return candidate;
+  }
+
+  void _selectSingleDay(DateTime day) {
+    if (!selectableHistoryDay(day, _today)) return;
+    _cursor = day;
+    widget.onChanged(DateTimeRange(start: day, end: day));
+  }
+
+  void _onDragDown(
+    DragDownDetails details,
+    List<List<DateTime?>> rows,
+    TextDirection textDirection,
+  ) {
+    _dragAnchor = _dayAt(details.localPosition, rows, textDirection);
+    _dragLastDay = _dragAnchor;
+  }
+
+  void _onDragStart(
+    DragStartDetails details,
+    List<List<DateTime?>> rows,
+    TextDirection textDirection,
+  ) {
+    final DateTime? hovered = _dayAt(
+      details.localPosition,
+      rows,
+      textDirection,
+    );
+    _dragAnchor ??= hovered;
+    final DateTime? anchor = _dragAnchor;
+    if (anchor == null) return;
+    final DateTime target = hovered ?? anchor;
+    if (target != _dragLastDay) {
+      _dragLastDay = target;
+      hapticSelection();
+    }
+    _cursor = target;
+    widget.onChanged(historySelection(anchor, target));
+  }
+
+  void _onDragUpdate(
+    DragUpdateDetails details,
+    List<List<DateTime?>> rows,
+    TextDirection textDirection,
+  ) {
+    final DateTime? anchor = _dragAnchor;
+    if (anchor == null) return;
+    final DateTime? hovered = _dayAt(
+      details.localPosition,
+      rows,
+      textDirection,
+    );
+    if (hovered == null || hovered == _dragLastDay) return;
+    _dragLastDay = hovered;
+    _cursor = hovered;
+    hapticSelection();
+    widget.onChanged(historySelection(anchor, hovered));
+  }
+
+  void _onDragEnd(DragEndDetails _) {
+    _dragAnchor = null;
+    _dragLastDay = null;
   }
 
   @override
   Widget build(BuildContext context) {
-    final locale = _locale!;
-    final theme = Theme.of(context);
-    final reduce = _reduce;
-    final duration = reduce
+    final MaterialLocalizations locale = _locale!;
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final TextDirection textDirection = Directionality.of(context);
+    final bool reduce = _reduce;
+    final Duration duration = reduce
         ? Duration.zero
         : _expanded
         ? kM3eGroupExpandDuration
         : kM3eGroupCollapseDuration;
-    final range = widget.range;
-    final dayLabel = tr('historySingleDate');
-    final rangeLabel = tr('historyDateRange');
-    final summary = range == null
-        ? tr('historyChooseDate')
-        : HistoryDateFormatter.summary(range);
-    final expandButton = IconButton(
-      tooltip: _expanded
-          ? locale.expandedIconTapHint
-          : locale.collapsedIconTapHint,
-      icon: AnimatedRotation(
-        turns: _expanded ? 0.5 : 0,
-        duration: duration,
-        curve: kM3eGroupTransitionCurve,
-        child: const Icon(Icons.expand_more_rounded),
+    final int firstWeekdayIndex =
+        deviceFirstDayOfWeek ?? locale.firstDayOfWeekIndex;
+    final List<List<DateTime?>> rows = _buildRows(locale, firstWeekdayIndex);
+
+    final Widget dateGrid = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragDown: (DragDownDetails details) =>
+          _onDragDown(details, rows, textDirection),
+      onHorizontalDragStart: (DragStartDetails details) =>
+          _onDragStart(details, rows, textDirection),
+      onHorizontalDragUpdate: (DragUpdateDetails details) =>
+          _onDragUpdate(details, rows, textDirection),
+      onHorizontalDragEnd: _onDragEnd,
+      onVerticalDragDown: _expanded
+          ? (DragDownDetails details) =>
+                _onDragDown(details, rows, textDirection)
+          : null,
+      onVerticalDragStart: _expanded
+          ? (DragStartDetails details) =>
+                _onDragStart(details, rows, textDirection)
+          : null,
+      onVerticalDragUpdate: _expanded
+          ? (DragUpdateDetails details) =>
+                _onDragUpdate(details, rows, textDirection)
+          : null,
+      onVerticalDragEnd: _expanded ? _onDragEnd : null,
+      child: Table(
+        key: _gridKey,
+        children: <TableRow>[
+          for (final List<DateTime?> weekRow in rows)
+            TableRow(
+              children: <Widget>[
+                for (int columnIndex = 0; columnIndex < 7; columnIndex++)
+                  if (weekRow[columnIndex] == null)
+                    const SizedBox(height: _cellHeight)
+                  else
+                    _buildDayCell(
+                      weekRow[columnIndex]!,
+                      columnIndex,
+                      theme,
+                      scheme,
+                      locale,
+                    ),
+              ],
+            ),
+        ],
       ),
-      onPressed: _toggle,
     );
+
     return Padding(
-      padding: const EdgeInsets.all(kM3eSettingsCardTrailingInset),
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
       child: Column(
-        children: [
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
           Row(
-            children: [
-              Expanded(
-                child: !_expanded
-                    ? InkWell(
-                        onTap: _toggle,
-                        child: Padding(
-                          padding: const EdgeInsetsDirectional.only(start: 8),
-                          child: Row(
-                            children: [
-                              Icon(
-                                _rangeMode
-                                    ? Icons.date_range_rounded
-                                    : Icons.calendar_month_rounded,
-                                color: theme.colorScheme.primary,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  summary,
-                                  style: theme.textTheme.titleSmall,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : AppSegmentedButton<bool>(
-                        selected: {_rangeMode},
-                        style: const ButtonStyle(
-                          padding: WidgetStatePropertyAll(
-                            EdgeInsets.symmetric(vertical: 14, horizontal: 4),
-                          ),
-                        ),
-                        segments: [
-                          ButtonSegment(
-                            value: false,
-                            label: Text(dayLabel, textAlign: TextAlign.center),
-                          ),
-                          ButtonSegment(
-                            value: true,
-                            label: Text(
-                              rangeLabel,
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ],
-                        onSelectionChanged: (modes) {
-                          if (_rangeMode == modes.single) return;
-                          _rangeMode = modes.single;
-                          _select(null);
-                        },
-                      ),
+            children: <Widget>[
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                iconSize: 20,
+                tooltip: locale.previousMonthTooltip,
+                onPressed: _canStepBackward(firstWeekdayIndex)
+                    ? () => _stepPeriod(-1)
+                    : null,
+                icon: const Icon(Icons.chevron_left_rounded),
               ),
-              if (!_expanded && range != null)
-                IconButton(
-                  tooltip: locale.clearButtonTooltip,
-                  icon: const Icon(Icons.clear_rounded),
-                  onPressed: () => _select(null),
-                ),
-              expandButton,
-            ],
-          ),
-          SizeTransition(
-            sizeFactor: _height,
-            alignment: Alignment.topCenter,
-            child: !_expanded && _expansion.isDismissed
-                ? const SizedBox(width: double.infinity)
-                : IgnorePointer(
-                    ignoring: !_expanded,
-                    child: Column(
-                      children: [
-                        const SizedBox(height: 16),
-                        LayoutBuilder(
-                          builder: (context, constraints) {
-                            final start = _field(
-                              _start,
-                              _rangeMode
-                                  ? locale.dateRangeStartLabel
-                                  : locale.dateInputLabel,
-                            );
-                            final end = _field(_end, locale.dateRangeEndLabel);
-                            final stack =
-                                constraints.maxWidth <
-                                kMinInteractiveDimension +
-                                    MediaQuery.textScalerOf(context).scale(232);
-                            return Row(
-                              children: [
-                                Expanded(
-                                  child: !_rangeMode
-                                      ? start
-                                      : stack
-                                      ? Column(
-                                          spacing: 8,
-                                          children: [start, end],
-                                        )
-                                      : Row(
-                                          spacing: 8,
-                                          children: [
-                                            Expanded(child: start),
-                                            Expanded(child: end),
-                                          ],
-                                        ),
-                                ),
-                                if (_editing ||
-                                    (range == null &&
-                                        (_startFocus.hasFocus ||
-                                            _endFocus.hasFocus)))
-                                  IconButton(
-                                    tooltip: locale.okButtonLabel,
-                                    icon: const Icon(Icons.check_rounded),
-                                    onPressed: _canApply ? _submit : null,
-                                  )
-                                else if (range != null)
-                                  IconButton(
-                                    tooltip: locale.clearButtonTooltip,
-                                    icon: const Icon(Icons.clear_rounded),
-                                    onPressed: () => _select(null),
-                                  ),
-                              ],
-                            );
-                          },
-                        ),
-                        _feedback(theme, locale, reduce),
-                        _calendar(locale),
-                      ],
+              Flexible(
+                child: Semantics(
+                  liveRegion: true,
+                  header: true,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text(
+                      locale.formatMonthYear(_cursor),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                iconSize: 20,
+                tooltip: locale.nextMonthTooltip,
+                onPressed: _canStepForward(firstWeekdayIndex)
+                    ? () => _stepPeriod(1)
+                    : null,
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+              const Spacer(),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                iconSize: 20,
+                tooltip: _expanded
+                    ? locale.expandedIconTapHint
+                    : locale.collapsedIconTapHint,
+                icon: AnimatedRotation(
+                  turns: _expanded ? 0.5 : 0,
+                  duration: duration,
+                  curve: kM3eGroupTransitionCurve,
+                  child: const Icon(Icons.expand_more_rounded),
+                ),
+                onPressed: _toggleExpanded,
+              ),
+            ],
+          ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Table(
+                children: <TableRow>[
+                  TableRow(
+                    children: <Widget>[
+                      for (
+                        int weekdayOffset = 0;
+                        weekdayOffset < 7;
+                        weekdayOffset++
+                      )
+                        Center(
+                          child: Text(
+                            locale.narrowWeekdays[(firstWeekdayIndex +
+                                    weekdayOffset) %
+                                7],
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          if (reduce)
+            dateGrid
+          else
+            AnimatedSize(
+              duration: duration,
+              curve: kM3eGroupTransitionCurve,
+              alignment: Alignment.topCenter,
+              child: dateGrid,
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              tr('historyCalendarHint'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 11,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.78),
+              ),
+              textAlign: TextAlign.center,
+            ),
           ),
         ],
       ),
     );
   }
 
-  void _toggle() {
-    if (_expanded) {
-      unawaited(collapse());
-      return;
-    }
-    FocusScope.of(context).unfocus();
-    setState(() => _expanded = true);
-    if (_reduce) {
-      _expansion.value = 1;
-    } else {
-      unawaited(_expansion.forward());
-    }
-  }
-
-  /// Finish closing before the parent deletes the selected rows.
-  Future<void> collapse() async {
-    if (!_expanded) return;
-    FocusScope.of(context).unfocus();
-    if (_anchor != null || _editing) _select(null);
-    _error = null;
-    _invalidField = null;
-    setState(() => _expanded = false);
-    if (_reduce) {
-      _expansion.value = 0;
-    } else {
-      try {
-        await _expansion.reverse().orCancel;
-      } on TickerCanceled {
-        return;
-      }
-    }
-    if (mounted) setState(() {});
-  }
-
-  void _moveMonth(int delta) {
-    final target = DateUtils.addMonthsToMonthDate(_month, delta);
-    if (target.isAfter(_today) ||
-        target.isBefore(
-          DateTime(firstHistoryDay.year, firstHistoryDay.month),
-        )) {
-      return;
-    }
-    setState(() => _month = target);
-  }
-
-  Widget _calendar(MaterialLocalizations locale) {
-    final first = DateUtils.firstDayOffset(_month.year, _month.month, locale);
-    final days = DateUtils.getDaysInMonth(_month.year, _month.month);
-    final theme = Theme.of(context);
-    final today = _today;
-    final start = locale.firstDayOfWeekIndex;
-    return Column(
-      children: [
-        Row(
-          children: [
-            IconButton(
-              tooltip: locale.previousMonthTooltip,
-              onPressed: DateUtils.isSameMonth(_month, firstHistoryDay)
-                  ? null
-                  : () => _moveMonth(-1),
-              icon: const Icon(Icons.chevron_left_rounded),
-            ),
-            Expanded(
-              child: Semantics(
-                liveRegion: true,
-                header: true,
-                child: Text(
-                  locale.formatMonthYear(_month),
-                  style: theme.textTheme.titleMedium,
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ),
-            IconButton(
-              tooltip: locale.nextMonthTooltip,
-              onPressed: DateUtils.isSameMonth(_month, today)
-                  ? null
-                  : () => _moveMonth(1),
-              icon: const Icon(Icons.chevron_right_rounded),
-            ),
-          ],
-        ),
-        Table(
-          children: [
-            TableRow(
-              children: [
-                for (int i = 0; i < 7; i++)
-                  Center(
-                    child: Text(
-                      locale.narrowWeekdays[(start + i) % 7],
-                      style: theme.textTheme.labelMedium,
-                    ),
-                  ),
-              ],
-            ),
-            for (int week = 1 - first; week <= days; week += 7)
-              TableRow(
-                children: [
-                  for (int day = week; day < week + 7; day++)
-                    if (day < 1 || day > days)
-                      const SizedBox.shrink()
-                    else
-                      _day(DateTime(_month.year, _month.month, day), today),
-                ],
-              ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _day(DateTime day, DateTime today) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final locale = _locale!;
-    final range = widget.range;
-    final enabled = selectableHistoryDay(day, today);
-    final selected = enabled && historyDayInRange(day, range);
-    final edge = enabled && (day == range?.start || day == range?.end);
-    final count = enabled ? widget.counts[day] : null;
-    final label = locale.formatFullDate(day);
-    final number = count == null ? null : locale.formatDecimal(count);
-    final color = !enabled
+  Widget _buildDayCell(
+    DateTime day,
+    int columnIndex,
+    ThemeData theme,
+    ColorScheme scheme,
+    MaterialLocalizations locale,
+  ) {
+    final DateTimeRange? range = widget.range;
+    final bool enabled = selectableHistoryDay(day, _today);
+    final bool selected = enabled && historyDayInRange(day, range);
+    final bool isMultiDayRange =
+        selected && range != null && range.start != range.end;
+    final bool isEdge = enabled && (day == range?.start || day == range?.end);
+    final bool isToday = day == _today;
+    final int? count = enabled ? widget.counts[day] : null;
+    final String? countText = count == null
+        ? null
+        : locale.formatDecimal(count);
+    final String semanticLabel = locale.formatFullDate(day);
+    final Color dayTextColor = !enabled
         ? theme.disabledColor
-        : edge
+        : isEdge
         ? scheme.onPrimary
         : selected
         ? scheme.onSecondaryContainer
-        : day == today
+        : isToday
         ? scheme.primary
         : scheme.onSurface;
+    final Color badgeTextColor = isEdge
+        ? scheme.onPrimary.withValues(alpha: 0.9)
+        : selected
+        ? scheme.onSecondaryContainer.withValues(alpha: 0.85)
+        : scheme.onSurfaceVariant;
+    final Color badgeBackgroundColor = isEdge
+        ? scheme.onPrimary.withValues(alpha: 0.18)
+        : selected
+        ? scheme.onSecondaryContainer.withValues(alpha: 0.12)
+        : scheme.surfaceContainerHighest.withValues(alpha: 0.85);
+
+    final BorderRadius pillBorderRadius = BorderRadius.circular(12);
+
     return Semantics(
       button: true,
       enabled: enabled,
       selected: selected,
-      label: number == null ? label : '$label, $number',
+      label: countText == null ? semanticLabel : '$semanticLabel, $countText',
       excludeSemantics: true,
-      onTap: enabled ? () => _pick(day) : null,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: enabled ? () => _pick(day) : null,
-          customBorder: const StadiumBorder(),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minHeight: kMinInteractiveDimension,
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    // Fill the table cell so the selection band joins adjacent dates.
-                    const SizedBox(width: double.infinity),
-                    if (selected && range != null && range.start != range.end)
-                      Positioned.fill(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: ColoredBox(
-                                color: day == range.start
-                                    ? Colors.transparent
-                                    : scheme.secondaryContainer,
-                              ),
-                            ),
-                            Expanded(
-                              child: ColoredBox(
-                                color: day == range.end
-                                    ? Colors.transparent
-                                    : scheme.secondaryContainer,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Container(
-                        alignment: Alignment.center,
-                        width: 34,
-                        height: 34,
-                        decoration: ShapeDecoration(
-                          color: edge ? scheme.primary : Colors.transparent,
-                          shape: CircleBorder(
-                            side: day == today && !edge
-                                ? BorderSide(color: scheme.primary)
-                                : BorderSide.none,
-                          ),
-                        ),
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            locale.formatDecimal(day.day),
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: color,
-                              fontWeight: edge || day == today
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                            ),
+      onTap: enabled ? () => _selectSingleDay(day) : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? () => _selectSingleDay(day) : null,
+        child: SizedBox(
+          height: _cellHeight,
+          child: Stack(
+            alignment: Alignment.center,
+            children: <Widget>[
+              const SizedBox(width: double.infinity, height: _cellHeight),
+              if (isMultiDayRange)
+                Positioned.fill(
+                  top: (_cellHeight - _pillHeight) / 2,
+                  bottom: (_cellHeight - _pillHeight) / 2,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Expanded(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: day == range.start
+                                ? Colors.transparent
+                                : scheme.secondaryContainer,
+                            borderRadius: columnIndex == 0
+                                ? const BorderRadiusDirectional.horizontal(
+                                    start: Radius.circular(10),
+                                  )
+                                : BorderRadius.zero,
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                      Expanded(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: day == range.end
+                                ? Colors.transparent
+                                : scheme.secondaryContainer,
+                            borderRadius: columnIndex == 6
+                                ? const BorderRadiusDirectional.horizontal(
+                                    end: Radius.circular(10),
+                                  )
+                                : BorderRadius.zero,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                // Reserve the badge slot so clearing history never shifts the grid.
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Visibility(
-                    visible: number != null,
-                    maintainSize: true,
-                    maintainState: true,
-                    maintainAnimation: true,
-                    child: Badge(
-                      backgroundColor: edge
-                          ? scheme.primary
-                          : scheme.tertiaryContainer,
-                      textColor: edge
-                          ? scheme.onPrimary
-                          : scheme.onTertiaryContainer,
-                      label: Text(number ?? ''),
+              Material(
+                type: MaterialType.transparency,
+                child: Ink(
+                  width: 36,
+                  height: _pillHeight,
+                  decoration: ShapeDecoration(
+                    color: isEdge ? scheme.primary : Colors.transparent,
+                    shape: _SmoothDateHighlightBorder(
+                      borderRadius: pillBorderRadius,
+                      side: isToday && !isEdge
+                          ? BorderSide(color: scheme.primary)
+                          : BorderSide.none,
+                    ),
+                  ),
+                  child: InkWell(
+                    onTap: enabled ? () => _selectSingleDay(day) : null,
+                    customBorder: RoundedSuperellipseBorder(
+                      borderRadius: pillBorderRadius,
+                    ),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              locale.formatDecimal(day.day),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontSize: 13,
+                                height: 1.0,
+                                color: dayTextColor,
+                                fontWeight: isEdge || isToday
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (countText != null)
+                          Positioned(
+                            bottom: 1,
+                            left: 2,
+                            right: 2,
+                            child: Center(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 3.5,
+                                    vertical: 0.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: badgeBackgroundColor,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    countText,
+                                    style: TextStyle(
+                                      fontSize: 8.5,
+                                      height: 1.0,
+                                      fontWeight: FontWeight.w600,
+                                      color: badgeTextColor,
+                                      fontFeatures: const <FontFeature>[
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 4),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
+}
 
-  void _pick(DateTime day) {
-    if (!selectableHistoryDay(day, _today)) return;
-    _select(
-      historySelection(_rangeMode ? _anchor : null, day),
-      anchor: _rangeMode && _anchor == null ? day : null,
+class _SmoothDateHighlightBorder extends RoundedSuperellipseBorder {
+  const _SmoothDateHighlightBorder({required super.borderRadius, super.side});
+
+  @override
+  void paintInterior(
+    Canvas canvas,
+    Rect rect,
+    Paint paint, {
+    TextDirection? textDirection,
+  }) {
+    // Blend the superellipse edge on Impeller to avoid jagged corners (matches
+    // the FAB fix in ui_widgets.dart).
+    super.paintInterior(
+      canvas,
+      rect,
+      Paint()
+        ..color = paint.color
+        ..isAntiAlias = true
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.35),
+      textDirection: textDirection,
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {
+    if (side.style == BorderStyle.none) return;
+    final Paint strokePaint = side.toPaint()
+      ..isAntiAlias = true
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.35);
+    canvas.drawPath(
+      getOuterPath(rect.deflate(side.width / 2), textDirection: textDirection),
+      strokePaint,
     );
   }
 }

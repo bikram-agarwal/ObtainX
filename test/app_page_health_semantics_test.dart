@@ -13,6 +13,7 @@ import 'package:obtainium/pages/app.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -37,6 +38,18 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   dynamic noSuchMethod(Invocation invocation) {
     return super.noSuchMethod(invocation);
   }
+}
+
+class _EmptyUpdateHistory extends UpdateHistoryProvider {
+  @override
+  Future<List<UpdateHistoryEntry>> getEntries({
+    String? query,
+    String? packageId,
+    String? listingKey,
+    UpdateHistoryTrigger? trigger,
+    UpdateHistoryEventType? eventType,
+    int? limit,
+  }) async => const <UpdateHistoryEntry>[];
 }
 
 class _SigningInfo extends SigningInfo {
@@ -128,6 +141,9 @@ void main() {
         providers: [
           ChangeNotifierProvider<AppsProvider>.value(value: provider),
           ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+          ChangeNotifierProvider<UpdateHistoryProvider>(
+            create: (_) => _EmptyUpdateHistory(),
+          ),
         ],
         // The app theme, so the page's snackbars float as they do in the app.
         child: MaterialApp(
@@ -265,17 +281,24 @@ void main() {
       );
       await settle(tester);
 
-      final Finder copyNode = find.bySemanticsLabel(tr('copyToClipboard'));
-      expect(copyNode, findsOneWidget);
+      final Finder copyTooltip = find.byWidgetPredicate(
+        (Widget widget) =>
+            widget is Tooltip && widget.message == tr('copyToClipboard'),
+      );
+      expect(copyTooltip, findsOneWidget);
+      final Finder copyButton = find.descendant(
+        of: copyTooltip,
+        matching: find.byType(InkWell),
+      );
       final SemanticsData data = tester
-          .getSemantics(copyNode)
+          .getSemantics(copyButton)
           .getSemanticsData();
-      expect(data.label, tr('copyToClipboard'));
+      expect(data.label, contains(plural('certificateHash', 1)));
       expect(data.tooltip, isEmpty);
       expect(data.flagsCollection.isButton, isTrue);
       expect(data.hasAction(SemanticsAction.tap), isTrue);
 
-      tester.semantics.tap(find.semantics.byLabel(tr('copyToClipboard')));
+      tester.semantics.tap(find.semantics.byLabel(data.label));
       await tester.pump();
 
       expect(copiedTexts, <String>[expectedHash]);

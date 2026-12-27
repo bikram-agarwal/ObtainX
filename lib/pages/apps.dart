@@ -3317,9 +3317,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                     clipBehavior: Clip.none,
                     children: [
                       LiquidGlassFab(
-                        tintBaseColor: Theme.of(
-                          context,
-                        ).colorScheme.primaryContainer,
+                        tintBaseColor: Theme.of(context)
+                            .colorScheme
+                            .primaryContainer,
                         builder: (BuildContext context, bool liquidGlass) =>
                             FloatingActionButton.small(
                               heroTag: '${heroScope}_update_all_fab',
@@ -3329,12 +3329,12 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                               highlightElevation: liquidGlass ? 0 : 8,
                               backgroundColor: liquidGlass
                                   ? Colors.transparent
-                                  : Theme.of(
-                                      context,
-                                    ).colorScheme.primaryContainer,
-                              foregroundColor: Theme.of(
-                                context,
-                              ).colorScheme.onPrimaryContainer,
+                                  : Theme.of(context)
+                                        .colorScheme
+                                        .primaryContainer,
+                              foregroundColor: Theme.of(context)
+                                  .colorScheme
+                                  .onPrimaryContainer,
                               onPressed: () {
                                 hapticSelection();
                                 runMassObtain();
@@ -3353,9 +3353,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                           bottom: -4,
                           child: Badge(
                             label: Text(pageUpdateCount.toString()),
-                            backgroundColor: Theme.of(
-                              context,
-                            ).colorScheme.error,
+                            backgroundColor: Theme.of(context)
+                                .colorScheme
+                                .error,
                             textColor: Theme.of(context).colorScheme.onError,
                           ),
                         ),
@@ -3376,9 +3376,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                           backgroundColor: liquidGlass
                               ? Colors.transparent
                               : Theme.of(context).colorScheme.primary,
-                          foregroundColor: Theme.of(
-                            context,
-                          ).colorScheme.onPrimary,
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onPrimary,
                           onPressed: () {
                             hapticSelection();
                             openSelectionActionsSheet();
@@ -3393,9 +3393,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                   )
                 else
                   LiquidGlassFab(
-                    tintBaseColor: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest,
+                    tintBaseColor: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest,
                     builder: (BuildContext context, bool liquidGlass) =>
                         FloatingActionButton.small(
                           heroTag: '${heroScope}_view_options_fab',
@@ -3405,12 +3405,12 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                           highlightElevation: liquidGlass ? 0 : 8,
                           backgroundColor: liquidGlass
                               ? Colors.transparent
-                              : Theme.of(
-                                  context,
-                                ).colorScheme.surfaceContainerHighest,
-                          foregroundColor: Theme.of(
-                            context,
-                          ).colorScheme.onSurfaceVariant,
+                              : Theme.of(context)
+                                    .colorScheme
+                                    .surfaceContainerHighest,
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onSurfaceVariant,
                           onPressed: () {
                             hapticSelection();
                             openViewOptionsSheet();
@@ -3963,7 +3963,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     final chips = <Widget>[];
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final bool liquidGlass = context.read<SettingsProvider>().liquidGlassEnabled;
+    final bool liquidGlass = context
+        .read<SettingsProvider>()
+        .liquidGlassEnabled;
 
     Widget filterChip(String label, VoidCallback onDelete) {
       final Color foregroundColor = scheme.onPrimaryContainer;

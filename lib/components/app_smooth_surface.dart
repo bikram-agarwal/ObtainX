@@ -76,8 +76,11 @@ class AppSmoothRoundedSurface extends StatelessWidget {
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
-          Color.lerp(fillColor, glassScheme.primary, isDark ? 0.14 : 0.08)!
-              .withValues(alpha: 1.0),
+          Color.lerp(
+            fillColor,
+            glassScheme.primary,
+            isDark ? 0.14 : 0.08,
+          )!.withValues(alpha: 1.0),
           fillColor,
         ],
       );

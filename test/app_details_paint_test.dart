@@ -14,6 +14,7 @@ import 'package:obtainium/pages/app.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -27,6 +28,18 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   dynamic noSuchMethod(Invocation invocation) {
     return super.noSuchMethod(invocation);
   }
+}
+
+class _EmptyUpdateHistory extends UpdateHistoryProvider {
+  @override
+  Future<List<UpdateHistoryEntry>> getEntries({
+    String? query,
+    String? packageId,
+    String? listingKey,
+    UpdateHistoryTrigger? trigger,
+    UpdateHistoryEventType? eventType,
+    int? limit,
+  }) async => const <UpdateHistoryEntry>[];
 }
 
 class _CountingPainter extends CustomPainter {
@@ -238,6 +251,9 @@ void main() {
               providers: [
                 ChangeNotifierProvider<AppsProvider>.value(value: provider),
                 ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+                ChangeNotifierProvider<UpdateHistoryProvider>(
+                  create: (_) => _EmptyUpdateHistory(),
+                ),
               ],
               child: MaterialApp(
                 debugShowCheckedModeBanner: false,

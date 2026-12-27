@@ -113,51 +113,53 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Liquid Glass keeps active filter chips visible and dismissible', (
-    tester,
-  ) async {
-    settings.reduceVisualEffects = false;
-    await openApps(tester);
-    tester.state<AppsPageState>(find.byType(AppsPage))
-        .showPackageListings('org.example.app0');
-    await tester.pumpAndSettle();
+  testWidgets(
+    'Liquid Glass keeps active filter chips visible and dismissible',
+    (tester) async {
+      settings.reduceVisualEffects = false;
+      await openApps(tester);
+      tester
+          .state<AppsPageState>(find.byType(AppsPage))
+          .showPackageListings('org.example.app0');
+      await tester.pumpAndSettle();
 
-    final chip = find.byType(InputChip);
-    final surface = find.ancestor(
-      of: chip,
-      matching: find.byType(AppSmoothRoundedSurface),
-    );
-    expect(chip, findsOneWidget);
-    expect(surface, findsNothing);
-    final standardChip = tester.widget<InputChip>(chip);
-    expect(standardChip.side, BorderSide.none);
-    expect(
-      standardChip.color?.resolve(<WidgetState>{}),
-      Theme.of(tester.element(chip)).colorScheme.primaryContainer,
-    );
+      final chip = find.byType(InputChip);
+      final surface = find.ancestor(
+        of: chip,
+        matching: find.byType(AppSmoothRoundedSurface),
+      );
+      expect(chip, findsOneWidget);
+      expect(surface, findsNothing);
+      final standardChip = tester.widget<InputChip>(chip);
+      expect(standardChip.side, BorderSide.none);
+      expect(
+        standardChip.color?.resolve(<WidgetState>{}),
+        Theme.of(tester.element(chip)).colorScheme.primaryContainer,
+      );
 
-    settings.liquidGlassEnabled = true;
-    await tester.pumpAndSettle();
-    expect(surface, findsOneWidget);
-    final theme = Theme.of(tester.element(chip));
-    expect(theme.canvasColor, Colors.transparent);
-    final glass = tester.widget<AppSmoothRoundedSurface>(surface);
-    expect(glass.backgroundColor, theme.colorScheme.primaryContainer);
-    expect(glass.liquidGlass, isTrue);
-    expect(
-      find.descendant(of: surface, matching: find.byType(BackdropFilter)),
-      findsNothing,
-    );
+      settings.liquidGlassEnabled = true;
+      await tester.pumpAndSettle();
+      expect(surface, findsOneWidget);
+      final theme = Theme.of(tester.element(chip));
+      expect(theme.canvasColor, Colors.transparent);
+      final glass = tester.widget<AppSmoothRoundedSurface>(surface);
+      expect(glass.backgroundColor, theme.colorScheme.primaryContainer);
+      expect(glass.liquidGlass, isTrue);
+      expect(
+        find.descendant(of: surface, matching: find.byType(BackdropFilter)),
+        findsNothing,
+      );
 
-    final deleteIcon = find.descendant(
-      of: chip,
-      matching: find.byIcon(Icons.close),
-    );
-    await tester.tap(deleteIcon);
-    await tester.pumpAndSettle();
-    expect(chip, findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      final deleteIcon = find.descendant(
+        of: chip,
+        matching: find.byIcon(Icons.close),
+      );
+      await tester.tap(deleteIcon);
+      await tester.pumpAndSettle();
+      expect(chip, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('repeated cancelled swipes settle and preserve row state', (
     tester,
