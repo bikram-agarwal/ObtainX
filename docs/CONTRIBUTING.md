@@ -2,7 +2,7 @@
 
 Thanks for your interest in ObtainX. Before opening an issue or pull request, please read the governance expectations below so we're on the same page from the start.
 
-For a deeper look at the codebase architecture, providers, and where to start for specific changes, see the [Developer Guide](../docs/DEVELOPER_GUIDE.md).
+For a deeper look at the codebase architecture, providers, and where to start for specific changes, see the [Developer Guide](/docs/DEVELOPER_GUIDE.md).
 
 ---
 
@@ -25,8 +25,8 @@ For a deeper look at the codebase architecture, providers, and where to start fo
 - Use the **Question / Discussion** issue template for general questions — please don't use it for bug reports or feature requests.
 
 ### Translations
-- Translation files live in [`assets/translations/`](../assets/translations/), with [`en.json`](../assets/translations/en.json) as the source of truth.
-- Edit the JSON file for your language (or add a new locale file matching `easy_localization` naming) and make sure it is valid JSON (validated automatically in CI by [`translation-validate.yaml`](../.github/workflows/translation-validate.yaml)).
+- Translation files live in [`assets/translations/`](/assets/translations/), with [`en.json`](/assets/translations/en.json) as the source of truth.
+- Edit the JSON file for your language (or add a new locale file matching `easy_localization` naming) and make sure it is valid JSON (validated automatically in CI by [`translation-validate.yaml`](/.github/workflows/translation-validate.yaml)).
 - Keep placeholder tokens (e.g., `{}`, `{name}`) intact.
 - If adding new keys to `en.json`, you can synchronize key structure across all locale files with:
   ```bash
@@ -46,14 +46,14 @@ ObtainX keeps `main` plus **at most one feature branch** at a time:
 General PR guidelines:
 - Fork the repository and create a focused branch for each change (avoid bundling unrelated changes into one PR).
 - For large features or architectural changes, open an issue first to align on the design before writing a lot of code.
-- Fill out the [PR template](../.github/pull_request_template.md) clearly explaining **what changed**, **why**, and **how you tested it**.
+- Fill out the [PR template](/.github/pull_request_template.md) clearly explaining **what changed**, **why**, and **how you tested it**.
 
 ---
 
 ## Development setup
 
 ### Prerequisites
-- **Flutter:** `>= 3.50.0` (Dart `^3.14.0`; CI pins the exact version in [`build.yml`](../.github/workflows/build.yml) for F-Droid reproducibility)
+- **Flutter:** `>= 3.50.0` (Dart `^3.14.0`; CI pins the exact version in [`build.yml`](/.github/workflows/build.yml) for F-Droid reproducibility)
 - **Java:** JDK 21
 - **Android SDK** (configured with `flutter doctor`)
 
@@ -79,8 +79,8 @@ ObtainX is maintained as an active fork of Obtainium that periodically pulls ups
 - **Format only what you touch:** Run `dart format` on new or modified code, but **do not reformat untouched files or unrelated blocks** — mechanical churn creates unnecessary merge conflicts with upstream.
 - **Keep internal `obtainium` names:** Do not rename `package:obtainium/...`, `ObtainiumError`, `obtainium://`, or `dev.imranr.obtainium/*` channels. They preserve Obtainium backup/deep-link compatibility and keep upstream merges manageable.
 - **Use `material_ui` & the app theme:** Import `package:material_ui/material_ui.dart` (not deprecated `package:flutter/material.dart`). Follow ObtainX's Material 3 Expressive design and extend `lib/theme.dart` / `lib/theme/` rather than hardcoding one-off styles.
-- **No hardcoded UI strings:** Put all user-facing text in [`assets/translations/en.json`](../assets/translations/en.json) and reference it with `tr()` / `plural()`.
-- **Preserve dependency pins:** Several dependencies in [`pubspec.yaml`](../pubspec.yaml) are intentionally pinned to commit SHAs — do not switch them to floating branches.
+- **No hardcoded UI strings:** Put all user-facing text in [`assets/translations/en.json`](/assets/translations/en.json) and reference it with `tr()` / `plural()`.
+- **Preserve dependency pins:** Several dependencies in [`pubspec.yaml`](/pubspec.yaml) are intentionally pinned to commit SHAs — do not switch them to floating branches.
 - **Keep the F-Droid flavor FOSS & reproducible:** Avoid introducing proprietary dependencies or non-deterministic build changes that break the `fdroid` flavor.
 
 ---
@@ -104,7 +104,7 @@ cd android
 
 *(On Windows, use `.\gradlew.bat` instead of `./gradlew`.)*
 
-- Add or update tests in [`test/`](../test/) for bug fixes and new behavior where practical.
+- Add or update tests in [`test/`](/test/) for bug fixes and new behavior where practical.
 - If you edited any files in `assets/translations/`, verify the JSON parses cleanly.
 
 ---
@@ -129,4 +129,4 @@ By participating in this repository, including opening issues or submitting pull
 
 ## License
 
-ObtainX is licensed under the [GNU General Public License v3.0](../LICENSE.txt). By contributing, you agree that your contributions will be licensed under the same license.
+ObtainX is licensed under the [GNU General Public License v3.0](/LICENSE.txt). By contributing, you agree that your contributions will be licensed under the same license.
