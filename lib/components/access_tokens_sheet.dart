@@ -8,6 +8,7 @@ import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/app_sources/gitlab.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
 import 'package:obtainium/components/app_dropdown_field.dart';
+import 'package:obtainium/components/ui_widgets.dart' show unfocusTextInput;
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
 import 'package:provider/provider.dart';
@@ -402,7 +403,7 @@ class _AccessTokensSheetState extends State<AccessTokensSheet> {
   }
 
   Future<void> _saveCurrent(SettingsProvider settingsProvider) async {
-    FocusManager.instance.primaryFocus?.unfocus();
+    unfocusTextInput();
     final AccessTokenProvider provider = _selectedProvider;
     String? resolvedHost;
     if (provider == AccessTokenProvider.forgejoCustom) {

@@ -290,6 +290,7 @@ Future<String> buildObtainxDiagnosticLog({
     buffer,
     'Update safeguards',
     'min age ${settings.minimumUpdateAgeDays} d, pinning ${settings.enableCertificatePinning}, '
+        'user CAs ${settings.useAndroidCertStore}, '
         'signer check ${settings.verifySigningCertHashes}, '
         'global APK filter ${settings.globalApkFilterRegEx != null}, '
         'global version regex ${settings.globalVersionExtractionRegEx != null}',
@@ -333,7 +334,7 @@ Future<String> buildObtainxDiagnosticLog({
     'UI',
     'theme ${settings.theme.name} (platform ${display.platformBrightness.name}, black ${settings.blackThemeActive}), '
         'scale ${settings.appUiScale}, phone layout ${settings.alwaysUsePhoneLayout}, '
-        'blur ${settings.progressiveBlurEnabled}, reduced effects ${settings.reduceVisualEffects}, '
+        'blur ${settings.progressiveBlurEnabled}, liquid glass ${settings.liquidGlassEnabled}, reduced effects ${settings.reduceVisualEffects}, '
         'in-app web ${settings.showAppWebpage}',
   );
   if (settings.customFontName != null) {

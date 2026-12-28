@@ -10,9 +10,11 @@ import 'package:obtainium/components/backup_import_sheet.dart';
 import 'package:obtainium/components/app_dropdown_field.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, showAppDialog;
 import 'package:obtainium/components/rippling_wavy_progress/linear.dart';
 import 'package:obtainium/components/ui_widgets.dart'
-    show AppSwitchListTile, ExplainedWhenOff;
+    show AppSwitchListTile, ExplainedWhenOff, unfocusTextInput;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
@@ -22,6 +24,7 @@ import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
 import 'package:obtainium/theme/m3e_expressive_list.dart';
+import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:obtainium/widgets/help_hint_icon.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher_string.dart';
@@ -55,14 +58,47 @@ class ImportExportPage extends StatefulWidget {
   const ImportExportPage({super.key});
 
   @override
-  State<ImportExportPage> createState() => _ImportExportPageState();
+  State<ImportExportPage> createState() => ImportExportPageState();
 }
 
-class _ImportExportPageState extends State<ImportExportPage> {
+class ImportExportPageState extends State<ImportExportPage> {
   bool importInProgress = false;
   bool exportInProgress = false;
   TextEditingController? _autoExportFileNameController;
   String? _storedAutoExportFileName;
+  final GlobalKey _apkSaveFolderRowKey = GlobalKey();
+  final GlobalKey _exportFolderRowKey = GlobalKey();
+  final ValueNotifier<AppFixHighlightSignal?> _highlightSignal =
+      ValueNotifier<AppFixHighlightSignal?>(null);
+  int _highlightNonce = 0;
+
+  /// Scrolls the folder card for [target] into view and triggers a brief
+  /// highlight pulse.
+  Future<void> focusFixTarget(AppFixTarget target) async {
+    final GlobalKey? targetKey = switch (target) {
+      AppFixTarget.backupApkSaveFolder => _apkSaveFolderRowKey,
+      AppFixTarget.backupExportFolder => _exportFolderRowKey,
+      _ => null,
+    };
+    if (targetKey == null) return;
+
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    final BuildContext? targetContext = targetKey.currentContext;
+    if (targetContext != null && targetContext.mounted) {
+      await Scrollable.ensureVisible(
+        targetContext,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOutCubicEmphasized,
+        alignment: 0.25,
+      );
+    }
+    if (!mounted) return;
+    _highlightSignal.value = AppFixHighlightSignal(
+      target: target,
+      nonce: ++_highlightNonce,
+    );
+  }
 
   // A settings import or restore can rewrite the name while this page stays
   // mounted (see the settings page's token fields).
@@ -80,6 +116,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
 
   @override
   void dispose() {
+    _highlightSignal.dispose();
     _autoExportFileNameController?.dispose();
     super.dispose();
   }
@@ -139,10 +176,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
     // A manual export that includes secrets warns first: the file holds them
     // in cleartext (upstream f2d6e38b).
     Future<bool> confirmExportIncludesSecrets() async {
-      final bool? proceed = await showDialog<bool>(
+      final bool? proceed = await showAppDialog<bool>(
         context: context,
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr('warning')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('exportIncludesSecretsWarning')),
@@ -217,8 +254,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
       final BackupContent backupContent;
       try {
         backupContent = appsProvider.parseBackupContent(backupData);
+      } on ObtainiumError {
+        rethrow;
       } catch (err) {
-        throw ObtainiumError(tr('invalidInput'));
+        throw ObtainiumError('${tr('failedToImport')}: $err');
       }
 
       final hasSettings =
@@ -504,73 +543,85 @@ class _ImportExportPageState extends State<ImportExportPage> {
                                 ? impScheme.error
                                 : impScheme.onSurfaceVariant;
                             return importPageCard([
-                              resettableImportPageRow(
-                                onReset:
-                                    importInProgress || savedApkSaveUri == null
-                                    ? null
-                                    : () async {
-                                        await settingsProvider.pickApkSaveDir(
-                                          remove: true,
-                                        );
-                                        if (context.mounted) {
-                                          setState(() {});
-                                        }
-                                      },
-                                child: Padding(
-                                  padding: importPageCardFolderRowPadding,
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Expanded(
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              apkFolderTitle,
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .titleSmall
-                                                  ?.copyWith(
-                                                    color:
-                                                        apkSaveDirInaccessible
-                                                        ? impScheme.error
-                                                        : null,
+                              AppFixHighlight(
+                                targets: const {
+                                  AppFixTarget.backupApkSaveFolder,
+                                },
+                                signal: _highlightSignal,
+                                child: KeyedSubtree(
+                                  key: _apkSaveFolderRowKey,
+                                  child: resettableImportPageRow(
+                                    onReset:
+                                        importInProgress ||
+                                            savedApkSaveUri == null
+                                        ? null
+                                        : () async {
+                                            await settingsProvider
+                                                .pickApkSaveDir(remove: true);
+                                            if (context.mounted) {
+                                              setState(() {});
+                                            }
+                                          },
+                                    child: Padding(
+                                      padding: importPageCardFolderRowPadding,
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(
+                                            child: Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  apkFolderTitle,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .titleSmall
+                                                      ?.copyWith(
+                                                        color:
+                                                            apkSaveDirInaccessible
+                                                            ? impScheme.error
+                                                            : null,
+                                                      ),
+                                                  maxLines: 3,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Text(
+                                                  tr(
+                                                    apkSaveDirInaccessible
+                                                        ? 'storagePermissionDenied'
+                                                        : 'apkSaveFolderDescription',
                                                   ),
-                                              maxLines: 3,
-                                              overflow: TextOverflow.ellipsis,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .bodySmall
+                                                      ?.copyWith(
+                                                        color:
+                                                            apkFolderDescriptionColor,
+                                                      ),
+                                                ),
+                                              ],
                                             ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              tr(
-                                                apkSaveDirInaccessible
-                                                    ? 'storagePermissionDenied'
-                                                    : 'apkSaveFolderDescription',
-                                              ),
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .bodySmall
-                                                  ?.copyWith(
-                                                    color:
-                                                        apkFolderDescriptionColor,
-                                                  ),
+                                          ),
+                                          folderOutlineIconButton(
+                                            tooltipMessage: tr(
+                                              'pickApkSaveDir',
                                             ),
-                                          ],
-                                        ),
+                                            onPressed: () async {
+                                              await settingsProvider
+                                                  .pickApkSaveDir();
+                                              if (context.mounted) {
+                                                setState(() {});
+                                              }
+                                            },
+                                          ),
+                                        ],
                                       ),
-                                      folderOutlineIconButton(
-                                        tooltipMessage: tr('pickApkSaveDir'),
-                                        onPressed: () async {
-                                          await settingsProvider
-                                              .pickApkSaveDir();
-                                          if (context.mounted) {
-                                            setState(() {});
-                                          }
-                                        },
-                                      ),
-                                    ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -817,72 +868,83 @@ class _ImportExportPageState extends State<ImportExportPage> {
                               ? impScheme.error
                               : impScheme.onSurfaceVariant;
                           return importPageCard([
-                            resettableImportPageRow(
-                              onReset:
-                                  importInProgress || savedExportUri == null
-                                  ? null
-                                  : () async {
-                                      await settingsProvider.pickExportDir(
-                                        remove: true,
-                                      );
-                                      if (context.mounted) {
-                                        setState(() {});
-                                      }
-                                    },
-                              child: Padding(
-                                padding: importPageCardFolderRowPadding,
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(
-                                            savedExportUri == null
-                                                ? tr('pickConfigExportFolder')
-                                                : folderDisplayPathFromTreeUri(
-                                                    savedExportUri,
-                                                  ),
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .titleSmall
-                                                ?.copyWith(
-                                                  color: exportDirInaccessible
-                                                      ? impScheme.error
-                                                      : null,
+                            AppFixHighlight(
+                              targets: const {AppFixTarget.backupExportFolder},
+                              signal: _highlightSignal,
+                              child: KeyedSubtree(
+                                key: _exportFolderRowKey,
+                                child: resettableImportPageRow(
+                                  onReset:
+                                      importInProgress || savedExportUri == null
+                                      ? null
+                                      : () async {
+                                          await settingsProvider.pickExportDir(
+                                            remove: true,
+                                          );
+                                          if (context.mounted) {
+                                            setState(() {});
+                                          }
+                                        },
+                                  child: Padding(
+                                    padding: importPageCardFolderRowPadding,
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                savedExportUri == null
+                                                    ? tr(
+                                                        'pickConfigExportFolder',
+                                                      )
+                                                    : folderDisplayPathFromTreeUri(
+                                                        savedExportUri,
+                                                      ),
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .titleSmall
+                                                    ?.copyWith(
+                                                      color:
+                                                          exportDirInaccessible
+                                                          ? impScheme.error
+                                                          : null,
+                                                    ),
+                                                maxLines: 3,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                tr(
+                                                  exportDirInaccessible
+                                                      ? 'storagePermissionDenied'
+                                                      : 'configExportFolderDescription',
                                                 ),
-                                            maxLines: 3,
-                                            overflow: TextOverflow.ellipsis,
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodySmall
+                                                    ?.copyWith(
+                                                      color:
+                                                          exportFolderDescriptionColor,
+                                                    ),
+                                              ),
+                                            ],
                                           ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            tr(
-                                              exportDirInaccessible
-                                                  ? 'storagePermissionDenied'
-                                                  : 'configExportFolderDescription',
-                                            ),
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall
-                                                ?.copyWith(
-                                                  color:
-                                                      exportFolderDescriptionColor,
-                                                ),
-                                          ),
-                                        ],
-                                      ),
+                                        ),
+                                        folderOutlineIconButton(
+                                          tooltipMessage: tr('pickExportDir'),
+                                          busy: exportInProgress,
+                                          onPressed: () {
+                                            runObtainiumExport(pickOnly: true);
+                                          },
+                                        ),
+                                      ],
                                     ),
-                                    folderOutlineIconButton(
-                                      tooltipMessage: tr('pickExportDir'),
-                                      busy: exportInProgress,
-                                      onPressed: () {
-                                        runObtainiumExport(pickOnly: true);
-                                      },
-                                    ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -1184,7 +1246,7 @@ class ImportErrorDialog extends StatefulWidget {
 class _ImportErrorDialogState extends State<ImportErrorDialog> {
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return AppAlertDialog(
       scrollable: true,
       title: Text(tr('importErrors')),
       contentPadding: appDialogContentPadding,
@@ -1288,10 +1350,10 @@ class _SelectionModalState extends State<SelectionModal> {
     if (widget.presentAsBottomSheet) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        FocusManager.instance.primaryFocus?.unfocus();
+        unfocusTextInput();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
-            FocusManager.instance.primaryFocus?.unfocus();
+            unfocusTextInput();
           }
         });
       });
@@ -1773,7 +1835,7 @@ class _SelectionModalState extends State<SelectionModal> {
       );
     }
 
-    return AlertDialog(
+    return AppAlertDialog(
       scrollable: true,
       title: Text(widget.title ?? tr('pick')),
       contentPadding: appDialogContentPadding,

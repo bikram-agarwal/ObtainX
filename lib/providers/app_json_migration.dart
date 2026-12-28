@@ -137,8 +137,11 @@ void _normalizeMutuallyExclusiveSwitches(
 
 /// Normalises `apkUrls` to the current 2D-list JSON format.
 void _migrateApkUrlsFormat(Map<String, dynamic> json) {
-  if (json['apkUrls'] == null) return;
-  final apkUrlJson = jsonDecode(json['apkUrls']);
+  final dynamic rawApkUrls = json['apkUrls'];
+  if (rawApkUrls == null) return;
+  final dynamic apkUrlJson = rawApkUrls is String
+      ? jsonDecode(rawApkUrls)
+      : rawApkUrls;
   List<MapEntry<String, String>> apkUrls;
   try {
     apkUrls = getApkUrlsFromUrls(List<String>.from(apkUrlJson));
@@ -323,9 +326,13 @@ Map<String, dynamic> appJSONCompatibilityModifiers(Map<String, dynamic> json) {
     formItems,
   ]);
   Map<String, dynamic> originalAdditionalSettings = {};
-  if (json['additionalSettings'] != null) {
+  final dynamic rawAdditionalSettings = json['additionalSettings'];
+  if (rawAdditionalSettings != null) {
+    final dynamic decodedSettings = rawAdditionalSettings is String
+        ? jsonDecode(rawAdditionalSettings)
+        : rawAdditionalSettings;
     originalAdditionalSettings = Map<String, dynamic>.from(
-      jsonDecode(json['additionalSettings']),
+      decodedSettings as Map,
     );
     additionalSettings.addEntries(originalAdditionalSettings.entries);
   }

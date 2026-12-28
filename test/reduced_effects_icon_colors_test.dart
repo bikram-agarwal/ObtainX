@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:easy_localization/easy_localization.dart';
@@ -7,12 +8,14 @@ import 'package:easy_localization/src/translations.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:obtainium/components/app_smooth_surface.dart';
 import 'package:obtainium/components/themes_settings_section.dart';
 import 'package:obtainium/pages/additional_options_page.dart';
 import 'package:obtainium/pages/app.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/theme/app_page_icon_colors.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,12 +24,38 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   @override
   final AppListings apps = AppListings();
   @override
-  final Map<String, ({String? title, String message})> appPageErrors = {};
+  final Map<String, AppPageError> appPageErrors = {};
+  @override
+  final Directory userAppIconsDir = Directory(
+    '${Directory.systemTemp.path}/reduced_effects_no_user_icons',
+  );
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
     return super.noSuchMethod(invocation);
   }
+}
+
+class _EmptyUpdateHistory extends UpdateHistoryProvider {
+  @override
+  Future<List<UpdateHistoryEntry>> getEntries({
+    String? query,
+    String? packageId,
+    String? listingKey,
+    UpdateHistoryTrigger? trigger,
+    UpdateHistoryEventType? eventType,
+    int? limit,
+  }) async => const <UpdateHistoryEntry>[];
+}
+
+class _InMemoryAssetLoader extends AssetLoader {
+  const _InMemoryAssetLoader(this.translations);
+
+  final Map<String, dynamic> translations;
+
+  @override
+  Future<Map<String, dynamic>> load(String path, Locale locale) async =>
+      translations;
 }
 
 void main() {
@@ -65,10 +94,10 @@ void main() {
     });
   });
 
-  for (final additionalOptions in [false, true]) {
+  for (final page in ['details', 'edit', 'options']) {
     for (final brightness in Brightness.values) {
       testWidgets(
-        '${additionalOptions ? "options" : "details"} uses global colors with reduced effects (${brightness.name})',
+        '$page uses global colors with reduced effects (${brightness.name})',
         (tester) async {
           final settings = SettingsProvider()
             ..prefs = await SharedPreferences.getInstance();
@@ -96,17 +125,36 @@ void main() {
             ),
           );
           expect(iconColors.primary, isNot(globalColors.primary));
+          await tester.runAsync(EasyLocalization.ensureInitialized);
           await tester.pumpWidget(
             MultiProvider(
               providers: [
                 ChangeNotifierProvider<SettingsProvider>.value(value: settings),
                 ChangeNotifierProvider<AppsProvider>.value(value: provider),
+                ChangeNotifierProvider<UpdateHistoryProvider>(
+                  create: (_) => _EmptyUpdateHistory(),
+                ),
               ],
-              child: MaterialApp(
-                theme: ThemeData(colorScheme: globalColors),
-                home: additionalOptions
-                    ? AdditionalOptionsPage(appId: model.id)
-                    : AppPage(appId: model.id),
+              child: EasyLocalization(
+                supportedLocales: const [Locale('en')],
+                path: 'assets/translations',
+                fallbackLocale: const Locale('en'),
+                startLocale: const Locale('en'),
+                useOnlyLangCode: true,
+                assetLoader: _InMemoryAssetLoader(translations),
+                child: Builder(
+                  builder: (BuildContext context) => MaterialApp(
+                    localizationsDelegates: context.localizationDelegates,
+                    supportedLocales: context.supportedLocales,
+                    locale: context.locale,
+                    theme: ThemeData(colorScheme: globalColors),
+                    home: switch (page) {
+                      'options' => AdditionalOptionsPage(appId: model.id),
+                      'edit' => AppPage(appId: model.id, openInEditMode: true),
+                      _ => AppPage(appId: model.id),
+                    },
+                  ),
+                ),
               ),
             ),
           );
@@ -122,6 +170,20 @@ void main() {
             Theme.of(tester.element(find.byType(Scaffold))).colorScheme,
             iconColors,
           );
+          final glassCards = find.byWidgetPredicate(
+            (widget) => widget is AppSmoothRoundedSurface && widget.liquidGlass,
+          );
+          expect(glassCards, findsNothing);
+          settings.liquidGlassEnabled = true;
+          await tester.pumpAndSettle();
+          expect(glassCards, findsWidgets);
+          expect(
+            find.descendant(
+              of: glassCards,
+              matching: find.byType(BackdropFilter),
+            ),
+            findsNothing,
+          );
 
           settings.reduceVisualEffects = true;
           // Check the first frame, before the post-frame color cleanup rebuild.
@@ -130,6 +192,7 @@ void main() {
             Theme.of(tester.element(find.byType(Scaffold))).colorScheme,
             globalColors,
           );
+          expect(glassCards, findsNothing);
           await tester.pumpAndSettle();
           settings.reduceVisualEffects = false;
           await tester.pumpAndSettle();
@@ -137,6 +200,7 @@ void main() {
             Theme.of(tester.element(find.byType(Scaffold))).colorScheme,
             iconColors,
           );
+          expect(glassCards, findsWidgets);
           expect(settings.prefs!.getBool('matchAppPageToIconColors'), isTrue);
           expect(tester.takeException(), isNull);
         },
@@ -185,6 +249,7 @@ void main() {
     for (final translationKey in [
       'settingsGradientBackground',
       'settingsProgressiveBlur',
+      'settingsLiquidGlass',
       'matchAppPageToIconColors',
     ]) {
       final title = translations[translationKey] as String;
@@ -210,6 +275,7 @@ void main() {
     for (final translationKey in [
       'settingsGradientBackground',
       'settingsProgressiveBlur',
+      'settingsLiquidGlass',
       'matchAppPageToIconColors',
     ]) {
       final tile = find.widgetWithText(

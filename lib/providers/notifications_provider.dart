@@ -9,6 +9,8 @@ import 'dart:ui';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog;
 import 'package:obtainium/main.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
@@ -607,7 +609,7 @@ class NotificationsProvider {
       final content = lines.sublist(1).join('\n');
       globalNavigatorKey.currentState?.push(
         PageRouteBuilder(
-          pageBuilder: (context, _, _) => AlertDialog(
+          pageBuilder: (context, _, _) => AppAlertDialog(
             title: Text(title),
             contentPadding: appDialogContentPadding,
             content: Text(content),

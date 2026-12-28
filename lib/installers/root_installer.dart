@@ -91,7 +91,10 @@ class RootInstaller extends Installer {
   @override
   Future<void> ensurePermission({ThemeData? toastTheme}) async {
     if (!await checkPermission()) {
-      throw ObtainiumError(tr('rootNotGranted'));
+      throw ObtainiumError(
+        tr('rootNotGranted'),
+        fixTarget: AppFixTarget.settingsInstallerFix,
+      );
     }
   }
 

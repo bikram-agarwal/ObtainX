@@ -14,6 +14,7 @@ import 'package:obtainium/pages/app.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -21,12 +22,24 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   @override
   final AppListings apps = AppListings();
   @override
-  final Map<String, ({String? title, String message})> appPageErrors = {};
+  final Map<String, AppPageError> appPageErrors = {};
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
     return super.noSuchMethod(invocation);
   }
+}
+
+class _EmptyUpdateHistory extends UpdateHistoryProvider {
+  @override
+  Future<List<UpdateHistoryEntry>> getEntries({
+    String? query,
+    String? packageId,
+    String? listingKey,
+    UpdateHistoryTrigger? trigger,
+    UpdateHistoryEventType? eventType,
+    int? limit,
+  }) async => const <UpdateHistoryEntry>[];
 }
 
 class _CountingPainter extends CustomPainter {
@@ -238,6 +251,9 @@ void main() {
               providers: [
                 ChangeNotifierProvider<AppsProvider>.value(value: provider),
                 ChangeNotifierProvider<SettingsProvider>.value(value: settings),
+                ChangeNotifierProvider<UpdateHistoryProvider>(
+                  create: (_) => _EmptyUpdateHistory(),
+                ),
               ],
               child: MaterialApp(
                 debugShowCheckedModeBanner: false,
@@ -339,14 +355,73 @@ void main() {
           reason: 'Scrolling must move retained cards, not repaint their shadows, clips and text.',
         );
         expectEffects(reducedEffects);
+        final glassCards = find.byWidgetPredicate(
+          (widget) => widget is AppSmoothRoundedSurface && widget.liquidGlass,
+        );
+        void expectGlass(bool enabled) {
+          expect(glassCards, enabled ? findsWidgets : findsNothing);
+          expect(
+            tester
+                .widgetList<AppSmoothRoundedSurface>(glassCards)
+                .map((card) => card.boxShadow),
+            everyElement(isNotEmpty),
+          );
+          expect(
+            find.descendant(
+              of: glassCards,
+              matching: find.byType(BackdropFilter),
+            ),
+            findsNothing,
+          );
+        }
+
+        expectGlass(false);
+        settings.liquidGlassEnabled = true;
+        await tester.pumpAndSettle();
+        expectGlass(!reducedEffects);
         // A mounted details page must update even when blur and gradients were
         // already off before the master switch changed.
         settings.reduceVisualEffects = !reducedEffects;
         await tester.pumpAndSettle();
         expectEffects(!reducedEffects);
+        expectGlass(reducedEffects);
         settings.reduceVisualEffects = reducedEffects;
         await tester.pumpAndSettle();
         expectEffects(reducedEffects);
+        expectGlass(!reducedEffects);
+        if (mode == 'dark' && !reducedEffects) {
+          void expectActionBarBlur(bool enabled) {
+            final Widget bar = tester
+                .widget<Scaffold>(find.byType(Scaffold))
+                .bottomNavigationBar!;
+            final Finder backdrop = find.descendant(
+              of: find.byWidget(bar),
+              matching: find.byType(BackdropFilter),
+            );
+            expect(tester.widget<BackdropFilter>(backdrop).enabled, enabled);
+            expect(
+              tester.layers.whereType<BackdropFilterLayer>(),
+              enabled ? isNotEmpty : isEmpty,
+            );
+          }
+
+          expectActionBarBlur(true);
+          scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          expectActionBarBlur(false);
+
+          scrollable.position.jumpTo(scrollable.position.minScrollExtent);
+          await tester.pumpAndSettle();
+          expectActionBarBlur(true);
+
+          tester.view.physicalSize = const Size(480, 4000);
+          await tester.pumpAndSettle();
+          expect(scrollable.position.maxScrollExtent, 0);
+          expectActionBarBlur(false);
+        }
+        settings.liquidGlassEnabled = false;
+        await tester.pumpAndSettle();
+        expectGlass(false);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       },

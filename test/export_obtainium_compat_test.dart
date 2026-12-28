@@ -83,6 +83,13 @@ void main() {
       'settingsSection_themes': true,
       'groupNonInstalledSeparately': true,
       'enableVirusTotalScanning': true,
+      'virustotal-api-key': 'vt-key',
+      'virustotal-api-key-validated-fingerprint': 'vt-fp',
+      'GHReqPrefixUseToken': true,
+      'gitlab-validated-pat-fingerprint': 'gl-fp',
+      'customFontPath': '/data/font.ttf',
+      'customFontName': 'Inter',
+      'updateButtonsAtTopOfAppPage': true,
       'hideBatteryOptimizationWarning': true,
       'savedGitHubStarUsernames': <String>['octocat'],
       // Converged shared keys — must NOT be treated as ObtainX-only.
@@ -98,6 +105,29 @@ void main() {
     expect(split.settings.containsKey('settingsSection_themes'), isFalse);
     expect(split.settings.containsKey('groupNonInstalledSeparately'), isFalse);
     expect(split.settings.containsKey('enableVirusTotalScanning'), isFalse);
+    expect(split.settings.containsKey('virustotal-api-key'), isFalse);
+    expect(
+      split.settings.containsKey('virustotal-api-key-validated-fingerprint'),
+      isFalse,
+    );
+    expect(split.settings.containsKey('GHReqPrefixUseToken'), isFalse);
+    expect(
+      split.settings.containsKey('gitlab-validated-pat-fingerprint'),
+      isFalse,
+    );
+    expect(split.settings.containsKey('customFontPath'), isFalse);
+    expect(split.settings.containsKey('customFontName'), isFalse);
+    expect(split.settings.containsKey('updateButtonsAtTopOfAppPage'), isFalse);
+    expect(split.settingsObtainX?['virustotal-api-key'], 'vt-key');
+    expect(
+      split.settingsObtainX?['virustotal-api-key-validated-fingerprint'],
+      'vt-fp',
+    );
+    expect(split.settingsObtainX?['GHReqPrefixUseToken'], isTrue);
+    expect(split.settingsObtainX?['gitlab-validated-pat-fingerprint'], 'gl-fp');
+    expect(split.settingsObtainX?['customFontPath'], '/data/font.ttf');
+    expect(split.settingsObtainX?['customFontName'], 'Inter');
+    expect(split.settingsObtainX?['updateButtonsAtTopOfAppPage'], isTrue);
     expect(
       split.settings.containsKey('hideBatteryOptimizationWarning'),
       isFalse,

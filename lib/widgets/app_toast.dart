@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fluttertoast/fluttertoast.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart';
 
 enum ToastType { info, success, warning, error }
 
@@ -78,11 +79,79 @@ SnackBar buildAppSnackBar(
 }) {
   final ColorScheme colorScheme = (theme ?? Theme.of(context)).colorScheme;
   final _ToastVisuals visuals = _resolveToastVisuals(colorScheme, type);
+  final bool liquidGlass = readLiquidGlassEnabled(context);
   final Color backgroundColor = Color.lerp(
     colorScheme.surfaceContainerHighest,
     colorScheme.inverseSurface,
     0.18,
   )!;
+
+  final Widget messageRow = Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      DecoratedBox(
+        decoration: ShapeDecoration(
+          color: visuals.iconBackgroundColor,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Icon(
+            icon ?? visuals.defaultIcon,
+            color: visuals.iconColor,
+            size: 18,
+          ),
+        ),
+      ),
+      const SizedBox(width: 10),
+      Flexible(
+        child: Text(message, style: TextStyle(color: colorScheme.onSurface)),
+      ),
+    ],
+  );
+
+  if (liquidGlass) {
+    return SnackBar(
+      duration: duration,
+      persist: persist,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      padding: EdgeInsets.zero,
+      margin: scaffoldHasBottomBar ? _snackBarInsetsAboveBottomBar : null,
+      content: LiquidGlassSurface(
+        borderRadius: BorderRadius.circular(16),
+        tintColor: defaultLiquidGlassTint(
+          colorScheme,
+          baseColor: backgroundColor,
+        ),
+        blurRadius: 6.0,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              Expanded(child: messageRow),
+              if (actionLabel != null && onAction != null) ...[
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () {
+                    ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+                    onAction();
+                  },
+                  style: TextButton.styleFrom(
+                    foregroundColor: colorScheme.primary,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text(actionLabel),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   return SnackBar(
     duration: duration,
@@ -96,31 +165,7 @@ SnackBar buildAppSnackBar(
             textColor: colorScheme.primary,
             onPressed: onAction,
           ),
-    content: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        DecoratedBox(
-          decoration: ShapeDecoration(
-            color: visuals.iconBackgroundColor,
-            shape: RoundedSuperellipseBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(6),
-            child: Icon(
-              icon ?? visuals.defaultIcon,
-              color: visuals.iconColor,
-              size: 18,
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Flexible(
-          child: Text(message, style: TextStyle(color: colorScheme.onSurface)),
-        ),
-      ],
-    ),
+    content: messageRow,
   );
 }
 
@@ -214,6 +259,7 @@ void showAppToast(
 
     final ThemeData effectiveTheme = theme ?? Theme.of(themeContext);
     final ColorScheme colorScheme = effectiveTheme.colorScheme;
+    final bool liquidGlass = readLiquidGlassEnabled(themeContext);
 
     final Color backgroundColor = Color.lerp(
       colorScheme.surfaceContainerHighest,
@@ -224,6 +270,75 @@ void showAppToast(
     final _ToastVisuals visuals = _resolveToastVisuals(colorScheme, type);
     final IconData effectiveIcon = icon ?? visuals.defaultIcon;
 
+    final Widget toastBody = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        DecoratedBox(
+          decoration: ShapeDecoration(
+            color: visuals.iconBackgroundColor,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Icon(effectiveIcon, color: visuals.iconColor, size: 18),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(
+            message,
+            style: effectiveTheme.textTheme.labelLarge?.copyWith(
+              color: foregroundColor,
+              fontWeight: FontWeight.w500,
+            ),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+
+    final Widget toastCard = liquidGlass
+        ? Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            child: LiquidGlassSurface(
+              borderRadius: BorderRadius.circular(28),
+              tintColor: defaultLiquidGlassTint(
+                colorScheme,
+                baseColor: backgroundColor,
+              ),
+              blurRadius: 6.0,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 11,
+                ),
+                child: toastBody,
+              ),
+            ),
+          )
+        : Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+            margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            decoration: ShapeDecoration(
+              color: backgroundColor,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: BorderRadius.circular(28),
+                side: BorderSide(color: colorScheme.outlineVariant),
+              ),
+              shadows: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.14),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: toastBody,
+          );
+
     final Widget toastWidget = Material(
       color: Colors.transparent,
       child: GestureDetector(
@@ -232,57 +347,7 @@ void showAppToast(
             fToast.removeCustomToast();
           } catch (_) {}
         },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-          margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-          decoration: ShapeDecoration(
-            color: backgroundColor,
-            shape: RoundedSuperellipseBorder(
-              borderRadius: BorderRadius.circular(28),
-              side: BorderSide(color: colorScheme.outlineVariant),
-            ),
-            shadows: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.14),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: visuals.iconBackgroundColor,
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: Icon(
-                    effectiveIcon,
-                    color: visuals.iconColor,
-                    size: 18,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Text(
-                  message,
-                  style: effectiveTheme.textTheme.labelLarge?.copyWith(
-                    color: foregroundColor,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-        ),
+        child: toastCard,
       ),
     );
 

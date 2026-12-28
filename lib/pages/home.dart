@@ -6,6 +6,9 @@ import 'package:app_links/app_links.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:obtainium/components/liquid_glass_nav_pill.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart';
+import 'package:obtainium/components/ui_widgets.dart' show unfocusTextInput;
 import 'package:obtainium/layout_breakpoints.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/pages/add_app.dart';
@@ -20,6 +23,9 @@ import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
 import 'package:obtainium/services/shared_url_receiver.dart';
+import 'package:obtainium/theme.dart';
+import 'package:obtainium/theme/app_theme_accent.dart';
+import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:provider/provider.dart';
 
 /// The link import that pasted [text] holds, as one `obtainium://` link, or
@@ -294,11 +300,17 @@ class _DirectionalIndexedStackState extends State<_DirectionalIndexedStack>
                     child: TickerMode(
                       enabled:
                           index == _currentIndex || index == _previousIndex,
-                      child: IgnorePointer(
-                        ignoring: _pageIgnoresPointer(index),
-                        child: FractionalTranslation(
-                          translation: _offsetFor(index, _animation.value),
-                          child: widget.children[index],
+                      // Offstage pages stay mounted, and their controls would
+                      // still take a remote's or keyboard's focus: OK then
+                      // opened something on a page that isn't shown.
+                      child: ExcludeFocus(
+                        excluding: index != _currentIndex,
+                        child: IgnorePointer(
+                          ignoring: _pageIgnoresPointer(index),
+                          child: FractionalTranslation(
+                            translation: _offsetFor(index, _animation.value),
+                            child: widget.children[index],
+                          ),
                         ),
                       ),
                     ),
@@ -375,7 +387,7 @@ class HomePageState extends State<HomePage> {
     NavigationPageItem(
       'importExport',
       Icons.backup_outlined,
-      const ImportExportPage(),
+      ImportExportPage(key: GlobalKey<ImportExportPageState>()),
     ),
     NavigationPageItem(
       'settings',
@@ -391,6 +403,7 @@ class HomePageState extends State<HomePage> {
     // Tapping a single-app update notification opens that listing (upstream
     // #3190). One that launched the app is handed over once this registers.
     NotificationsProvider.onOpenAppRequested = _openAppFromNotification;
+    appFixTargetNavigator = openFixTarget;
   }
 
   @override
@@ -467,6 +480,45 @@ class HomePageState extends State<HomePage> {
       pages[0].widget.key as GlobalKey<AppsPageState>,
     );
     state.openAppById(appId);
+  }
+
+  /// Navigates from anywhere in the app to the exact page/section where
+  /// [target] can be resolved, then scrolls it into view and briefly highlights
+  /// it.
+  Future<void> openFixTarget(AppFixTarget target) async {
+    if (!mounted) return;
+    final NavigatorState rootNavigator = Navigator.of(context);
+    if (rootNavigator.canPop()) {
+      rootNavigator.popUntil((Route<dynamic> route) => route.isFirst);
+    }
+
+    final int targetTabIndex = switch (target) {
+      AppFixTarget.backupExportFolder || AppFixTarget.backupApkSaveFolder => 2,
+      AppFixTarget.settingsInstallerFix ||
+      AppFixTarget.settingsInstallerSetup ||
+      AppFixTarget.settingsAccessTokens => 3,
+    };
+
+    await switchToPage(targetTabIndex);
+    if (!mounted) return;
+    final int activeIndex = selectedIndexHistory.isEmpty
+        ? 0
+        : selectedIndexHistory.last;
+    if (activeIndex != targetTabIndex) return;
+
+    if (targetTabIndex == 2) {
+      final ImportExportPageState backupState = await _waitForState(
+        pages[2].widget.key as GlobalKey<ImportExportPageState>,
+      );
+      if (!mounted) return;
+      await backupState.focusFixTarget(target);
+    } else if (targetTabIndex == 3) {
+      final SettingsPageState settingsState = await _waitForState(
+        pages[3].widget.key as GlobalKey<SettingsPageState>,
+      );
+      if (!mounted) return;
+      await settingsState.focusFixTarget(target);
+    }
   }
 
   Future<void> initDeepLinks() async {
@@ -739,6 +791,7 @@ class HomePageState extends State<HomePage> {
     required int selectedIndex,
     required int updateCount,
     required bool blurBottomNav,
+    required bool liquidGlassEnabled,
     required ColorScheme scheme,
     required BuildContext context,
   }) {
@@ -757,7 +810,9 @@ class HomePageState extends State<HomePage> {
         return _floatingHomeNavigationBarContent(
           pages: pages,
           selectedIndex: selectedIndex,
+          updateCount: updateCount,
           blurBottomNav: blurBottomNav,
+          liquidGlassEnabled: liquidGlassEnabled,
           scheme: scheme,
           context: context,
         );
@@ -768,7 +823,9 @@ class HomePageState extends State<HomePage> {
   Widget _floatingHomeNavigationBarContent({
     required List<NavigationPageItem> pages,
     required int selectedIndex,
+    required int updateCount,
     required bool blurBottomNav,
+    required bool liquidGlassEnabled,
     required ColorScheme scheme,
     required BuildContext context,
   }) {
@@ -804,10 +861,16 @@ class HomePageState extends State<HomePage> {
 
           // 1. Left side FAB: Update-all FAB (when operations available) with bottom-left badge
           if (state.hasMassObtainOperations) {
-            final Widget fabButton = FloatingActionButton.small(
+            final Widget rawFabButton = FloatingActionButton.small(
               heroTag: 'home_update_all_fab',
-              backgroundColor: scheme.primaryContainer,
+              backgroundColor: liquidGlassEnabled
+                  ? Colors.transparent
+                  : scheme.primaryContainer,
               foregroundColor: scheme.onPrimaryContainer,
+              elevation: liquidGlassEnabled ? 0 : null,
+              focusElevation: liquidGlassEnabled ? 0 : null,
+              hoverElevation: liquidGlassEnabled ? 0 : null,
+              highlightElevation: liquidGlassEnabled ? 0 : null,
               onPressed: () {
                 hapticSelection();
                 state.runMassObtain();
@@ -819,6 +882,19 @@ class HomePageState extends State<HomePage> {
                 semanticLabel: tr('installUpdateApps'),
               ),
             );
+            final Widget fabButton = liquidGlassEnabled
+                ? LiquidGlassSurface(
+                    shape: FloatingActionButtonTheme.of(context).shape,
+                    borderRadius: BorderRadius.circular(AppRadii.fab),
+                    tintColor: liquidGlassFabTint(
+                      scheme,
+                      baseColor: scheme.primaryContainer,
+                    ),
+                    blurRadius: 3.0,
+                    rimWidth: 1.0,
+                    child: rawFabButton,
+                  )
+                : rawFabButton;
 
             leadingFab = Stack(
               clipBehavior: Clip.none,
@@ -840,10 +916,16 @@ class HomePageState extends State<HomePage> {
 
           // 2. Right side FAB: View Options FAB or Selection Actions FAB
           if (state.isSelectionActive) {
-            trailingFab = FloatingActionButton.small(
+            final Widget rawActionsFab = FloatingActionButton.small(
               heroTag: 'home_actions_fab',
-              backgroundColor: scheme.primary,
+              backgroundColor: liquidGlassEnabled
+                  ? Colors.transparent
+                  : scheme.primary,
               foregroundColor: scheme.onPrimary,
+              elevation: liquidGlassEnabled ? 0 : null,
+              focusElevation: liquidGlassEnabled ? 0 : null,
+              hoverElevation: liquidGlassEnabled ? 0 : null,
+              highlightElevation: liquidGlassEnabled ? 0 : null,
               onPressed: () {
                 hapticSelection();
                 state.openSelectionActionsSheet();
@@ -855,11 +937,30 @@ class HomePageState extends State<HomePage> {
                 semanticLabel: plural('action', 2),
               ),
             );
+            trailingFab = liquidGlassEnabled
+                ? LiquidGlassSurface(
+                    shape: FloatingActionButtonTheme.of(context).shape,
+                    borderRadius: BorderRadius.circular(AppRadii.fab),
+                    tintColor: liquidGlassFabTint(
+                      scheme,
+                      baseColor: scheme.primary,
+                    ),
+                    blurRadius: 3.0,
+                    rimWidth: 1.0,
+                    child: rawActionsFab,
+                  )
+                : rawActionsFab;
           } else {
-            trailingFab = FloatingActionButton.small(
+            final Widget rawOptionsFab = FloatingActionButton.small(
               heroTag: 'home_view_options_fab',
-              backgroundColor: scheme.surfaceContainerHighest,
+              backgroundColor: liquidGlassEnabled
+                  ? Colors.transparent
+                  : scheme.surfaceContainerHighest,
               foregroundColor: scheme.onSurfaceVariant,
+              elevation: liquidGlassEnabled ? 0 : null,
+              focusElevation: liquidGlassEnabled ? 0 : null,
+              hoverElevation: liquidGlassEnabled ? 0 : null,
+              highlightElevation: liquidGlassEnabled ? 0 : null,
               onPressed: () {
                 hapticSelection();
                 state.openViewOptionsSheet();
@@ -871,6 +972,19 @@ class HomePageState extends State<HomePage> {
                 semanticLabel: tr('appsViewOptions'),
               ),
             );
+            trailingFab = liquidGlassEnabled
+                ? LiquidGlassSurface(
+                    shape: FloatingActionButtonTheme.of(context).shape,
+                    borderRadius: BorderRadius.circular(AppRadii.fab),
+                    tintColor: liquidGlassFabTint(
+                      scheme,
+                      baseColor: scheme.surfaceContainerHighest,
+                    ),
+                    blurRadius: 3.0,
+                    rimWidth: 1.0,
+                    child: rawOptionsFab,
+                  )
+                : rawOptionsFab;
           }
         } else if (!_homeFabNullStateRetryScheduled) {
           _homeFabNullStateRetryScheduled = true;
@@ -955,28 +1069,42 @@ class HomePageState extends State<HomePage> {
       child: pillRow,
     );
 
-    final Widget pillShape = Material(
-      elevation: 6,
-      shadowColor: Colors.black.withValues(alpha: 0.35),
-      borderRadius: BorderRadius.circular(30),
-      color: Colors.transparent,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(30),
-        child: BackdropFilter(
-          enabled: blurBottomNav,
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(
-                alpha: blurBottomNav ? 0.55 : 1.0,
+    final Widget pillShape = liquidGlassEnabled
+        ? LiquidGlassNavPill(
+            items: List<LiquidGlassNavItem>.generate(
+              pages.length,
+              (int index) => LiquidGlassNavItem(
+                label: pages[index].title,
+                icon: pages[index].icon,
               ),
-              borderRadius: BorderRadius.circular(30),
             ),
-            child: pillContent,
-          ),
-        ),
-      ),
-    );
+            selectedIndex: selectedIndex,
+            onItemSelected: (int index) {
+              unawaited(switchToPage(index));
+            },
+          )
+        : Material(
+            elevation: 6,
+            shadowColor: Colors.black.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(30),
+            color: Colors.transparent,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(30),
+              child: BackdropFilter(
+                enabled: blurBottomNav,
+                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest.withValues(
+                      alpha: blurBottomNav ? 0.55 : 1.0,
+                    ),
+                    borderRadius: BorderRadius.circular(30),
+                  ),
+                  child: pillContent,
+                ),
+              ),
+            ),
+          );
 
     final Widget compositeRow = Row(
       mainAxisSize: MainAxisSize.min,
@@ -1033,7 +1161,7 @@ class HomePageState extends State<HomePage> {
     if (!mounted) {
       return;
     }
-    FocusManager.instance.primaryFocus?.unfocus();
+    unfocusTextInput();
 
     pageSwitchRequestId += 1;
     final int currentRequestId = pageSwitchRequestId;
@@ -1085,7 +1213,11 @@ class HomePageState extends State<HomePage> {
     // Only shell layout settings are watched here; page switching is handled
     // locally by the mounted tab stack.
     context.select<SettingsProvider, int>(
-      (s) => Object.hash(s.progressiveBlurEnabled, s.alwaysUsePhoneLayout),
+      (s) => Object.hash(
+        s.progressiveBlurEnabled,
+        s.liquidGlassEnabled,
+        s.alwaysUsePhoneLayout,
+      ),
     );
     final SettingsProvider settingsProvider = context.read<SettingsProvider>();
 
@@ -1173,6 +1305,7 @@ class HomePageState extends State<HomePage> {
         builder: (BuildContext context) {
           final ColorScheme scheme = Theme.of(context).colorScheme;
           final bool blurBottomNav = settingsProvider.progressiveBlurEnabled;
+          final bool liquidGlassEnabled = settingsProvider.liquidGlassEnabled;
           final double screenWidth = MediaQuery.sizeOf(context).width;
           final Orientation orientation = MediaQuery.orientationOf(context);
           final Axis pageTransitionAxis = orientation == Orientation.landscape
@@ -1231,35 +1364,81 @@ class HomePageState extends State<HomePage> {
             body: isLargeScreen
                 ? Builder(
                     builder: (BuildContext context) {
-                      return Row(
-                        children: [
-                          MediaQuery(
-                            data: MediaQuery.of(context).copyWith(
-                              padding: MediaQuery.of(context).padding.copyWith(
-                                left: MediaQuery.of(context).padding.left > 0
-                                    ? 24.0
-                                    : 0.0,
-                                right: MediaQuery.of(context).padding.right > 0
-                                    ? 24.0
-                                    : 0.0,
+                      final bool useLiquidGlassRail =
+                          liquidGlassEnabled && !settingsProvider.isTV;
+                      final Widget rail = useLiquidGlassRail
+                          ? SafeArea(
+                              right: false,
+                              child: Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                  start: 6.0,
+                                  end: 6.0,
+                                  top: 8.0,
+                                  bottom: 8.0,
+                                ),
+                                child: Center(
+                                  child: LiquidGlassNavPill(
+                                    axis: Axis.vertical,
+                                    items: pages
+                                        .asMap()
+                                        .entries
+                                        .map(
+                                          (
+                                            MapEntry<int, NavigationPageItem>
+                                            entry,
+                                          ) => LiquidGlassNavItem(
+                                            label: entry.value.title,
+                                            icon: entry.value.icon,
+                                            badgeCount: entry.key == 0
+                                                ? updateCount
+                                                : 0,
+                                          ),
+                                        )
+                                        .toList(growable: false),
+                                    selectedIndex: homeNavSelectedIndex,
+                                    onItemSelected: (int index) {
+                                      unawaited(switchToPage(index));
+                                    },
+                                  ),
+                                ),
                               ),
+                            )
+                          : MediaQuery(
+                              data: MediaQuery.of(context).copyWith(
+                                padding: MediaQuery.of(context).padding
+                                    .copyWith(
+                                      left:
+                                          MediaQuery.of(context).padding.left >
+                                              0
+                                          ? 24.0
+                                          : 0.0,
+                                      right:
+                                          MediaQuery.of(context).padding.right >
+                                              0
+                                          ? 24.0
+                                          : 0.0,
+                                    ),
+                              ),
+                              child: NavigationRail(
+                                selectedIndex: homeNavSelectedIndex,
+                                onDestinationSelected: (int index) async {
+                                  hapticSelection();
+                                  unawaited(switchToPage(index));
+                                },
+                                labelType: NavigationRailLabelType.all,
+                                destinations: homeNavRailDestinations,
+                                backgroundColor: scheme.surface,
+                              ),
+                            );
+                      final Widget shellRow = Row(
+                        children: [
+                          rail,
+                          if (!useLiquidGlassRail)
+                            VerticalDivider(
+                              width: 1,
+                              thickness: 1,
+                              color: scheme.outlineVariant.withAlpha(50),
                             ),
-                            child: NavigationRail(
-                              selectedIndex: homeNavSelectedIndex,
-                              onDestinationSelected: (int index) async {
-                                hapticSelection();
-                                unawaited(switchToPage(index));
-                              },
-                              labelType: NavigationRailLabelType.all,
-                              destinations: homeNavRailDestinations,
-                              backgroundColor: scheme.surface,
-                            ),
-                          ),
-                          VerticalDivider(
-                            width: 1,
-                            thickness: 1,
-                            color: scheme.outlineVariant.withAlpha(50),
-                          ),
                           Expanded(
                             child: MediaQuery.removePadding(
                               context: context,
@@ -1275,6 +1454,23 @@ class HomePageState extends State<HomePage> {
                               ),
                             ),
                           ),
+                        ],
+                      );
+                      if (!useLiquidGlassRail) return shellRow;
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Positioned.fill(
+                            child: settingsProvider.useGradientBackground
+                                ? DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient:
+                                          scheme.schemePageBackgroundGradient,
+                                    ),
+                                  )
+                                : ColoredBox(color: scheme.surface),
+                          ),
+                          shellRow,
                         ],
                       );
                     },
@@ -1297,6 +1493,7 @@ class HomePageState extends State<HomePage> {
                         selectedIndex: homeNavSelectedIndex,
                         updateCount: updateCount,
                         blurBottomNav: blurBottomNav,
+                        liquidGlassEnabled: liquidGlassEnabled,
                         scheme: scheme,
                         context: context,
                       ),
@@ -1313,6 +1510,9 @@ class HomePageState extends State<HomePage> {
   void dispose() {
     if (NotificationsProvider.onOpenAppRequested == _openAppFromNotification) {
       NotificationsProvider.onOpenAppRequested = null;
+    }
+    if (appFixTargetNavigator == openFixTarget) {
+      appFixTargetNavigator = null;
     }
     appsTabFabChromeTick.dispose();
     _linkSubscription?.cancel();

@@ -10,7 +10,22 @@ void main() {
   final DateTime thisYear = DateTime(2026, 10, 12);
   final DateTime lastYear = DateTime(2025, 10, 12);
 
-  tearDown(() => setSystemDateOrder(null));
+  tearDown(() {
+    setSystemDateOrder(null);
+    setSystemFirstDayOfWeek(null);
+  });
+
+  test('first day of week accepts 0..6 and ignores out-of-range values', () {
+    expect(deviceFirstDayOfWeek, isNull);
+    setSystemFirstDayOfWeek(1);
+    expect(deviceFirstDayOfWeek, 1);
+    setSystemFirstDayOfWeek(6);
+    expect(deviceFirstDayOfWeek, 6);
+    setSystemFirstDayOfWeek(7);
+    expect(deviceFirstDayOfWeek, isNull);
+    setSystemFirstDayOfWeek(-1);
+    expect(deviceFirstDayOfWeek, isNull);
+  });
 
   // A language or region change while ObtainX is open must redraw dates
   // already on screen, not only ones built later.

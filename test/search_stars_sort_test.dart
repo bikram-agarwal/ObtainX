@@ -10,6 +10,7 @@ import 'package:obtainium/app_sources/codeberg.dart';
 import 'package:obtainium/app_sources/fdroid.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/app_sources/gitlab.dart';
+import 'package:obtainium/components/app_smooth_surface.dart';
 import 'package:obtainium/pages/add_app.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
@@ -587,6 +588,29 @@ void main() {
         final Finder tasksAppTitle = find.text('tasks/tasks · Tasks app');
         final Finder reasonixTitle = find.text(
           'esengine/DeepSeek-Reasonix · Reasoning engine',
+        );
+        final Finder glassCards = find.byWidgetPredicate(
+          (widget) =>
+              widget is AppSmoothRoundedSurface &&
+              widget.liquidGlass &&
+              widget.glassReflection,
+        );
+        expect(glassCards, findsNothing);
+        settings.liquidGlassEnabled = true;
+        await tester.pumpAndSettle();
+        expect(glassCards, findsNWidgets(3));
+        expect(
+          tester
+              .widgetList<AppSmoothRoundedSurface>(glassCards)
+              .map((card) => card.boxShadow),
+          everyElement(isNotEmpty),
+        );
+        expect(
+          find.descendant(
+            of: glassCards,
+            matching: find.byType(BackdropFilter),
+          ),
+          findsNothing,
         );
 
         final double relevanceFirstY = tester.getTopLeft(rollingTasksTitle).dy;

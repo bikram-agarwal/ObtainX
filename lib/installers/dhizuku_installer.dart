@@ -33,7 +33,10 @@ class DhizukuInstaller extends Installer {
     if (isShizukuPluginPermissionGranted(InstallerMode.dhizuku, res)) return;
     switch (res) {
       case 'services_not_found':
-        throw ObtainiumError(tr('dhizukuBinderNotFound'));
+        throw ObtainiumError(
+          tr('dhizukuBinderNotFound'),
+          fixTarget: AppFixTarget.settingsInstallerFix,
+        );
       default:
         throw ObtainiumError(tr('cancelled'));
     }

@@ -1,10 +1,20 @@
 import 'dart:async';
+import 'dart:ui' as ui show TextDirection;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show
+        AppAlertDialog,
+        LiquidGlassSurface,
+        liquidGlassFabTint,
+        showAppDialog,
+        watchLiquidGlassEnabled;
+import 'package:obtainium/theme.dart';
 import 'package:flutter/services.dart';
-import 'package:obtainium/components/custom_app_bar.dart';
+import 'package:obtainium/components/tv_focus.dart' show focusedTextInput;
 import 'package:obtainium/providers/settings_provider.dart';
+import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:obtainium/widgets/app_toast.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher_string.dart';
@@ -14,6 +24,115 @@ Future<void> copyToClipboard(BuildContext context, String text) async {
   if (context.mounted) {
     ScaffoldMessenger.of(context)
         .showSnackBar(buildAppSnackBar(context, tr('copiedToClipboard')));
+  }
+}
+
+/// Shared primary page FAB used by standalone pages (e.g. Additional Options,
+/// Update History), using the app's FAB shape and elevation with consistent
+/// bottom safe-area clearance when
+/// [includeBottomClearance] is true.
+class AppPageFab extends StatelessWidget {
+  const AppPageFab({
+    super.key,
+    required this.heroTag,
+    required this.child,
+    this.tooltip,
+    this.onPressed,
+    this.backgroundColor,
+    this.foregroundColor,
+    this.elevation,
+    this.includeBottomClearance = true,
+  });
+
+  final Object heroTag;
+  final Widget child;
+  final String? tooltip;
+  final VoidCallback? onPressed;
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+  final double? elevation;
+  final bool includeBottomClearance;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final bool liquidGlass = watchLiquidGlassEnabled(context);
+    final FloatingActionButtonThemeData fabTheme = FloatingActionButtonTheme.of(
+      context,
+    );
+    final ShapeBorder? shape = fabTheme.shape;
+    final Color resolvedColor =
+        backgroundColor ??
+        fabTheme.backgroundColor ??
+        (theme.useMaterial3
+            ? theme.colorScheme.primaryContainer
+            : theme.colorScheme.secondary);
+    final Widget rawFab = FloatingActionButton(
+      heroTag: heroTag,
+      tooltip: tooltip,
+      backgroundColor: liquidGlass || shape is RoundedSuperellipseBorder
+          ? Colors.transparent
+          : backgroundColor,
+      foregroundColor: foregroundColor,
+      elevation: liquidGlass ? 0 : elevation,
+      focusElevation: liquidGlass ? 0 : null,
+      hoverElevation: liquidGlass ? 0 : null,
+      highlightElevation: liquidGlass ? 0 : null,
+      onPressed: onPressed,
+      child: liquidGlass
+          ? child
+          : (shape is RoundedSuperellipseBorder
+                ? Ink(
+                    decoration: ShapeDecoration(
+                      color: resolvedColor,
+                      shape: _SmoothFabFill(borderRadius: shape.borderRadius),
+                    ),
+                    child: Center(child: child),
+                  )
+                : child),
+    );
+    final Widget fab = liquidGlass
+        ? LiquidGlassSurface(
+            shape: shape,
+            borderRadius: BorderRadius.circular(AppRadii.fab),
+            tintColor: liquidGlassFabTint(
+              theme.colorScheme,
+              baseColor: resolvedColor,
+            ),
+            blurRadius: 3.0,
+            rimWidth: 1.0,
+            child: rawFab,
+          )
+        : rawFab;
+    if (!includeBottomClearance) return fab;
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).padding.bottom + 16,
+      ),
+      child: fab,
+    );
+  }
+}
+
+class _SmoothFabFill extends RoundedSuperellipseBorder {
+  const _SmoothFabFill({required super.borderRadius});
+
+  @override
+  void paintInterior(
+    Canvas canvas,
+    Rect rect,
+    Paint paint, {
+    ui.TextDirection? textDirection,
+  }) {
+    // Blend the fill's edge on Impeller. Ink paints the ripple and icon above it.
+    super.paintInterior(
+      canvas,
+      rect,
+      Paint()
+        ..color = paint.color
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.35),
+      textDirection: textDirection,
+    );
   }
 }
 
@@ -31,16 +150,19 @@ class ExplainedWhenOff extends StatelessWidget {
     required this.reason,
     required this.child,
     this.scaffoldHasBottomBar = false,
+    this.fixTarget,
   });
 
   final String? reason;
   final Widget child;
   final bool scaffoldHasBottomBar;
+  final AppFixTarget? fixTarget;
 
   @override
   Widget build(BuildContext context) {
     final String? why = reason;
     if (why == null) return child;
+    final AppFixTarget? target = fixTarget;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => ScaffoldMessenger.of(context)
@@ -50,6 +172,12 @@ class ExplainedWhenOff extends StatelessWidget {
             context,
             why,
             type: ToastType.warning,
+            duration: target != null
+                ? const Duration(seconds: 7)
+                : const Duration(seconds: 4),
+            persist: target != null ? false : null,
+            actionLabel: target?.actionLabel,
+            onAction: target == null ? null : () => triggerAppFixTarget(target),
             scaffoldHasBottomBar: scaffoldHasBottomBar,
           ),
         ),
@@ -149,9 +277,9 @@ Future<bool> showConfirmDialog(
   String? cancelText,
   bool autofocusConfirm = false,
 }) async {
-  final confirmed = await showDialog<bool>(
+  final confirmed = await showAppDialog<bool>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => AppAlertDialog(
       title: Text(title),
       content: content,
       actions: [
@@ -376,151 +504,10 @@ class ActionListTile extends StatelessWidget {
   }
 }
 
-/// Whether this is a TV, for the TV focus helpers below. A subtree without a
-/// [SettingsProvider] (a widget test, say) counts as not a TV.
-bool _isTV(BuildContext context, {required bool listen}) {
-  try {
-    return listen
-        ? context.select<SettingsProvider, bool>((p) => p.isTV)
-        : context.read<SettingsProvider>().isTV;
-  } on ProviderNotFoundException {
-    return false;
-  }
-}
-
-/// Draws a high-contrast ring around [child] while focus is anywhere inside
-/// it, on TV only (v1.7.4 sync D23, ported from upstream).
+/// Closes the keyboard by taking focus off the text field that has it.
 ///
-/// Material's focus overlay is built for a mouse or keyboard and is barely
-/// visible from a sofa; on a TV the focus position is the only cursor. Does
-/// nothing on other devices.
-class TvFocusRing extends StatefulWidget {
-  const TvFocusRing({
-    super.key,
-    required this.child,
-    this.borderRadius = const BorderRadius.all(Radius.circular(16)),
-    this.width = 3,
-    this.color,
-  });
-
-  final Widget child;
-  final BorderRadiusGeometry borderRadius;
-  final double width;
-  final Color? color;
-
-  @override
-  State<TvFocusRing> createState() => _TvFocusRingState();
-}
-
-class _TvFocusRingState extends State<TvFocusRing> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!_isTV(context, listen: true)) return widget.child;
-    final Color color = widget.color ?? Theme.of(context).colorScheme.primary;
-    return Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      includeSemantics: false,
-      onFocusChange: (bool focused) {
-        if (focused != _focused) setState(() => _focused = focused);
-      },
-      child: DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: BoxDecoration(
-          border: _focused
-              ? Border.all(color: color, width: widget.width)
-              : null,
-          borderRadius: widget.borderRadius,
-        ),
-        child: widget.child,
-      ),
-    );
-  }
-}
-
-/// On TV, gives each newly opened dialog, bottom sheet or popup a focused
-/// control when it opens without one (v1.7.4 sync D23).
-///
-/// Unfocused, the remote's first SELECT does nothing. The first control in
-/// reading order gets focus; dialogs list their actions safe option first
-/// (Cancel before the confirming button), so a confirmation opens on Cancel.
-/// A dialog that autofocuses something itself is left alone.
-class TvPopupFocusObserver extends NavigatorObserver {
-  TvPopupFocusObserver(this.isTV);
-
-  final bool Function() isTV;
-
-  @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (route is! PopupRoute || !isTV()) return;
-    // After the first frame builds the route, and one microtask later: the
-    // focus manager applies a pending autofocus in a microtask queued during
-    // that frame, which then runs first.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      scheduleMicrotask(() {
-        // The route's own focus scope, found through its content (the scope
-        // node itself isn't public). Something focused in it already (an
-        // autofocus) wins.
-        final BuildContext? content = route.subtreeContext;
-        if (!route.isActive || content == null) return;
-        final FocusScopeNode scope = FocusScope.of(content);
-        if (scope.focusedChild != null) return;
-        final FocusTraversalPolicy policy =
-            FocusTraversalGroup.maybeOf(content) ??
-            ReadingOrderTraversalPolicy();
-        policy.findFirstFocus(scope, ignoreCurrentFocus: true)?.requestFocus();
-      });
-    });
-  }
-}
-
-/// On TV, focuses the first control below the app bar once [child] is shown,
-/// unless something there already has focus (v1.7.4 sync D23, ported from
-/// upstream).
-///
-/// Without it a new page or sheet opens unfocused, so the first SELECT does
-/// nothing until a direction key is pressed. Arrow-up still reaches the app
-/// bar.
-class TvInitialFocus extends StatefulWidget {
-  const TvInitialFocus({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  State<TvInitialFocus> createState() => _TvInitialFocusState();
-}
-
-class _TvInitialFocusState extends State<TvInitialFocus> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_isTV(context, listen: false)) return;
-      final FocusScopeNode scope = FocusScope.of(context);
-      if (scope.hasFocus) return;
-      final FocusTraversalPolicy? policy = FocusTraversalGroup.maybeOf(context);
-      if (policy == null) return;
-      FocusNode? first = policy.findFirstFocus(scope, ignoreCurrentFocus: true);
-      // Skip leading app-bar buttons (Back, say) so the first content
-      // control gets the ring.
-      for (int i = 0; i < 4 && first != null; i++) {
-        final BuildContext? nodeContext = first.context;
-        final bool inAppBar =
-            nodeContext?.findAncestorWidgetOfExactType<CustomAppBar>() !=
-                null ||
-            nodeContext?.findAncestorWidgetOfExactType<SliverAppBar>() !=
-                null ||
-            nodeContext?.findAncestorWidgetOfExactType<AppBar>() != null;
-        if (!inAppBar) break;
-        if (!first.nextFocus()) return;
-        first = FocusManager.instance.primaryFocus;
-      }
-      first?.requestFocus();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
+/// Focus on anything else is left alone: a remote or keyboard has just used
+/// that control, and without focus its next key press starts from nowhere.
+void unfocusTextInput() {
+  focusedTextInput()?.unfocus();
 }

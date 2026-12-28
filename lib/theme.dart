@@ -41,7 +41,10 @@ ThemeData buildObtainiumTheme(ColorScheme colorScheme, String? fontFamily) {
       shape: cardShape,
       margin: EdgeInsets.zero,
     ),
-    dialogTheme: DialogThemeData(shape: dialogShape),
+    dialogTheme: DialogThemeData(
+      shape: dialogShape,
+      barrierColor: Colors.black54,
+    ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(16)),
@@ -50,6 +53,7 @@ ThemeData buildObtainiumTheme(ColorScheme colorScheme, String? fontFamily) {
       insetPadding: const EdgeInsets.fromLTRB(15, 5, 15, 66),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
+      modalBarrierColor: Colors.black54,
       shape: RoundedSuperellipseBorder(
         borderRadius: BorderRadius.vertical(
           top: Radius.circular(AppRadii.xlarge),

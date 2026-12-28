@@ -10,10 +10,10 @@ import 'package:material_ui/material_ui.dart';
 ///
 /// The app builds with `material_ui`, whose [Theme] is a different class from
 /// the framework's. A package widget that calls the framework's `Theme.of`
-/// (today flutter_markdown_plus, and expressive_loading_indicator when it is
-/// given no colour) finds no theme of its own above it and paints with the
-/// framework defaults (the baseline purple scheme, default text and card
-/// colours). This maps the nearest material_ui [Theme] into a framework one.
+/// (today `expressive_loading_indicator` when it is given no colour) finds no
+/// theme of its own above it and paints with the framework defaults (the
+/// baseline purple scheme, default text and card colours). This maps the
+/// nearest material_ui [Theme] into a framework one.
 ///
 /// Wrap the legacy widget itself, not an ancestor high up: the mapping reads
 /// the *nearest* material_ui theme, so the per-app page themes (app page,
@@ -54,9 +54,8 @@ legacy.ThemeData legacyThemeFor(ThemeData theme) =>
     _legacyThemes[theme] ??= _mapToLegacy(theme);
 
 // Field list from material_ui's MaterialUiCompatibilityBridge (colour scheme,
-// text theme, density, platform), plus the card, divider and primary colours
-// flutter_markdown_plus reads for its fallback style sheet, so changelogs
-// keep the app's card and divider colours.
+// text theme, density, platform), plus card, divider and primary colours for
+// any legacy Material widget that reads them from Theme.of(context).
 legacy.ThemeData _mapToLegacy(ThemeData theme) {
   final ColorScheme scheme = theme.colorScheme;
   final TextTheme textTheme = theme.textTheme;

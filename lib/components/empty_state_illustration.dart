@@ -154,6 +154,24 @@ class AppArchiveEmptyIllustration extends StatelessWidget {
   }
 }
 
+/// Empty update history: a rounded tile stack carrying a history clock arc and
+/// hands, with a small timeline pill accent and sparkles.
+class AppUpdateHistoryEmptyIllustration extends StatelessWidget {
+  const AppUpdateHistoryEmptyIllustration({super.key, this.size = 160});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: size,
+      child: CustomPaint(
+        painter: _UpdateHistoryEmptyPainter(Theme.of(context).colorScheme),
+      ),
+    );
+  }
+}
+
 // ── Painters ─────────────────────────────────────────────────────────────────
 //
 // Both paint against a fixed 220×220 artboard and scale to the canvas, so the
@@ -389,5 +407,208 @@ class _FilterEmptyPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_FilterEmptyPainter oldDelegate) =>
+      oldDelegate.scheme != scheme;
+}
+
+class _UpdateHistoryEmptyPainter extends CustomPainter {
+  _UpdateHistoryEmptyPainter(this.scheme);
+
+  final ColorScheme scheme;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double s = size.width / _artboard;
+    double u(double v) => v * s;
+    Offset p(double x, double y) => Offset(x * s, y * s);
+    RRect box(double x, double y, double w, double h, double r) =>
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(x * s, y * s, w * s, h * s),
+          Radius.circular(r * s),
+        );
+
+    final Paint fill = Paint()..style = PaintingStyle.fill;
+    final Paint stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    // Soft expressive backdrops framing the composition (strictly primary /
+    // secondary tones so complementary tertiary hues never introduce off-theme
+    // brown/amber tints).
+    fill.color = scheme.secondaryContainer.withValues(alpha: 0.48);
+    canvas.drawRRect(box(14, 24, 68, 68, 24), fill);
+    fill.color = scheme.primaryContainer.withValues(alpha: 0.46);
+    canvas.drawRRect(box(144, 134, 62, 62, 22), fill);
+
+    // ── Calendar card with bottom-right page flip ──────────────────────────
+    // Drop shadow behind the calendar body.
+    final Path shadowPath = _calendarBodyPath(s, dx: 4, dy: 5);
+    fill.color = scheme.scrim.withValues(alpha: 0.11);
+    canvas.drawPath(shadowPath, fill);
+
+    // Main calendar body (with clipped bottom-right corner for the page curl).
+    final Path bodyPath = _calendarBodyPath(s);
+    fill.color = scheme.surfaceContainerHigh;
+    canvas.drawPath(bodyPath, fill);
+
+    // Calendar header strip (clipped to the top of the calendar card).
+    canvas.save();
+    canvas.clipPath(bodyPath);
+    fill.color = scheme.primaryContainer;
+    canvas.drawRect(Rect.fromLTWH(u(46), u(42), u(124), u(32)), fill);
+    canvas.restore();
+
+    // Subtle border around calendar body.
+    stroke
+      ..color = scheme.outline.withValues(alpha: 0.45)
+      ..strokeWidth = u(1.6);
+    canvas.drawPath(bodyPath, stroke);
+
+    // Calendar binding rings at top.
+    fill.color = scheme.surface;
+    canvas.drawRRect(box(74, 30, 12, 24, 6), fill);
+    canvas.drawRRect(box(130, 30, 12, 24, 6), fill);
+    fill.color = scheme.primary;
+    canvas.drawRRect(box(76, 32, 8, 20, 4), fill);
+    canvas.drawRRect(box(132, 32, 8, 20, 4), fill);
+
+    // Date / timeline rows inside the calendar page.
+    fill.color = scheme.secondaryContainer;
+    canvas.drawRRect(box(64, 88, 56, 12, 6), fill);
+    fill.color = scheme.primaryContainer.withValues(alpha: 0.72);
+    canvas.drawRRect(box(64, 108, 76, 12, 6), fill);
+    fill.color = scheme.surfaceContainerHighest;
+    canvas.drawRRect(box(64, 128, 44, 12, 6), fill);
+
+    // Small status dots on the calendar rows.
+    fill.color = scheme.primary.withValues(alpha: 0.78);
+    canvas.drawCircle(p(72, 94), u(3), fill);
+    fill.color = scheme.onPrimaryContainer.withValues(alpha: 0.65);
+    canvas.drawCircle(p(72, 114), u(3), fill);
+
+    // Curled page-flip flap at the bottom-right corner of the calendar.
+    final Path flipShadow = Path()
+      ..moveTo(u(138), u(168))
+      ..lineTo(u(138), u(146))
+      ..quadraticBezierTo(u(138), u(136), u(148), u(136))
+      ..lineTo(u(170), u(136))
+      ..close();
+    fill.color = scheme.scrim.withValues(alpha: 0.08);
+    canvas.drawPath(flipShadow.shift(Offset(u(-2), u(2))), fill);
+
+    final Path flipFlap = Path()
+      ..moveTo(u(138), u(168))
+      ..lineTo(u(138), u(146))
+      ..quadraticBezierTo(u(138), u(136), u(148), u(136))
+      ..lineTo(u(170), u(136))
+      ..quadraticBezierTo(u(156), u(154), u(138), u(168))
+      ..close();
+    fill.color = scheme.primaryContainer;
+    canvas.drawPath(flipFlap, fill);
+    stroke
+      ..color = scheme.outline.withValues(alpha: 0.45)
+      ..strokeWidth = u(1.5);
+    canvas.drawPath(flipFlap, stroke);
+
+    // ── Floating Update badge (top-right) ──────────────────────────────────
+    final Offset updateCenter = p(168, 56);
+    fill.color = scheme.scrim.withValues(alpha: 0.12);
+    canvas.drawCircle(updateCenter.translate(u(2), u(3)), u(24), fill);
+    fill.color = scheme.secondaryContainer;
+    canvas.drawCircle(updateCenter, u(24), fill);
+    stroke
+      ..color = scheme.surface
+      ..strokeWidth = u(2.5);
+    canvas.drawCircle(updateCenter, u(24), stroke);
+
+    // Crisp thin update arrow-up-in-tray icon inside update badge.
+    stroke
+      ..color = scheme.onSecondaryContainer
+      ..strokeWidth = u(3.2);
+    canvas.drawLine(
+      Offset(updateCenter.dx, updateCenter.dy + u(7)),
+      Offset(updateCenter.dx, updateCenter.dy - u(9)),
+      stroke,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(updateCenter.dx - u(7), updateCenter.dy - u(2))
+        ..lineTo(updateCenter.dx, updateCenter.dy - u(10))
+        ..lineTo(updateCenter.dx + u(7), updateCenter.dy - u(2)),
+      stroke,
+    );
+    canvas.drawLine(
+      Offset(updateCenter.dx - u(9), updateCenter.dy + u(11)),
+      Offset(updateCenter.dx + u(9), updateCenter.dy + u(11)),
+      stroke,
+    );
+
+    // ── Floating History clock badge (bottom-left) ─────────────────────────
+    final Offset historyCenter = p(56, 154);
+    fill.color = scheme.scrim.withValues(alpha: 0.14);
+    canvas.drawCircle(historyCenter.translate(u(2), u(3)), u(28), fill);
+    fill.color = scheme.primary;
+    canvas.drawCircle(historyCenter, u(28), fill);
+    stroke
+      ..color = scheme.surface
+      ..strokeWidth = u(2.5);
+    canvas.drawCircle(historyCenter, u(28), stroke);
+
+    // Thin, refined counter-clockwise history arc + arrowhead + clock hands.
+    stroke
+      ..color = scheme.onPrimary
+      ..strokeWidth = u(3.0);
+    canvas.drawArc(
+      Rect.fromCircle(center: historyCenter, radius: u(14)),
+      -2.25,
+      4.85,
+      false,
+      stroke,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(historyCenter.dx - u(14), historyCenter.dy - u(12))
+        ..lineTo(historyCenter.dx - u(12), historyCenter.dy - u(5))
+        ..lineTo(historyCenter.dx - u(5), historyCenter.dy - u(7)),
+      stroke,
+    );
+    stroke.strokeWidth = u(2.6);
+    canvas.drawPath(
+      Path()
+        ..moveTo(historyCenter.dx, historyCenter.dy - u(7))
+        ..lineTo(historyCenter.dx, historyCenter.dy)
+        ..lineTo(historyCenter.dx + u(5.5), historyCenter.dy + u(3.5)),
+      stroke,
+    );
+
+    // Accent sparkles.
+    _drawSparkle(canvas, p(192, 102), u(7), fill..color = scheme.primary);
+    _drawSparkle(
+      canvas,
+      p(30, 104),
+      u(5),
+      fill..color = scheme.primary.withValues(alpha: 0.65),
+    );
+  }
+
+  Path _calendarBodyPath(double s, {double dx = 0, double dy = 0}) {
+    double x(double v) => (v + dx) * s;
+    double y(double v) => (v + dy) * s;
+    final double r = 18 * s;
+    return Path()
+      ..moveTo(x(46) + r, y(42))
+      ..lineTo(x(170) - r, y(42))
+      ..quadraticBezierTo(x(170), y(42), x(170), y(42) + r)
+      ..lineTo(x(170), y(136))
+      ..lineTo(x(138), y(168))
+      ..lineTo(x(46) + r, y(168))
+      ..quadraticBezierTo(x(46), y(168), x(46), y(168) - r)
+      ..lineTo(x(46), y(42) + r)
+      ..quadraticBezierTo(x(46), y(42), x(46) + r, y(42))
+      ..close();
+  }
+
+  @override
+  bool shouldRepaint(_UpdateHistoryEmptyPainter oldDelegate) =>
       oldDelegate.scheme != scheme;
 }

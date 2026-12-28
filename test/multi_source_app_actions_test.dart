@@ -23,6 +23,7 @@ import 'package:obtainium/providers/logs_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/services/app_check_store.dart';
 import 'package:obtainium/services/bulk_scan_cache.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -30,6 +31,18 @@ import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class _EmptyUpdateHistory extends UpdateHistoryProvider {
+  @override
+  Future<List<UpdateHistoryEntry>> getEntries({
+    String? query,
+    String? packageId,
+    String? listingKey,
+    UpdateHistoryTrigger? trigger,
+    UpdateHistoryEventType? eventType,
+    int? limit,
+  }) async => const <UpdateHistoryEntry>[];
+}
 
 const _packageId = 'com.google.android.apps.tachyon';
 const _installed = '376.0.977329897.public_beta.duo.android_20260907.02_p0';
@@ -171,7 +184,7 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   @override
   final LogsProvider logs = _Logs();
   @override
-  final Map<String, ({String? title, String message})> appPageErrors = {};
+  final Map<String, AppPageError> appPageErrors = {};
   @override
   final Set<String> detailPageAutoChecksInFlight = {};
   @override
@@ -194,7 +207,11 @@ class _Apps extends ChangeNotifier implements AppsProvider {
 
   @override
   void setAppPageError(String appId, Object error, {String? title}) {
-    appPageErrors[appId] = (title: title, message: error.toString());
+    appPageErrors[appId] = (
+      title: title,
+      message: error.toString(),
+      fixTarget: null,
+    );
     notifyListeners();
   }
 
@@ -328,6 +345,9 @@ void main() {
           ChangeNotifierProvider<AppsProvider>.value(value: provider),
           ChangeNotifierProvider<SettingsProvider>.value(value: settings),
           Provider<NotificationsProvider>.value(value: _Notifications()),
+          ChangeNotifierProvider<UpdateHistoryProvider>(
+            create: (_) => _EmptyUpdateHistory(),
+          ),
         ],
         child: MaterialApp(
           navigatorKey: globalNavigatorKey,

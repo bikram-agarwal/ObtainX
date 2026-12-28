@@ -8,6 +8,7 @@ import 'package:android_package_manager/android_package_manager.dart'
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/app_distribution.dart';
@@ -18,14 +19,22 @@ import 'package:obtainium/components/m3e_slider_theme.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
 import 'package:obtainium/components/access_tokens_sheet.dart';
 import 'package:obtainium/components/app_dropdown_field.dart';
+import 'package:obtainium/components/app_page_section_surface.dart';
 import 'package:obtainium/components/app_page_section_title.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/performance_recording_control.dart';
 import 'package:obtainium/components/themes_settings_section.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, showAppDialog, watchLiquidGlassEnabled;
 import 'package:obtainium/components/tv_slider_wrapper.dart';
 import 'package:obtainium/components/ui_widgets.dart'
-    show AppSwitch, AppSwitchListTile, ExplainedWhenOff, copyToClipboard;
+    show
+        AppSwitch,
+        AppSwitchListTile,
+        ExplainedWhenOff,
+        copyToClipboard,
+        unfocusTextInput;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/installers/shizuku_plugin.dart';
 import 'package:obtainium/main.dart';
@@ -44,6 +53,7 @@ import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
 import 'package:obtainium/theme/m3e_expressive_list.dart';
+import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:obtainium/widgets/app_toast.dart';
 import 'package:obtainium/services/pick_file.dart';
 import 'package:obtainium/pages/page_route_slide_up.dart';
@@ -65,6 +75,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shizuku_apk_installer/shizuku_apk_installer.dart' as shizuku;
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:obtainium/components/legacy_material_bridge.dart';
+import 'package:obtainium/components/resizable_two_pane.dart';
 
 IconData _swipeActionIcon(SwipeAction action) => switch (action) {
   SwipeAction.update => Icons.system_update_alt_rounded,
@@ -114,6 +125,9 @@ class SettingsPageState extends State<SettingsPage> {
       GlobalKey<_SourceSpecificSectionState>();
   final GlobalKey<_IntegrationsSectionState> _integrationsKey =
       GlobalKey<_IntegrationsSectionState>();
+  final ValueNotifier<AppFixHighlightSignal?> _highlightSignal =
+      ValueNotifier<AppFixHighlightSignal?>(null);
+  int _highlightNonce = 0;
   late final Future<AndroidDeviceInfo> _androidInfo =
       DeviceInfoPlugin().androidInfo;
   // Which sections are expanded (phone layout). Deliberately in memory only,
@@ -156,11 +170,11 @@ class SettingsPageState extends State<SettingsPage> {
     final bool hasUnsavedChanges =
         integrationsState?.isVirusTotalApiKeyDirty ?? false;
     if (hasUnsavedChanges) {
-      final bool? discard = await showDialog<bool>(
+      final bool? discard = await showAppDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr('discardUnsavedChangesQuestion')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('discardUnsavedPATChangesExplanation')),
@@ -191,6 +205,83 @@ class SettingsPageState extends State<SettingsPage> {
 
   static bool _sectionExpanded(Map<String, bool> expandedState, String key) {
     return expandedState[key] ?? false;
+  }
+
+  @override
+  void dispose() {
+    _highlightSignal.dispose();
+    super.dispose();
+  }
+
+  /// Opens the Settings section for [target] (expanding on phone or selecting
+  /// the category on large screens), scrolls the exact control into view, and
+  /// triggers a brief tonal highlight.
+  Future<void> focusFixTarget(AppFixTarget target) async {
+    final String? sectionKey = switch (target) {
+      AppFixTarget.settingsInstallerFix ||
+      AppFixTarget.settingsInstallerSetup => 'integrations',
+      AppFixTarget.settingsAccessTokens => 'sourceSpecific',
+      _ => null,
+    };
+    if (sectionKey == null || !mounted) return;
+
+    final bool wasExpanded = _sectionExpanded(
+      _expandedSettingsSections.value,
+      sectionKey,
+    );
+    if (!wasExpanded) {
+      _expandedSettingsSections.value = <String, bool>{
+        ..._expandedSettingsSections.value,
+        sectionKey: true,
+      };
+    }
+    if (_selectedCategory != sectionKey) {
+      setState(() {
+        _selectedCategory = sectionKey;
+      });
+    }
+
+    BuildContext? resolveTargetContext() => switch (target) {
+      AppFixTarget.settingsInstallerFix ||
+      AppFixTarget.settingsInstallerSetup =>
+        _integrationsKey.currentState?.installerRowContext,
+      AppFixTarget.settingsAccessTokens =>
+        _sourceSpecificKey.currentState?.accessTokensRowContext,
+      _ => null,
+    };
+
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+
+    final SettingsProvider sp = context.read<SettingsProvider>();
+    final bool isLargeScreen =
+        MediaQuery.sizeOf(context).width >= kLargeScreenWidthBreakpoint &&
+        !sp.alwaysUsePhoneLayout;
+
+    // On phone layout, collapsible sections animate open over 360ms; wait for
+    // the expansion to settle before the final ensureVisible so the target row
+    // lands squarely inside the viewport.
+    if (!isLargeScreen && !wasExpanded) {
+      await Future<void>.delayed(const Duration(milliseconds: 380));
+      if (!mounted) return;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+
+    final BuildContext? targetContext = resolveTargetContext();
+    if (targetContext != null && targetContext.mounted) {
+      await Scrollable.ensureVisible(
+        targetContext,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOutCubicEmphasized,
+        alignment: 0.25,
+      );
+    }
+    if (!mounted) return;
+    _highlightSignal.value = AppFixHighlightSignal(
+      target: target,
+      nonce: ++_highlightNonce,
+    );
   }
 
   @override
@@ -243,14 +334,30 @@ class SettingsPageState extends State<SettingsPage> {
     // frame, which reads as a shimmer/shiver while scrolling (made worse by the
     // app bar's BackdropFilter, which forces the content beneath it to re-raster
     // every frame). Cached layers just translate rigidly instead.
-    Widget settingsCard(List<Widget> children) {
-      return RepaintBoundary(
-        child: M3eExpressiveSettingsCard(colorScheme: cs, items: children),
+    Widget aboutCard() {
+      final Widget content = AboutSectionContent(colorScheme: cs);
+      return Builder(
+        builder: (context) {
+          if (watchLiquidGlassEnabled(context)) {
+            return SizedBox(
+              width: double.infinity,
+              child: AppPageSectionSurface(
+                backgroundColor: cs.surfaceContainer,
+                clipContent: true,
+                glassReflection: true,
+                child: content,
+              ),
+            );
+          }
+          return RepaintBoundary(
+            child: M3eExpressiveSettingsCard(colorScheme: cs, items: [content]),
+          );
+        },
       );
     }
 
     Widget collapsibleCard(String key, Widget child) {
-      // RepaintBoundary: see settingsCard above for why each section is its own
+      // RepaintBoundary: see aboutCard above for why each section is its own
       // cached layer.
       return RepaintBoundary(
         child: ValueListenableBuilder<Map<String, bool>>(
@@ -501,7 +608,10 @@ class SettingsPageState extends State<SettingsPage> {
         key: 'integrations',
         title: tr('integrations'),
         icon: Icons.extension_rounded,
-        widget: _IntegrationsSection(key: _integrationsKey),
+        widget: _IntegrationsSection(
+          key: _integrationsKey,
+          highlightSignal: _highlightSignal,
+        ),
       ),
       _SettingsCategory(
         key: 'warnings',
@@ -516,7 +626,10 @@ class SettingsPageState extends State<SettingsPage> {
           key: 'sourceSpecific',
           title: tr('sourceSpecific'),
           icon: Icons.dns_rounded,
-          widget: _SourceSpecificSection(key: _sourceSpecificKey),
+          widget: _SourceSpecificSection(
+            key: _sourceSpecificKey,
+            highlightSignal: _highlightSignal,
+          ),
         ),
       _SettingsCategory(
         key: 'themes',
@@ -546,7 +659,7 @@ class SettingsPageState extends State<SettingsPage> {
         key: 'about',
         title: tr('about'),
         icon: Icons.info_rounded,
-        widget: settingsCard([AboutSectionContent(colorScheme: cs)]),
+        widget: aboutCard(),
       ),
     ];
 
@@ -682,139 +795,123 @@ class SettingsPageState extends State<SettingsPage> {
                     )
                   : ColoredBox(color: cs.surface),
             ),
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: Theme(
-                    data: Theme.of(context).copyWith(
-                      scrollbarTheme: const ScrollbarThemeData(
-                        thumbColor: WidgetStatePropertyAll(Colors.transparent),
-                        trackColor: WidgetStatePropertyAll(Colors.transparent),
-                        trackBorderColor: WidgetStatePropertyAll(
-                          Colors.transparent,
-                        ),
-                        minThumbLength: 0,
-                      ),
+            ResizableTwoPane(
+              master: Theme(
+                data: Theme.of(context).copyWith(
+                  scrollbarTheme: const ScrollbarThemeData(
+                    thumbColor: WidgetStatePropertyAll(Colors.transparent),
+                    trackColor: WidgetStatePropertyAll(Colors.transparent),
+                    trackBorderColor: WidgetStatePropertyAll(
+                      Colors.transparent,
                     ),
-                    child: Scaffold(
-                      // Keep IME animation from relaying out the entire settings
-                      // master pane and re-rasterizing its blurred app bar every
-                      // frame. The keyboard overlays the scroll view instead.
-                      resizeToAvoidBottomInset: false,
-                      backgroundColor: sp.useGradientBackground
-                          ? Colors.transparent
-                          : cs.surface,
-                      body: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (sp.useGradientBackground)
-                            Positioned.fill(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: cs.schemePageBackgroundGradient,
-                                ),
-                              ),
-                            ),
-                          ScrollConfiguration(
-                            behavior: const _NoScrollbarBehavior(),
-                            child: CustomScrollView(
-                              key: const PageStorageKey<String>(
-                                'settings-master-scroll',
-                              ),
-                              slivers: [
-                                CustomAppBar(
-                                  title: tr('settings'),
-                                  matchGradientBackground:
-                                      sp.useGradientBackground,
-                                  progressiveBlurOverlayColor: isLargeScreen
-                                      ? cs.surface.withValues(alpha: 0.72)
-                                      : null,
-                                ),
-                                SliverPadding(
-                                  padding: const EdgeInsets.all(16),
-                                  sliver: SliverList(
-                                    delegate: SliverChildBuilderDelegate(
-                                      (context, index) => buildCategoryTile(
-                                        categoriesList[index],
-                                      ),
-                                      childCount: categoriesList.length,
-                                    ),
-                                  ),
-                                ),
-                                SliverToBoxAdapter(
-                                  child: SizedBox(
-                                    height:
-                                        MediaQuery.paddingOf(context).bottom +
-                                        24.0,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    minThumbLength: 0,
                   ),
                 ),
-                VerticalDivider(
-                  width: 1,
-                  thickness: 1,
-                  color: cs.outlineVariant.withAlpha(50),
-                ),
-                Expanded(
-                  flex: 4,
-                  child: Scaffold(
-                    // The detail pane contains text fields but does not need its
-                    // full widget tree resized on every keyboard animation frame.
-                    resizeToAvoidBottomInset: false,
-                    backgroundColor: sp.useGradientBackground
-                        ? Colors.transparent
-                        : cs.surface,
-                    body: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (sp.useGradientBackground)
-                          Positioned.fill(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: cs.schemePageBackgroundGradient,
-                              ),
+                child: Scaffold(
+                  // Keep IME animation from relaying out the entire settings
+                  // master pane and re-rasterizing its blurred app bar every
+                  // frame. The keyboard overlays the scroll view instead.
+                  resizeToAvoidBottomInset: false,
+                  backgroundColor: sp.useGradientBackground
+                      ? Colors.transparent
+                      : cs.surface,
+                  body: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (sp.useGradientBackground)
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: cs.schemePageBackgroundGradient,
                             ),
                           ),
-                        CustomScrollView(
-                          key: ValueKey(
-                            'settings-detail-${selectedCategoryObj.key}',
+                        ),
+                      ScrollConfiguration(
+                        behavior: const _NoScrollbarBehavior(),
+                        child: CustomScrollView(
+                          key: const PageStorageKey<String>(
+                            'settings-master-scroll',
                           ),
                           slivers: [
-                            // No top app bar in the detail pane: it carried no
-                            // title, so it only added a blank frosted strip. The
-                            // status-bar inset is preserved with SliverSafeArea so
-                            // the content doesn't slide under the system bar.
-                            SliverSafeArea(
-                              top: true,
-                              bottom: false,
-                              sliver: SliverPadding(
-                                padding: const EdgeInsets.all(16),
-                                sliver: SliverToBoxAdapter(
-                                  child: selectedCategoryObj.widget,
+                            CustomAppBar(
+                              title: tr('settings'),
+                              matchGradientBackground: sp.useGradientBackground,
+                              progressiveBlurOverlayColor: isLargeScreen
+                                  ? cs.surface.withValues(alpha: 0.72)
+                                  : null,
+                            ),
+                            SliverPadding(
+                              padding: const EdgeInsets.all(16),
+                              sliver: SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) =>
+                                      buildCategoryTile(categoriesList[index]),
+                                  childCount: categoriesList.length,
                                 ),
                               ),
                             ),
                             SliverToBoxAdapter(
                               child: SizedBox(
                                 height:
-                                    MediaQuery.paddingOf(context).bottom +
-                                    (!isLargeScreen ? 88.0 : 24.0),
+                                    MediaQuery.paddingOf(context).bottom + 24.0,
                               ),
                             ),
                           ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
+              detail: Scaffold(
+                // The detail pane contains text fields but does not need its
+                // full widget tree resized on every keyboard animation frame.
+                resizeToAvoidBottomInset: false,
+                backgroundColor: sp.useGradientBackground
+                    ? Colors.transparent
+                    : cs.surface,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (sp.useGradientBackground)
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: cs.schemePageBackgroundGradient,
+                          ),
+                        ),
+                      ),
+                    CustomScrollView(
+                      key: ValueKey(
+                        'settings-detail-${selectedCategoryObj.key}',
+                      ),
+                      slivers: [
+                        // No top app bar in the detail pane: it carried no
+                        // title, so it only added a blank frosted strip. The
+                        // status-bar inset is preserved with SliverSafeArea so
+                        // the content doesn't slide under the system bar.
+                        SliverSafeArea(
+                          top: true,
+                          bottom: false,
+                          sliver: SliverPadding(
+                            padding: const EdgeInsets.all(16),
+                            sliver: SliverToBoxAdapter(
+                              child: selectedCategoryObj.widget,
+                            ),
+                          ),
+                        ),
+                        SliverToBoxAdapter(
+                          child: SizedBox(
+                            height:
+                                MediaQuery.paddingOf(context).bottom +
+                                (!isLargeScreen ? 88.0 : 24.0),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -918,7 +1015,10 @@ class SettingsPageState extends State<SettingsPage> {
                               ),
                               collapsibleCard(
                                 'integrations',
-                                _IntegrationsSection(key: _integrationsKey),
+                                _IntegrationsSection(
+                                  key: _integrationsKey,
+                                  highlightSignal: _highlightSignal,
+                                ),
                               ),
                               // ── Warnings ─────────────────────────────────
                               sectionHeader(
@@ -944,6 +1044,7 @@ class SettingsPageState extends State<SettingsPage> {
                                   'sourceSpecific',
                                   _SourceSpecificSection(
                                     key: _sourceSpecificKey,
+                                    highlightSignal: _highlightSignal,
                                   ),
                                 ),
                               ],
@@ -990,9 +1091,7 @@ class SettingsPageState extends State<SettingsPage> {
                                 const _CategoriesSection(),
                               ),
                               aboutSectionHeader(),
-                              settingsCard([
-                                AboutSectionContent(colorScheme: cs),
-                              ]),
+                              aboutCard(),
                             ],
                           ),
                   ),
@@ -1381,8 +1480,8 @@ class _UpdatesSection extends StatelessWidget {
 /// Manual trigger for the background update check, shown as the first item in
 /// the Updates section (intentionally outside the settings card). Unlike
 /// pull-to-refresh — a foreground check of the currently visible list — this
-/// runs the actual background worker: check → download → install (when
-/// enabled) → notifications, across all eligible apps ([forceAll]).
+/// runs the background worker's check and notification pass across all
+/// eligible apps ([forceAll]). Manual runs only check and never install.
 class _RunBgUpdateCheckNowButton extends StatefulWidget {
   const _RunBgUpdateCheckNowButton();
 
@@ -2150,14 +2249,20 @@ class _IntOptionSliderState extends State<_IntOptionSlider> {
 
 /// Source-specific settings section — reads/writes generic source config.
 class _SourceSpecificSection extends StatefulWidget {
-  const _SourceSpecificSection({super.key});
+  const _SourceSpecificSection({super.key, required this.highlightSignal});
+
+  final ValueListenable<AppFixHighlightSignal?> highlightSignal;
 
   @override
   State<_SourceSpecificSection> createState() => _SourceSpecificSectionState();
 }
 
 class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
+  final GlobalKey _accessTokensRowKey = GlobalKey();
   late final TextEditingController _hubProxyController;
+
+  BuildContext? get accessTokensRowContext =>
+      _accessTokensRowKey.currentContext;
   // Stored pref value as of the last sync, so [didChangeDependencies] can tell
   // an external write (a backup import rewrites this key with no user
   // involvement) apart from the user's own typing.
@@ -2225,16 +2330,42 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
               sp.enableCertificatePinning = !sp.enableCertificatePinning,
         ),
         ListTile(
-          title: Text(tr('accessTokens')),
-          subtitle: Text(
-            configuredTokenLabels.isEmpty
-                ? tr('accessTokensNoTokensConfigured')
-                : configuredTokenLabels.join(', '),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+          title: Text(tr('useAndroidCertStore')),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              HelpHintIcon(
+                message: tr('useAndroidCertStoreHelp'),
+                size: 20,
+                padding: EdgeInsets.zero,
+              ),
+              AppSwitch(
+                semanticLabel: tr('useAndroidCertStore'),
+                value: sp.useAndroidCertStore,
+                onChanged: (bool value) => sp.useAndroidCertStore = value,
+              ),
+            ],
           ),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => showAccessTokensSheet(context),
+          onTap: () => sp.useAndroidCertStore = !sp.useAndroidCertStore,
+        ),
+        AppFixHighlight(
+          targets: const {AppFixTarget.settingsAccessTokens},
+          signal: widget.highlightSignal,
+          child: KeyedSubtree(
+            key: _accessTokensRowKey,
+            child: ListTile(
+              title: Text(tr('accessTokens')),
+              subtitle: Text(
+                configuredTokenLabels.isEmpty
+                    ? tr('accessTokensNoTokensConfigured')
+                    : configuredTokenLabels.join(', '),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => showAccessTokensSheet(context),
+            ),
+          ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(
@@ -2453,10 +2584,10 @@ class _CustomFontTile extends StatelessWidget {
 
   Future<void> _pickFont(BuildContext context) async {
     try {
-      final bool? proceed = await showDialog<bool>(
+      final bool? proceed = await showAppDialog<bool>(
         context: context,
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr('settingsCustomFontChoose')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('settingsCustomFontChooseExplanation')),
@@ -3033,7 +3164,9 @@ class _InteractionSection extends StatelessWidget {
 }
 
 class _IntegrationsSection extends StatefulWidget {
-  const _IntegrationsSection({super.key});
+  const _IntegrationsSection({super.key, required this.highlightSignal});
+
+  final ValueListenable<AppFixHighlightSignal?> highlightSignal;
 
   @override
   State<_IntegrationsSection> createState() => _IntegrationsSectionState();
@@ -3041,8 +3174,11 @@ class _IntegrationsSection extends StatefulWidget {
 
 class _IntegrationsSectionState extends State<_IntegrationsSection>
     with WidgetsBindingObserver {
+  final GlobalKey _installerRowKey = GlobalKey();
   bool _appManagerInstalled = false;
   bool _downgradeModuleInstalled = false;
+
+  BuildContext? get installerRowContext => _installerRowKey.currentContext;
   bool _loading = true;
   late final TextEditingController _virusTotalApiKeyController;
   // Stored pref value as of the last sync - see [didChangeDependencies].
@@ -3373,8 +3509,7 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
                                     icon: const Icon(Icons.save_rounded),
                                     onPressed: buttonIsEnabled
                                         ? () async {
-                                            FocusManager.instance.primaryFocus
-                                                ?.unfocus();
+                                            unfocusTextInput();
                                             if (enteredText.isEmpty) {
                                               sp.setSettingString(
                                                 virusTotalApiKeyKey,
@@ -3438,109 +3573,126 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            kM3eSettingsCardHorizontalInset,
-            12,
-            kM3eSettingsCardHorizontalInset,
-            12,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              appDropdownField<String>(
-                key: ValueKey('installerMode_${sp.installerMode}'),
-                context: context,
-                value: sp.installerMode,
-                labelText: tr('installerMode'),
-                updateInternalValueOnChange: false,
-                items: [
-                  DropdownMenuItem<String>(
-                    value: 'system',
-                    child: Text(tr('installerModeStock')),
-                  ),
-                  DropdownMenuItem<String>(
-                    value: 'shizuku',
-                    child: Text(tr('installerModeShizuku')),
-                  ),
-                  DropdownMenuItem<String>(
-                    value: 'dhizuku',
-                    child: Text(tr('installerModeDhizuku')),
-                  ),
-                  DropdownMenuItem<String>(
-                    value: 'external',
-                    child: Text(tr('installerModeThirdParty')),
-                  ),
-                  DropdownMenuItem<String>(
-                    value: 'root',
-                    child: Text(tr('installMethodRoot')),
-                  ),
-                ],
-                onChanged: (String? mode) async {
-                  if (mode == null) return;
-                  if (mode == 'shizuku' || mode == 'dhizuku') {
-                    final String binderNotFoundKey = mode == 'dhizuku'
-                        ? 'dhizukuBinderNotFound'
-                        : 'shizukuBinderNotFound';
-                    final shizuku.InstallerMode pluginMode = mode == 'dhizuku'
-                        ? shizuku.InstallerMode.dhizuku
-                        : shizuku.InstallerMode.shizuku;
-                    String? resCode;
-                    try {
-                      resCode = await checkShizukuPluginPermission(pluginMode);
-                    } on Exception {
-                      if (!context.mounted) return;
-                      showError(ObtainiumError(tr(binderNotFoundKey)));
-                      return;
-                    }
-                    if (!context.mounted) return;
-                    if (isShizukuPluginPermissionGranted(pluginMode, resCode)) {
-                      sp.installerMode = mode;
-                    } else {
-                      switch (resCode) {
-                        case 'services_not_found':
-                          showError(ObtainiumError(tr(binderNotFoundKey)));
-                        case 'old_shizuku':
-                          showError(ObtainiumError(tr('shizukuOld')));
-                        case 'old_android_with_adb':
-                          showError(
-                            ObtainiumError(tr('shizukuOldAndroidWithADB')),
-                          );
-                        default:
-                          showError(ObtainiumError(tr('cancelled')));
-                      }
-                    }
-                  } else if (mode == 'root') {
-                    // Switches only once su grants it; a denial keeps the
-                    // current installer (upstream #3277 fell back to stock).
-                    final bool granted = await RootInstaller(sp)
-                        .checkPermission();
-                    if (!context.mounted) return;
-                    if (granted) {
-                      sp.installerMode = mode;
-                    } else {
-                      showError(ObtainiumError(tr('rootNotGranted')));
-                    }
-                  } else {
-                    sp.installerMode = mode;
-                  }
-                },
+        AppFixHighlight(
+          targets: const {
+            AppFixTarget.settingsInstallerFix,
+            AppFixTarget.settingsInstallerSetup,
+          },
+          signal: widget.highlightSignal,
+          child: KeyedSubtree(
+            key: _installerRowKey,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                kM3eSettingsCardHorizontalInset,
+                12,
+                kM3eSettingsCardHorizontalInset,
+                12,
               ),
-              if (sp.installerMode == 'shizuku' || sp.installerMode == 'root')
-                AppSwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(tr('shizukuPretendToBeGooglePlay')),
-                  value: sp.shizukuPretendToBeGooglePlay,
-                  onChanged: (bool value) =>
-                      sp.shizukuPretendToBeGooglePlay = value,
-                ),
-              if (sp.installerMode == 'external')
-                const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: _ExternalInstallerTile(),
-                ),
-            ],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  appDropdownField<String>(
+                    key: ValueKey('installerMode_${sp.installerMode}'),
+                    context: context,
+                    value: sp.installerMode,
+                    labelText: tr('installerMode'),
+                    updateInternalValueOnChange: false,
+                    items: [
+                      DropdownMenuItem<String>(
+                        value: 'system',
+                        child: Text(tr('installerModeStock')),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'shizuku',
+                        child: Text(tr('installerModeShizuku')),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'dhizuku',
+                        child: Text(tr('installerModeDhizuku')),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'external',
+                        child: Text(tr('installerModeThirdParty')),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'root',
+                        child: Text(tr('installMethodRoot')),
+                      ),
+                    ],
+                    onChanged: (String? mode) async {
+                      if (mode == null) return;
+                      if (mode == 'shizuku' || mode == 'dhizuku') {
+                        final String binderNotFoundKey = mode == 'dhizuku'
+                            ? 'dhizukuBinderNotFound'
+                            : 'shizukuBinderNotFound';
+                        final shizuku.InstallerMode pluginMode =
+                            mode == 'dhizuku'
+                            ? shizuku.InstallerMode.dhizuku
+                            : shizuku.InstallerMode.shizuku;
+                        String? resCode;
+                        try {
+                          resCode = await checkShizukuPluginPermission(
+                            pluginMode,
+                          );
+                        } on Exception {
+                          if (!context.mounted) return;
+                          showError(ObtainiumError(tr(binderNotFoundKey)));
+                          return;
+                        }
+                        if (!context.mounted) return;
+                        if (isShizukuPluginPermissionGranted(
+                          pluginMode,
+                          resCode,
+                        )) {
+                          sp.installerMode = mode;
+                        } else {
+                          switch (resCode) {
+                            case 'services_not_found':
+                              showError(ObtainiumError(tr(binderNotFoundKey)));
+                            case 'old_shizuku':
+                              showError(ObtainiumError(tr('shizukuOld')));
+                            case 'old_android_with_adb':
+                              showError(
+                                ObtainiumError(tr('shizukuOldAndroidWithADB')),
+                              );
+                            default:
+                              showError(ObtainiumError(tr('cancelled')));
+                          }
+                        }
+                      } else if (mode == 'root') {
+                        // Switches only once su grants it; a denial keeps the
+                        // current installer (upstream #3277 fell back to stock).
+                        final bool granted = await RootInstaller(sp)
+                            .checkPermission();
+                        if (!context.mounted) return;
+                        if (granted) {
+                          sp.installerMode = mode;
+                        } else {
+                          showError(ObtainiumError(tr('rootNotGranted')));
+                        }
+                      } else {
+                        sp.installerMode = mode;
+                      }
+                    },
+                  ),
+                  if (sp.installerMode == 'shizuku' ||
+                      sp.installerMode == 'root')
+                    AppSwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(tr('shizukuPretendToBeGooglePlay')),
+                      value: sp.shizukuPretendToBeGooglePlay,
+                      onChanged: (bool value) =>
+                          sp.shizukuPretendToBeGooglePlay = value,
+                    ),
+                  if (sp.installerMode == 'external')
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: _ExternalInstallerTile(),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ],
@@ -4375,7 +4527,7 @@ class _LogsSheetState extends State<LogsSheet> {
           TextButton(
             onPressed: () async {
               final bool confirmed =
-                  (await showDialog<Map<String, dynamic>?>(
+                  (await showAppDialog<Map<String, dynamic>?>(
                     context: context,
                     builder: (BuildContext modalContext) {
                       return GeneratedFormModal(

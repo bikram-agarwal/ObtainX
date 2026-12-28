@@ -4,12 +4,16 @@ import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
+import 'package:obtainium/components/app_page_section_surface.dart';
 import 'package:obtainium/components/app_page_section_title.dart';
 import 'package:obtainium/components/app_dropdown_field.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, showAppDialog;
 import 'package:obtainium/components/category_action_chip.dart';
 import 'package:obtainium/components/generated_form_model.dart';
 import 'package:obtainium/components/m3e_slider_theme.dart';
 import 'package:obtainium/components/theme_accent_settings_section.dart';
+import 'package:obtainium/components/tv_focus.dart' show TvTextFieldFocus;
 import 'package:obtainium/components/tv_slider_wrapper.dart';
 import 'package:obtainium/components/ui_widgets.dart' show AppSwitch;
 import 'package:obtainium/custom_errors.dart';
@@ -84,6 +88,7 @@ class GeneratedForm extends StatefulWidget {
     this.prominentSectionHeaders = false,
     this.outlinedFieldsExternalLabels = false,
     this.wrapFormSectionsInCards = false,
+    this.useGlassSectionCards = false,
     this.outlinedFieldBorderRadius,
     this.tileMode = false,
   });
@@ -105,6 +110,9 @@ class GeneratedForm extends StatefulWidget {
 
   /// Group each [GeneratedFormSectionHeader] block in an app-page style card.
   final bool wrapFormSectionsInCards;
+
+  /// Uses the app-page surface for section cards, including in Liquid Glass mode.
+  final bool useGlassSectionCards;
 
   /// Upstream compatibility flag (settings-tile styled forms). The fork renders
   /// its own styled fields, so this is accepted for API parity but does not
@@ -694,112 +702,6 @@ class _ThemePinnedDropdownFormField extends StatelessWidget {
       );
     }
     return field;
-  }
-}
-
-/// TV: keeps a text field out of the remote's way until SELECT activates it.
-///
-/// A focused text field takes the arrow keys for its caret, so a remote that
-/// lands in one can't leave it. This puts a focusable frame around the field
-/// instead; SELECT (or Enter) hands focus to the field, and when the field
-/// loses focus (Done, BACK) the frame takes it back. Everything inside the
-/// field, suffix buttons included, stays out of D-pad traversal until then,
-/// so a button the remote must reach belongs beside the field.
-///
-/// The frame's ring follows the field's corners ([borderRadius], the radius
-/// the field's own decoration uses) and is painted over the field: ObtainX's
-/// fields are filled, so a ring behind one would be hidden by its fill except
-/// at the corners (v1.7.5 sync U2, upstream #3491).
-class TvTextFieldFocus extends StatefulWidget {
-  final Widget child;
-  final FocusNode textFocusNode;
-  final double borderRadius;
-
-  const TvTextFieldFocus({
-    super.key,
-    required this.child,
-    required this.textFocusNode,
-    this.borderRadius = 4,
-  });
-
-  @override
-  State<TvTextFieldFocus> createState() => _TvTextFieldFocusState();
-}
-
-class _TvTextFieldFocusState extends State<TvTextFieldFocus> {
-  final FocusNode _outerFocus = FocusNode();
-  bool _activated = false;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.textFocusNode.addListener(_onTextFocusChange);
-  }
-
-  @override
-  void didUpdateWidget(covariant TvTextFieldFocus oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.textFocusNode != oldWidget.textFocusNode) {
-      oldWidget.textFocusNode.removeListener(_onTextFocusChange);
-      widget.textFocusNode.addListener(_onTextFocusChange);
-    }
-  }
-
-  void _onTextFocusChange() {
-    if (!widget.textFocusNode.hasFocus && _activated) {
-      setState(() => _activated = false);
-      _outerFocus.requestFocus();
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.textFocusNode.removeListener(_onTextFocusChange);
-    _outerFocus.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Off TV the field is tapped and typed into directly; the frame would
-    // only get in the way (and keep the field from taking focus).
-    bool isTV;
-    try {
-      isTV = context.select<SettingsProvider, bool>((s) => s.isTV);
-    } on ProviderNotFoundException {
-      isTV = false;
-    }
-    if (!isTV) return widget.child;
-    return Focus(
-      focusNode: _outerFocus,
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.enter)) {
-          setState(() => _activated = true);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            widget.textFocusNode.requestFocus();
-          });
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: ListenableBuilder(
-        listenable: _outerFocus,
-        builder: (context, child) => Container(
-          foregroundDecoration: _outerFocus.hasFocus && !_activated
-              ? BoxDecoration(
-                  border: Border.all(
-                    color: Theme.of(context).colorScheme.primary,
-                    width: 2,
-                  ),
-                  borderRadius: BorderRadius.circular(widget.borderRadius),
-                )
-              : null,
-          child: ExcludeFocus(excluding: !_activated, child: widget.child),
-        ),
-      ),
-    );
   }
 }
 
@@ -1450,9 +1352,8 @@ class _GeneratedFormState extends State<GeneratedForm> {
           // (final-iteration) values by the time the closures are invoked.
           final tagInput = widget.items[r][e] as GeneratedFormTagInput;
           Future<void> onAddPressed() async {
-            final NavigatorState navigator = Navigator.of(context);
             final result = await showCategorySheet(
-              navigator.context,
+              context,
               initialColor: generateRandomLightColor(),
               initialName: '',
             );
@@ -1572,11 +1473,8 @@ class _GeneratedFormState extends State<GeneratedForm> {
                                 final oldEntry = temp.entries.firstWhere(
                                   (e) => e.value.value,
                                 );
-                                final NavigatorState navigator = Navigator.of(
-                                  context,
-                                );
                                 final result = await showCategorySheet(
-                                  navigator.context,
+                                  context,
                                   initialColor: Color(oldEntry.value.key),
                                   initialName: oldEntry.key,
                                 );
@@ -1632,7 +1530,7 @@ class _GeneratedFormState extends State<GeneratedForm> {
                                     null) {
                                   final message =
                                       tagInput.deleteConfirmationMessage!;
-                                  showDialog<Map<String, dynamic>?>(
+                                  showAppDialog<Map<String, dynamic>?>(
                                     context: context,
                                     builder: (BuildContext ctx) {
                                       return GeneratedFormModal(
@@ -1715,6 +1613,7 @@ class _GeneratedFormState extends State<GeneratedForm> {
                     outlinedFieldsExternalLabels:
                         widget.outlinedFieldsExternalLabels,
                     wrapFormSectionsInCards: widget.wrapFormSectionsInCards,
+                    useGlassSectionCards: widget.useGlassSectionCards,
                     items:
                         cloneFormItems(
                               (widget.items[r][e] as GeneratedFormSubForm)
@@ -1858,18 +1757,26 @@ class _GeneratedFormState extends State<GeneratedForm> {
           }
           sectionChildren.add(rowBars[2 * rowIndex]);
         }
+        final Widget cardBody = Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: sectionChildren,
+          ),
+        );
         sectionCards.add(
-          Container(
-            margin: const EdgeInsets.only(top: 8, bottom: 8),
-            decoration: appPageSectionCardDecoration(context),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: sectionChildren,
-              ),
-            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: widget.useGlassSectionCards
+                ? AppPageSectionSurface(
+                    showStandardBorder: true,
+                    child: cardBody,
+                  )
+                : Container(
+                    decoration: appPageSectionCardDecoration(context),
+                    child: cardBody,
+                  ),
           ),
         );
       }
@@ -1926,7 +1833,7 @@ class _GeneratedFormModalState extends State<GeneratedFormModal> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return AppAlertDialog(
       scrollable: true,
       title: Text(widget.title),
       contentPadding: appDialogContentPadding,

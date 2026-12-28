@@ -130,19 +130,16 @@ void main() {
         '%22additionalSettings%22%3A%22%7B%7D%22%2C%22overrideSource%22%3A'
         '%22FDroidRepo%22%7D';
     final Uri parsedApp = Uri.parse(queryAppLink);
-    expect(
-      (jsonDecode(linkPayload(parsedApp)) as Map)['apps'],
-      [
-        {
-          'id': 'com.example.app',
-          'url': 'https://example.com/repo?appId=com.example.app',
-          'author': 'Example',
-          'name': 'Example',
-          'additionalSettings': '{}',
-          'overrideSource': 'FDroidRepo',
-        },
-      ],
-    );
+    expect((jsonDecode(linkPayload(parsedApp)) as Map)['apps'], [
+      {
+        'id': 'com.example.app',
+        'url': 'https://example.com/repo?appId=com.example.app',
+        'author': 'Example',
+        'name': 'Example',
+        'additionalSettings': '{}',
+        'overrideSource': 'FDroidRepo',
+      },
+    ]);
 
     final Uri? importedApp = linkImportIn(queryAppLink);
     expect(importedApp?.host, 'app');

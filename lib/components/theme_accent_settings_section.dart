@@ -5,6 +5,8 @@ import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/providers/settings_provider.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, showAppDialog;
 import 'package:obtainium/components/tv_slider_wrapper.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
@@ -52,10 +54,10 @@ class _ThemeAccentSwatchesItemState extends State<_ThemeAccentSwatchesItem> {
     final SettingsProvider settings = context.read<SettingsProvider>();
 
     Future<void> confirmRemoveHex(String hex) async {
-      final bool? ok = await showDialog<bool>(
+      final bool? ok = await showAppDialog<bool>(
         context: context,
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr('settingsCustomSeedRemoveTitle')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('settingsCustomSeedRemoveMessage')),

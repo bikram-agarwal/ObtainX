@@ -20,7 +20,9 @@
   - [Backup, import, restore](#backup-import-restore)
   - [Bulk import device apps](#bulk-import-device-apps)
   - [Folders](#folders)
+  - [Update history](#update-history)
   - [On-Demand Only](#on-demand-only)
+  - [Liquid Glass UI](#liquid-glass-ui)
   - [Clearer app statuses](#clearer-app-statuses)
   - [Needs attention](#needs-attention)
   - [Installer choice - why this fork exists](#installer-choice---why-this-fork-exists)
@@ -28,7 +30,7 @@
 
 ## UI and feature comparisons
 
-**Material 3 Expressive everywhere** – Full M3 Expressive treatment across every screen: cards, motion, sliders, and controls that feel like one coherent product across your app list, app details, adding apps, and settings. ObtainX adopted this in March 2026, well ahead of Obtainium's own Material 3 Expressive redesign in July 2026.
+**Material 3 Expressive everywhere — plus optional Liquid Glass** – Full M3 Expressive treatment across every screen: cards, motion, sliders, and controls that feel like one coherent product across your app list, app details, adding apps, and settings. ObtainX adopted this in March 2026, well ahead of Obtainium's own Material 3 Expressive redesign in July 2026 — and goes further with an optional **[Liquid Glass](#liquid-glass-ui)** mode that brings refractive frosted glass to the floating navigation pill, sheets, dialogs, menus, FABs, and toasts.
 
 ### Home page and apps list
 
@@ -326,7 +328,17 @@ ObtainX's filters provide tri-state options (neutral/include/exclude) plus Any/A
     <tr>
         <td>Changelog view</td>
         <td>• Centered, narrow panel squishes text vertically<br>• Completely obscures the center of the screen<br>• Doesn't show screenshots present in release notes</td>
-        <td>• Full-width bottom sheet (wider, better readable text layout)<br>• Keeps background app context visible<br>• Shows screenshots present in release notes<br>• Fetches changelog from GitLab apps too<br>• Relative changelog images resolve on Forgejo instances, not only codeberg.org</td>
+        <td>• Full-width bottom sheet (wider, better readable text layout)<br>• Keeps background app context visible<br>• Shows screenshots present in release notes<br>• Renders styled GitHub Markdown alert callouts (Note, Tip, Important, Warning, Caution) and subscripts<br>• Fetches changelog from GitLab apps too<br>• Relative changelog images resolve on Forgejo instances, not only codeberg.org</td>
+    </tr>
+    <tr>
+        <td>Update history</td>
+        <td>✗</td>
+        <td>✓ <a href="#update-history">Dedicated Update History</a> (global and per-app) with exact timestamps, stored per-version changelogs, and filtering</td>
+    </tr>
+    <tr>
+        <td>Rebuilt assets &amp; Reinstall</td>
+        <td>✗</td>
+        <td>✓ Catch silent hotfixes when a developer re-uploads a rebuilt APK under the same version, plus an optional <i>Reinstall</i> button to repair a broken install or switch APK variants in one tap</td>
     </tr>
     <tr>
         <td>Update check configuration</td>
@@ -479,14 +491,14 @@ ObtainX groups a source's additional options into labeled section cards, so that
 
 ### Adding apps: search across stores
 
-ObtainX searches 12 stores (3 more than Obtainium), shows them all as chips upfront, shows the result on the same page with each result showing store badge. You can also change store selection afterwards and re-search without leaving the page; Obtainium searches 9 stores through a two-dialog flow with no store badges on results.
+ObtainX searches 15 stores (5 more than Obtainium), shows them all as chips upfront, shows the result on the same page with each result showing store badge. You can also change store selection afterwards and re-search without leaving the page; Obtainium searches 10 stores through a two-dialog flow with no store badges on results.
 
 <table>
     <tr><th width="26%">Feature</th><th width="37%">Obtainium</th><th width="37%">ObtainX</th></tr>
     <tr>
         <td>Searchable sources</td>
-        <td>9 — GitHub, GitLab, Codeberg, F-Droid, F-Droid repo, Vivo App Store, RuStore, Huawei AppGallery, Uptodown</td>
-        <td>12 — those 9 <strong>plus</strong> IzzyOnDroid, CoolApk, Tencent</td>
+        <td>10 — GitHub, GitLab, Codeberg, F-Droid, F-Droid repo, Vivo App Store, RuStore, Huawei AppGallery, Uptodown, Samsung Galaxy Store</td>
+        <td>15 — those 10 <strong>plus</strong> IzzyOnDroid, CoolApk, Tencent, GitCode, Gitee</td>
     </tr>
     <tr>
         <td>All sources visible upfront</td>
@@ -603,14 +615,14 @@ Both now support exact color pick and rename-with-propagation; ObtainX adds cont
         <td>Yes (added March 2026)</td>
     </tr>
     <tr>
-        <td>Collapsible sections (independent + collapse-all)</td>
-        <td>✗ always expanded</td>
-        <td>✓ collapse selectively or all, state persisted</td>
+        <td>Settings navigation</td>
+        <td>Different page for each group, you go back & forth</td>
+        <td>All settings on one page, under collapsible groups</td>
     </tr>
     <tr>
         <td>Theme options</td>
         <td>• System, light, dark, black<br>• Standard, Vibrant, Expressive, Material You<br>• HSL color wheel to choose theme color</td>
-        <td>• System, light, dark, AMOLED<br>• 9 palette styles<br>• Material You + 10 preset color + hue slider + hex input for exact color of your choice<br>• Control color shading intensity<br>• Gradient background instead of static color<br>• Frosted glass progressive blur effect<br>• Control card corner roundness</td>
+        <td>• System, light, dark, AMOLED<br>• 9 palette styles<br>• Material You + 10 preset color + hue slider + hex input for exact color of your choice<br>• Control color shading intensity<br>• Gradient background instead of static color<br>• Frosted glass progressive blur effect<br>• Optional Liquid Glass refractive frosted UI<br>• Control card corner roundness</td>
     </tr>
 </table>
 
@@ -648,7 +660,12 @@ ObtainX pioneered the large-screen layout (v2.9.0, June 2026); Obtainium added a
     <tr>
         <td>Persistent side navigation rail</td>
         <td>✗ (no nav rail anywhere)</td>
-        <td>✓ persistent left rail across screens</td>
+        <td>✓ persistent left rail/pill across screens</td>
+    </tr>
+    <tr>
+        <td>Resizable split panes</td>
+        <td>✗ fixed width</td>
+        <td>✓ drag divider handle to resize left/right panes</td>
     </tr>
     <tr>
         <td>Add-app adapts to big screen</td>
@@ -685,22 +702,22 @@ ObtainX pioneered the large-screen layout (v2.9.0, June 2026); Obtainium added a
     </tr>
     <tr>
         <td width="50%" align="center" valign="top">
-            <img src="../assets/screenshots/Compare_Tablet_AddApp_1.webp" alt="Obtainium apps list on a tablet" width="400" /><br />
-            <strong>Obtainium - add app</strong>
+            <img src="../assets/screenshots/Compare_Tablet_AddApp_1.webp" alt="Obtainium add app page on a tablet" width="400" /><br />
+            <strong>Obtainium - add app via basic URL & search</strong>
         </td>
         <td width="50%" align="center" valign="top">
-            <img src="../fastlane/metadata/android/en-US/images/phoneScreenshots/tablet_03_add.jpg" alt="ObtainX app list on a tablet" width="400" /><br />
-            <strong>ObtainX - add app</strong>
+            <img src="../fastlane/metadata/android/en-US/images/phoneScreenshots/tablet_03_add.jpg" alt="ObtainX add app page on a tablet" width="400" /><br />
+            <strong>ObtainX - bulk import & more sources</strong>
         </td>
     </tr>
     <tr>
         <td width="50%" align="center" valign="top">
             <img src="../assets/screenshots/Compare_Tablet_Settings_1.webp" alt="Obtainium settings on a tablet" width="400" /><br />
-            <strong>Obtainium - Settings - one long page</strong>
+            <strong>Obtainium - single-pane Settings (back & forth)</strong>
         </td>
         <td width="50%" align="center" valign="top">
             <img src="../fastlane/metadata/android/en-US/images/phoneScreenshots/tablet_04_settings.jpg" alt="ObtainX settings on a tablet — categories on the left, detail on the right" width="400" /><br />
-            <strong>ObtainX - Settings - grouped sections</strong>
+            <strong>ObtainX - two-pane Settings (instant switching)</strong>
         </td>
     </tr>
 </table>
@@ -737,7 +754,7 @@ ObtainX puts this on a dedicated **Backup** tab:
 
 - **Import** merges the backup into what you already have. You pick which apps (and whether settings, with or without secrets) to bring in. Matching app IDs are updated; new ones are added.
 - **Restore** resets ObtainX to out-of-the-box defaults first (tracked apps and settings), then applies only what you choose from the backup.
-- **More than apps and settings** - ObtainX can also back up downloaded APKs and app icons to folders you pick (custom icons you set, and icons it deduced from an APK or another store). After a reinstall or a new device, reconnect those folders to bring the files and icons back.
+- **More than apps and settings** - ObtainX also includes your **Update History** in backups, and can back up downloaded APKs and app icons to folders you pick (custom icons you set, and icons it deduced from an APK or another store). After a reinstall or a new device, reconnect those folders to bring the files and icons back.
 
 <p align="center">
 <img src="../fastlane/metadata/android/en-US/images/phoneScreenshots/06_import_export.jpg" alt="ObtainX Backup tab" width="300" />
@@ -799,6 +816,19 @@ ObtainX adds **Folders**: persistent named views that pull apps off the main lis
 
 ---
 
+### Update history
+
+Obtainium doesn't keep a history of what it installed or updated — once an update finishes, there's no record of when it happened or what version you came from.
+
+ObtainX includes a dedicated **Update History** page (available globally or scoped to a single app from its details page):
+
+- **Exact installation log** — Records every install, update, downgrade, and track-only event with exact local timestamps, previous → new versions, and Manual/Automatic badges.
+- **Stored per-update changelogs** — Saves the release notes for each recorded version so you can inspect historical changelogs on demand, even after newer releases arrive.
+- **Search, and filter** — Filter by app, search query, trigger (Manual/Automatic), event type, or date range.
+- **Scoped deletion & backup support** — Delete all history or only the currently filtered entries with confirmation, and carry your history across devices via ObtainX backups.
+
+---
+
 ### On-Demand Only
 
 Obtainium checks every tracked app on its refresh schedule — every hour, every few hours, however you've set it. That's fine for most apps, but some you simply don't need polled constantly.
@@ -810,6 +840,12 @@ ObtainX lets you mark individual apps as **On-Demand Only**. Apps with this flag
 - **Apps that rarely change** — Niche tools, archived apps, or anything that updates in a long while. No point waking your phone for them every hour.
 - **Apps you want full control over** — If you prefer to audit what's being updated rather than letting the background refresh decide for you, move those apps here and update them deliberately.
 - **Reduce background noise** — Fewer background checks means fewer notifications, less network use, and a quieter update count badge on the main list.
+
+---
+
+### Liquid Glass UI
+
+Turn on **Liquid Glass** in Settings → Appearance for a translucent, refractive frosted-glass look across ObtainX's floating chrome — the navigation pill, bottom sheets, dialogs, dropdown menus, FABs, and toasts. Underlying colors and cards glow softly through while keeping foreground controls crisp and readable in light, dark, and AMOLED themes (and automatically steps aside when *Reduce visual effects* is enabled).
 
 ---
 
@@ -866,7 +902,7 @@ Some problems can't fix themselves; they need you. ObtainX gathers those apps in
 - **Flagged or unverified**: VirusTotal flagged the release, or it failed a reproducible-build or attestation check you enforce. Background updates skip it instead of downloading it again.
 - **Repository renamed**: the tracked repo moved. Tap *Update URL* to follow it.
 
-An app leaves the group by itself once the problem is resolved, for example by a newer release, an edited filter, or a successful install. Obtainium has no equivalent.
+An app leaves the group by itself once the problem is resolved, for example by a newer release, an edited filter, or a successful install. Configuration errors for missing/broken external installers, access tokens, or lost backup/APK folders also offer one-tap **Fix** / **Set up** / **Add token** actions that jump straight to and highlight the relevant setting. Obtainium has no equivalent.
 
 ---
 

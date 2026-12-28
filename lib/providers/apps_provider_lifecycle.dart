@@ -16,6 +16,8 @@ import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/folders/app_folder.dart';
 import 'package:obtainium/providers/logs_provider.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show showAppDialog;
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
@@ -364,6 +366,18 @@ extension AppsProviderLifecycle on AppsProvider {
             !app.usesVersionCodeAsOsVersion) {
           installed = pending.version;
         }
+        final App confirmedAppSnapshot = app.copyWith(
+          installedVersion: installed,
+          additionalSettings: settings,
+        );
+        unawaited(
+          recordInstallHistoryEntry(
+            appBeforeInstall: originalApp,
+            appAfterInstall: confirmedAppSnapshot,
+            packageInfo: installedInfo,
+            release: pending,
+          ),
+        );
       }
       final bool devicePackageChanged =
           (previousObservedVersionCode != null &&
@@ -1964,9 +1978,7 @@ extension AppsProviderLifecycle on AppsProvider {
       );
     }
 
-    final ({String? title, String message})? pageError = appPageErrors.remove(
-      previousListingKey,
-    );
+    final AppPageError? pageError = appPageErrors.remove(previousListingKey);
     if (pageError != null) {
       appPageErrors[newListingKey] = pageError;
     }
@@ -1987,7 +1999,7 @@ extension AppsProviderLifecycle on AppsProvider {
           (a) => a.installedVersion != null && !a.settings.getBool('trackOnly'),
         )
         .isNotEmpty;
-    final Map<String, dynamic>? values = await showDialog(
+    final Map<String, dynamic>? values = await showAppDialog(
       context: context,
       builder: (BuildContext ctx) {
         return GeneratedFormModal(

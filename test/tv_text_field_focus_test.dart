@@ -1,8 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:obtainium/components/generated_form_renderer.dart'
-    show TvTextFieldFocus;
+import 'package:obtainium/components/tv_focus.dart' show TvTextFieldFocus;
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:provider/provider.dart';
 
@@ -83,6 +82,37 @@ void main() {
     expect(textFocus.hasFocus, isTrue);
   });
 
+  // Pressed, it would open the on-screen keyboard, which then takes the
+  // release as its own Enter and submits the field.
+  testWidgets('on TV Enter enters the field when released', (tester) async {
+    final FocusNode textFocus = await pumpField(tester, isTV: true);
+    frameOf(tester).focusNode!.requestFocus();
+    await tester.pump();
+    // The release of an Enter pressed elsewhere does nothing.
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(textFocus.hasFocus, isFalse);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(textFocus.hasFocus, isFalse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(textFocus.hasFocus, isTrue);
+  });
+
+  testWidgets('Enter typed in the field is left to it', (tester) async {
+    final FocusNode textFocus = await pumpField(tester, isTV: true);
+    frameOf(tester).focusNode!.requestFocus();
+    await tester.pump();
+    expect(await tester.sendKeyEvent(LogicalKeyboardKey.select), isTrue);
+    await tester.pumpAndSettle();
+    expect(textFocus.hasFocus, isTrue);
+    // Handled here, it would neither submit nor add a line.
+    expect(await tester.sendKeyDownEvent(LogicalKeyboardKey.enter), isFalse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+  });
+
   // v1.7.5 sync U2 (upstream #3491): the ring follows the field's corners and
   // is painted over it, since ObtainX's filled fields would hide a ring drawn
   // behind them.
@@ -117,5 +147,26 @@ void main() {
     final BoxDecoration decoration =
         ringBox(tester).foregroundDecoration! as BoxDecoration;
     expect(decoration.borderRadius, BorderRadius.circular(4));
+  });
+
+  testWidgets('closing the on-screen keyboard goes back to the frame', (
+    tester,
+  ) async {
+    final FocusNode textFocus = await pumpField(tester, isTV: true);
+    addTearDown(tester.view.resetViewInsets);
+    frameOf(tester).focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    await tester.pump();
+    expect(textFocus.hasFocus, isTrue);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pump();
+    expect(textFocus.hasFocus, isTrue);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(textFocus.hasFocus, isFalse);
+    expect(frameOf(tester).focusNode!.hasPrimaryFocus, isTrue);
   });
 }

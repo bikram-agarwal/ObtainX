@@ -218,6 +218,7 @@ class UpdateHealthPage extends StatelessWidget {
             slivers: [
               CustomAppBar(
                 title: tr('updateHealth'),
+                compact: true,
                 matchGradientBackground: settingsProvider.useGradientBackground,
                 leading: IconButton(
                   icon: const Icon(Icons.arrow_back),

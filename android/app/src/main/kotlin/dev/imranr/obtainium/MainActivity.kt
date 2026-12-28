@@ -325,6 +325,7 @@ class MainActivity : FlutterActivity() {
     private var updateCheckForegroundServiceHolds = 0
     private var openPersistedDocumentTreeResult: MethodChannel.Result? = null
     private var shareChannel: MethodChannel? = null
+    private var deviceAppsChannel: MethodChannel? = null
     private var initialSharedTextConsumed = false
     private var pendingSharedText: String? = null
 
@@ -538,6 +539,66 @@ class MainActivity : FlutterActivity() {
         )
     }
 
+    private fun resolveSystemFirstDayOfWeek(
+        config: Configuration = resources.configuration,
+    ): Int? {
+        fun unicodeFirstDayIndex(locale: Locale?): Int? =
+            when (locale?.getUnicodeLocaleType("fw")?.lowercase(Locale.ROOT)) {
+                "sun" -> 0
+                "mon" -> 1
+                "tue" -> 2
+                "wed" -> 3
+                "thu" -> 4
+                "fri" -> 5
+                "sat" -> 6
+                else -> null
+            }
+        if (!config.locales.isEmpty) {
+            unicodeFirstDayIndex(config.locales[0])?.let { return it }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val managerLocales = getSystemService(LocaleManager::class.java)?.systemLocales
+            if (managerLocales != null && !managerLocales.isEmpty) {
+                unicodeFirstDayIndex(managerLocales[0])?.let { return it }
+            }
+        }
+        unicodeFirstDayIndex(Locale.getDefault(Locale.Category.FORMAT))?.let { return it }
+        val systemLocales = Resources.getSystem().configuration.locales
+        if (!systemLocales.isEmpty) {
+            unicodeFirstDayIndex(systemLocales[0])?.let { return it }
+        }
+        val effectiveLocales = dateOrderContext().resources.configuration.locales
+        val calendarLocale = if (!effectiveLocales.isEmpty) effectiveLocales[0] else Locale.getDefault()
+        val firstDay = android.icu.util.Calendar.getInstance(calendarLocale).firstDayOfWeek
+        return if (firstDay in android.icu.util.Calendar.SUNDAY..android.icu.util.Calendar.SATURDAY) {
+            firstDay - android.icu.util.Calendar.SUNDAY
+        } else {
+            null
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val channel = deviceAppsChannel ?: return
+        val dateOrder = try {
+            String(DateFormat.getDateFormatOrder(dateOrderContext()))
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        val firstDay = try {
+            resolveSystemFirstDayOfWeek(newConfig)
+        } catch (_: Exception) {
+            null
+        }
+        channel.invokeMethod(
+            "onSystemDateSettingsChanged",
+            mapOf(
+                "dateFormatOrder" to dateOrder,
+                "firstDayOfWeek" to firstDay,
+            ),
+        )
+    }
+
     override fun onNewIntent(intent: Intent) {
         try {
             super.onNewIntent(intent)
@@ -602,10 +663,11 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
-        MethodChannel(
+        deviceAppsChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             DEVICE_APPS_CHANNEL,
-        ).setMethodCallHandler { call, result ->
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "getApplicationLabels" -> {
                     val packageNames = call.argument<List<String>>("packageNames")
@@ -730,6 +792,18 @@ class MainActivity : FlutterActivity() {
                         },
                     )
                 }
+                "firstDayOfWeek" -> {
+                    // 0 = Sunday .. 6 = Saturday, honoring Android 14+ Regional
+                    // preferences ("First day of week") and falling back to the
+                    // effective locale's calendar default.
+                    result.success(
+                        try {
+                            resolveSystemFirstDayOfWeek()
+                        } catch (_: Exception) {
+                            null
+                        },
+                    )
+                }
                 "appLanguageSettingsAvailable" -> {
                     result.success(appLanguageSettingsIntent() != null)
                 }
@@ -763,6 +837,7 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             POWER_CHANNEL,
@@ -787,6 +862,7 @@ class MainActivity : FlutterActivity() {
             flutterEngine = flutterEngine,
             openPersistedDocumentTree = ::openPersistedDocumentTree,
         )
+        UserCaStoreChannel.attach(flutterEngine)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             NOTIFICATIONS_CHANNEL,
@@ -922,6 +998,7 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         resetNotificationChannel(null)
         installerChannel = null
+        deviceAppsChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
@@ -1629,6 +1706,38 @@ class MainActivity : FlutterActivity() {
             flags = installFlag or Intent.FLAG_ACTIVITY_NEW_TASK
             if (!targetPackage.isNullOrEmpty() && !targetActivity.isNullOrEmpty()) {
                 component = ComponentName(targetPackage, targetActivity)
+            } else if (!targetPackage.isNullOrEmpty()) {
+                setPackage(targetPackage)
+            }
+        }
+
+        // If a saved external installer activity was renamed or removed after the
+        // installer app updated, fall back to package-only resolution so Android
+        // picks the package's current install activity instead of crashing with
+        // ActivityNotFoundException.
+        if (!targetPackage.isNullOrEmpty()) {
+            val resolvedExplicit = packageManager.resolveActivity(intent, 0)
+            if (resolvedExplicit == null) {
+                intent.component = null
+                intent.setPackage(targetPackage)
+                var resolvedFallback = packageManager.resolveActivity(intent, 0)
+                if (resolvedFallback == null &&
+                    contentUris.size == 1 &&
+                    primaryMime == APK_MIME
+                ) {
+                    intent.action = Intent.ACTION_INSTALL_PACKAGE
+                    resolvedFallback = packageManager.resolveActivity(intent, 0)
+                    if (resolvedFallback == null) {
+                        intent.action = Intent.ACTION_VIEW
+                    }
+                }
+                if (resolvedFallback == null) {
+                    for (releaseFile in releaseFiles) {
+                        try { releaseFile.delete() } catch (_: Exception) { }
+                    }
+                    methodResult.error("EXTERNAL_INSTALLER_NOT_FOUND", targetPackage, null)
+                    return
+                }
             }
         }
 
@@ -1737,6 +1846,27 @@ class MainActivity : FlutterActivity() {
         handler.post {
             try {
                 startActivity(intent)
+            } catch (ex: ActivityNotFoundException) {
+                if (installWatcher === sessionWatcher && !sessionWatcher.responded) {
+                    val code = if (!targetPackage.isNullOrEmpty()) {
+                        "EXTERNAL_INSTALLER_NOT_FOUND"
+                    } else {
+                        "INSTALL_ERROR"
+                    }
+                    val message = if (!targetPackage.isNullOrEmpty()) {
+                        targetPackage
+                    } else {
+                        ex.message
+                    }
+                    completeThirdPartyInstallSession(
+                        sessionWatcher,
+                        InstallSessionOutcome.Error(code, message),
+                    )
+                } else {
+                    for (releaseFile in releaseFiles) {
+                        try { releaseFile.delete() } catch (_: Exception) { }
+                    }
+                }
             } catch (ex: Exception) {
                 if (installWatcher === sessionWatcher && !sessionWatcher.responded) {
                     completeThirdPartyInstallSession(

@@ -7,6 +7,9 @@ import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/utils/update_health.dart' show updateHealthSectionKey;
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, LiquidGlassFab, showAppDialog;
+import 'package:obtainium/components/ui_widgets.dart' show AppPageFab;
 import 'package:obtainium/components/version_regex_assist_dialog.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/providers/apps_provider.dart';
@@ -501,12 +504,12 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
     BuildContext dialogHostContext,
     ThemeData dialogTheme,
   ) {
-    return showDialog<_AdditionalOptionsUnsavedAction>(
+    return showAppDialog<_AdditionalOptionsUnsavedAction>(
       context: dialogHostContext,
       builder: (BuildContext dialogContext) {
         return Theme(
           data: dialogTheme,
-          child: AlertDialog(
+          child: AppAlertDialog(
             title: Text(tr('appEditsUnsavedTitle')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('appEditsUnsavedBody')),
@@ -736,16 +739,29 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                FloatingActionButton.small(
-                  heroTag: 'additional_options_cancel',
-                  tooltip: tr('cancel'),
-                  onPressed: _saving
-                      ? null
-                      : () => _handleLeaveRequest(context, pageThemeForPage),
-                  child: const Icon(Icons.close),
+                LiquidGlassFab(
+                  builder: (BuildContext context, bool liquidGlass) =>
+                      FloatingActionButton.small(
+                        heroTag: 'additional_options_cancel',
+                        tooltip: tr('cancel'),
+                        backgroundColor: liquidGlass
+                            ? Colors.transparent
+                            : null,
+                        elevation: liquidGlass ? 0 : null,
+                        focusElevation: liquidGlass ? 0 : null,
+                        hoverElevation: liquidGlass ? 0 : null,
+                        highlightElevation: liquidGlass ? 0 : null,
+                        onPressed: _saving
+                            ? null
+                            : () => _handleLeaveRequest(
+                                context,
+                                pageThemeForPage,
+                              ),
+                        child: const Icon(Icons.close),
+                      ),
                 ),
                 const SizedBox(height: 12),
-                FloatingActionButton(
+                AppPageFab(
                   heroTag: 'additional_options_save',
                   tooltip: tr('continue'),
                   backgroundColor: canSave ? null : disabledSaveFabColor,
@@ -753,6 +769,7 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
                       ? null
                       : colorScheme.onSurface.withValues(alpha: 0.48),
                   elevation: canSave ? null : 0,
+                  includeBottomClearance: false,
                   onPressed: canSave ? _onSave : null,
                   child: _saving
                       ? Builder(
@@ -804,6 +821,7 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
                         outlinedInputFields: true,
                         prominentSectionHeaders: true,
                         wrapFormSectionsInCards: true,
+                        useGlassSectionCards: true,
                         onValueChanges: (values, valid, isBuilding) {
                           if (isBuilding) {
                             _values = values;

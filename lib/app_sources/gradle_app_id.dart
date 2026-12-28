@@ -29,6 +29,12 @@ const List<String> gradleAppIdCandidatePaths = <String>[
   'src/app/build.gradle',
 ];
 
+/// Plugin ids that explicitly mark an installable Android application module
+/// (`com.android.application` or version-catalog `libs.plugins.android.application`).
+final RegExp _applicationModulePlugin = RegExp(
+  r'(?<![A-Za-z0-9_])android\.application(?![A-Za-z0-9_])',
+);
+
 /// Plugins that make a module something other than an installable application,
 /// in both the `id("com.android.library")` and version-catalog
 /// `alias(libs.plugins.android.library)` spellings - the `android.<plugin>` tail
@@ -66,7 +72,7 @@ final RegExp _packageIdPattern = RegExp(
 /// guessed at. `appAuthRedirectScheme: "${applicationId}"` still never matches,
 /// because the closing brace is not a quote or an identifier.
 RegExp _declarationPattern(String keyword) => RegExp(
-  '(?<![A-Za-z0-9_])$keyword(?![A-Za-z0-9_])\\s*=?\\s*'
+  '(?<![A-Za-z0-9_"\'])$keyword(?![A-Za-z0-9_])\\s*=?\\s*'
   '(?:"([^"]*)"|\'([^\']*)\'|([A-Za-z_][A-Za-z0-9_]*))',
 );
 
@@ -124,12 +130,11 @@ final RegExp _elvisFallback = RegExp(
   r'''\?:\s*(?:"([^"]*)"|'([^']*)')\s*(?://.*)?$''',
 );
 
-/// The value [keyword] is assigned on [line], with variables and interpolation
-/// resolved against the rest of the file. Not filtered to package-shaped values
-/// - `applicationIdSuffix` is a fragment like `.gh`.
-String? _valueOnLine(String keyword, String line, List<String> trimmedLines) {
-  final RegExpMatch? match = _declarationPattern(keyword).firstMatch(line);
-  if (match == null) return null;
+String? _valueFromMatch(
+  RegExpMatch match,
+  String line,
+  List<String> trimmedLines,
+) {
   final String? quoted = match.group(1) ?? match.group(2);
   final String? variableName = match.group(3);
   if (quoted != null) {
@@ -147,16 +152,43 @@ String? _valueOnLine(String keyword, String line, List<String> trimmedLines) {
       : _resolveInterpolation(fallbackValue, trimmedLines);
 }
 
-Set<String> _collectDeclaredValues(String keyword, List<String> trimmedLines) {
-  final Set<String> found = <String>{};
+/// The value [keyword] is assigned on [line], with variables and interpolation
+/// resolved against the rest of the file. Not filtered to package-shaped values
+/// - `applicationIdSuffix` is a fragment like `.gh`.
+String? _valueOnLine(String keyword, String line, List<String> trimmedLines) {
+  final RegExpMatch? match = _declarationPattern(keyword).firstMatch(line);
+  if (match == null) return null;
+  return _valueFromMatch(match, line, trimmedLines);
+}
+
+class _DeclaredValues {
+  const _DeclaredValues(this.resolved, {required this.hasUnresolved});
+
+  final Set<String> resolved;
+  final bool hasUnresolved;
+
+  bool get hasAny => resolved.isNotEmpty || hasUnresolved;
+}
+
+_DeclaredValues _collectDeclaredValues(
+  String keyword,
+  List<String> trimmedLines,
+) {
+  final RegExp pattern = _declarationPattern(keyword);
+  final Set<String> resolved = <String>{};
+  bool hasUnresolved = false;
   for (final String line in trimmedLines) {
     if (_isComment(line)) continue;
-    final String? value = _valueOnLine(keyword, line, trimmedLines);
+    final RegExpMatch? match = pattern.firstMatch(line);
+    if (match == null) continue;
+    final String? value = _valueFromMatch(match, line, trimmedLines);
     if (value != null && _packageIdPattern.hasMatch(value)) {
-      found.add(value);
+      resolved.add(value);
+    } else {
+      hasUnresolved = true;
     }
   }
-  return found;
+  return _DeclaredValues(resolved, hasUnresolved: hasUnresolved);
 }
 
 /// String literals and trailing line comments, removed before braces are
@@ -292,7 +324,17 @@ _ProductFlavor? _preferredFlavor(
 /// APK in GitHub Releases installs as dev.bikram.remember.gh, while the bare id
 /// belongs to the Play Store build. Without a match the flavour layer is
 /// ignored and the default variant's id is returned, as before.
-String? appIdFromGradleFileContents(
+class _GradleFileInspection {
+  const _GradleFileInspection({
+    required this.appId,
+    required this.isApplicationModule,
+  });
+
+  final String? appId;
+  final bool isApplicationModule;
+}
+
+_GradleFileInspection _inspectGradleFileContents(
   String contents, {
   Set<String> preferredFlavorNames = const <String>{},
 }) {
@@ -308,41 +350,86 @@ String? appIdFromGradleFileContents(
         );
   final String? flavorAppId = preferred?.applicationId;
   if (flavorAppId != null && _packageIdPattern.hasMatch(flavorAppId)) {
-    return flavorAppId;
+    return _GradleFileInspection(appId: flavorAppId, isApplicationModule: true);
   }
-  final String? defaultAppId = _defaultVariantAppId(trimmedLines);
-  final String? suffix = preferred?.applicationIdSuffix;
-  if (defaultAppId == null || suffix == null) {
-    return defaultAppId;
-  }
-  final String suffixed = '$defaultAppId$suffix';
-  return _packageIdPattern.hasMatch(suffixed) ? suffixed : defaultAppId;
-}
-
-/// The id the default variant installs as, ignoring any flavour overrides.
-String? _defaultVariantAppId(List<String> trimmedLines) {
-  final Set<String> applicationIds = _collectDeclaredValues(
+  final _DeclaredValues applicationIds = _collectDeclaredValues(
     'applicationId',
     trimmedLines,
   );
-  final Set<String> namespaces = _collectDeclaredValues(
+  final String? defaultAppId = _defaultVariantAppId(
+    trimmedLines,
+    applicationIds: applicationIds,
+  );
+  final String? suffix = preferred?.applicationIdSuffix;
+  final String? resolvedAppId;
+  if (defaultAppId == null || suffix == null) {
+    resolvedAppId = defaultAppId;
+  } else {
+    final String suffixed = '$defaultAppId$suffix';
+    resolvedAppId = _packageIdPattern.hasMatch(suffixed)
+        ? suffixed
+        : defaultAppId;
+  }
+  if (resolvedAppId != null) {
+    return _GradleFileInspection(
+      appId: resolvedAppId,
+      isApplicationModule: true,
+    );
+  }
+  bool hasAppPlugin = false;
+  bool hasNonAppPlugin = false;
+  for (final String line in trimmedLines) {
+    if (_isComment(line) || line.contains('apply false')) continue;
+    if (_applicationModulePlugin.hasMatch(line)) hasAppPlugin = true;
+    if (_nonApplicationModulePlugin.hasMatch(line)) hasNonAppPlugin = true;
+  }
+  final bool isApplicationModule =
+      applicationIds.hasAny || (hasAppPlugin && !hasNonAppPlugin);
+  return _GradleFileInspection(
+    appId: null,
+    isApplicationModule: isApplicationModule,
+  );
+}
+
+String? appIdFromGradleFileContents(
+  String contents, {
+  Set<String> preferredFlavorNames = const <String>{},
+}) => _inspectGradleFileContents(
+  contents,
+  preferredFlavorNames: preferredFlavorNames,
+).appId;
+
+/// The id the default variant installs as, ignoring any flavour overrides.
+String? _defaultVariantAppId(
+  List<String> trimmedLines, {
+  _DeclaredValues? applicationIds,
+}) {
+  final _DeclaredValues declaredAppIds =
+      applicationIds ?? _collectDeclaredValues('applicationId', trimmedLines);
+  final _DeclaredValues namespaces = _collectDeclaredValues(
     'namespace',
     trimmedLines,
   );
-  if (applicationIds.length == 1) {
-    return applicationIds.first;
+  if (declaredAppIds.resolved.length == 1 && !declaredAppIds.hasUnresolved) {
+    return declaredAppIds.resolved.first;
   }
-  if (applicationIds.length > 1) {
-    // Several flavours declare different ids. Picking one arbitrarily would
-    // silently bind the app to the wrong package, so only one tie-break is
-    // allowed: if `namespace` is declared and matches one of the candidates,
-    // that candidate is the default-variant id and the others are overrides.
+  if (declaredAppIds.resolved.length > 1 || declaredAppIds.hasUnresolved) {
+    // Several flavours declare different ids, or at least one applicationId
+    // declaration could not be resolved (e.g. `"${basePackageName}.android.gms"`
+    // in MorpheApp/MicroG-RE's play-services-core, beside a `"user"` flavour
+    // declaring `"org.microg.gms"`). Picking one arbitrarily — or letting a
+    // flavour literal win when defaultConfig could not be resolved — would
+    // silently bind the app to the wrong package. Only one tie-break is
+    // allowed: if `namespace` resolves unambiguously and matches one of the
+    // resolved candidates, that candidate is the default-variant id and the
+    // others are overrides.
     // Real example (Gadgetbridge on Codeberg, checked 2026-08-18): the file
     // declares nodomain.freeyourgadget.gadgetbridge *and*
     // com.espruino.gadgetbridge, with namespace equal to the former, which is
     // what the main release actually installs as.
-    if (namespaces.length == 1 && applicationIds.contains(namespaces.first)) {
-      return namespaces.first;
+    if (namespaces.resolved.length == 1 &&
+        declaredAppIds.resolved.contains(namespaces.resolved.first)) {
+      return namespaces.resolved.first;
     }
     return null;
   }
@@ -353,7 +440,7 @@ String? _defaultVariantAppId(List<String> trimmedLines) {
   // to a package nothing ever installs. Real example (NextCloudTalkNext on
   // Codefloe, checked 2026-08-25): a `designsystem` module sitting beside the
   // real app declares namespace com.nextcloud.talk.redux.designsystem.
-  if (namespaces.length != 1) {
+  if (namespaces.resolved.length != 1) {
     return null;
   }
   for (final String line in trimmedLines) {
@@ -362,15 +449,32 @@ String? _defaultVariantAppId(List<String> trimmedLines) {
     if (_isComment(line) || line.contains('apply false')) continue;
     if (_nonApplicationModulePlugin.hasMatch(line)) return null;
   }
-  return namespaces.first;
+  return namespaces.resolved.first;
 }
+
+/// Directory names that unambiguously identify a project's primary Android
+/// application module when it does not live at a conventional top-level `app/`
+/// path (e.g. a KMP / Compose Multiplatform project or a monorepo with an
+/// Android client under a subdirectory).
+///
+/// Deliberately exact rather than a substring check: `contains('app')` falsely
+/// promoted both library modules (`play-services-appinvite`, `play-services-appset`)
+/// and unshipped companion apps (`vending-app`, declaring `com.android.vending`)
+/// in MorpheApp/MicroG-RE (#472).
+const Set<String> _primaryAppModuleNames = <String>{
+  'app',
+  'composeapp',
+  'androidapp',
+  'compose-app',
+  'android-app',
+};
 
 /// The repo's Gradle build files, most-likely-to-be-the-application first.
 ///
-/// A file whose own directory reads like an app module (`app`, `composeApp`,
-/// `androidApp`) comes first, then shallower paths, then alphabetically so the
-/// order is stable. Generated `build/` output and `buildSrc` convention
-/// plugins are dropped - neither ships an application id.
+/// A file whose own directory is a recognised primary app module (`app`,
+/// `composeApp`, `androidApp`) comes first, then shallower paths, then
+/// alphabetically so the order is stable. Generated `build/` output and
+/// `buildSrc` convention plugins are dropped - neither ships an application id.
 List<String> gradleBuildFilePathsByLikelihood(Iterable<String> repoFilePaths) {
   final List<String> buildFiles = repoFilePaths.where((String path) {
     final List<String> segments = path.split('/');
@@ -385,14 +489,18 @@ List<String> gradleBuildFilePathsByLikelihood(Iterable<String> repoFilePaths) {
   buildFiles.sort((String left, String right) {
     final List<String> leftSegments = left.split('/');
     final List<String> rightSegments = right.split('/');
-    final bool leftIsAppModule =
+    final bool leftIsPrimaryApp =
         leftSegments.length > 1 &&
-        leftSegments[leftSegments.length - 2].toLowerCase().contains('app');
-    final bool rightIsAppModule =
+        _primaryAppModuleNames.contains(
+          leftSegments[leftSegments.length - 2].toLowerCase(),
+        );
+    final bool rightIsPrimaryApp =
         rightSegments.length > 1 &&
-        rightSegments[rightSegments.length - 2].toLowerCase().contains('app');
-    if (leftIsAppModule != rightIsAppModule) {
-      return leftIsAppModule ? -1 : 1;
+        _primaryAppModuleNames.contains(
+          rightSegments[rightSegments.length - 2].toLowerCase(),
+        );
+    if (leftIsPrimaryApp != rightIsPrimaryApp) {
+      return leftIsPrimaryApp ? -1 : 1;
     }
     if (leftSegments.length != rightSegments.length) {
       return leftSegments.length - rightSegments.length;
@@ -457,37 +565,77 @@ Future<String?> inferAppIdFromGradleFiles(
   int maxDiscoveredFilesToRead = 5,
   Set<String> preferredFlavorNames = const <String>{},
 }) async {
-  Future<String?> firstAppIdAmong(Iterable<String> paths) async {
-    for (final String path in paths) {
-      try {
-        final String? contents = await fetchFileContents(path);
-        if (contents == null || contents.isEmpty) continue;
-        final String? appId = appIdFromGradleFileContents(
-          contents,
-          preferredFlavorNames: preferredFlavorNames,
-        );
-        if (appId != null) return appId;
-      } catch (err) {
-        onError?.call('Could not read $path while inferring app ID: $err');
-      }
+  Future<_GradleFileInspection?> inspectPath(String path) async {
+    try {
+      final String? contents = await fetchFileContents(path);
+      if (contents == null || contents.isEmpty) return null;
+      return _inspectGradleFileContents(
+        contents,
+        preferredFlavorNames: preferredFlavorNames,
+      );
+    } catch (error) {
+      onError?.call('Could not read $path while inferring app ID: $error');
+      return null;
     }
-    return null;
   }
 
-  final String? conventionalAppId = await firstAppIdAmong(candidatePaths);
-  if (conventionalAppId != null || listRepoFilePaths == null) {
-    return conventionalAppId;
+  for (final String path in candidatePaths) {
+    final _GradleFileInspection? inspection = await inspectPath(path);
+    if (inspection == null) continue;
+    if (inspection.appId != null) return inspection.appId;
+    // A conventional app/ build file exists and is an application module, but
+    // its id is ambiguous or unresolvable — stop rather than wandering into a
+    // sibling companion/sample module via the tree fallback.
+    if (inspection.isApplicationModule) return null;
+  }
+  if (listRepoFilePaths == null) {
+    return null;
   }
   try {
     final List<String>? repoFilePaths = await listRepoFilePaths();
     if (repoFilePaths == null) return null;
-    return await firstAppIdAmong(
-      gradleBuildFilePathsByLikelihood(repoFilePaths)
-          .where((String path) => !candidatePaths.contains(path))
-          .take(maxDiscoveredFilesToRead),
-    );
-  } catch (err) {
-    onError?.call('Could not list repo files while inferring app ID: $err');
+    final List<String> discoveredPaths = gradleBuildFilePathsByLikelihood(
+      repoFilePaths,
+    ).where((String path) => !candidatePaths.contains(path)).toList();
+    if (discoveredPaths.isEmpty) return null;
+
+    if (discoveredPaths.length > maxDiscoveredFilesToRead) {
+      // Large multi-module repo where we cannot inspect every build file (e.g.
+      // MorpheApp/MicroG-RE with ~95 modules, #472). Only trust a single
+      // unambiguously-named primary app module; otherwise return null so the
+      // caller inspects the actual APK instead of guessing a companion module.
+      final List<String> primaryAppPaths = discoveredPaths.where((String path) {
+        final List<String> segments = path.split('/');
+        return segments.length > 1 &&
+            _primaryAppModuleNames.contains(
+              segments[segments.length - 2].toLowerCase(),
+            );
+      }).toList();
+      if (primaryAppPaths.length != 1) return null;
+      final _GradleFileInspection? inspection = await inspectPath(
+        primaryAppPaths.single,
+      );
+      return inspection?.appId;
+    }
+
+    // Small repo: inspect every discovered build file and require exactly one
+    // application module with an unambiguous id.
+    int applicationModuleCount = 0;
+    final Set<String> resolvedAppIds = <String>{};
+    for (final String path in discoveredPaths) {
+      final _GradleFileInspection? inspection = await inspectPath(path);
+      if (inspection == null || !inspection.isApplicationModule) continue;
+      applicationModuleCount++;
+      if (inspection.appId != null) {
+        resolvedAppIds.add(inspection.appId!);
+      }
+      if (applicationModuleCount > 1) return null;
+    }
+    return applicationModuleCount == 1 && resolvedAppIds.length == 1
+        ? resolvedAppIds.single
+        : null;
+  } catch (error) {
+    onError?.call('Could not list repo files while inferring app ID: $error');
     return null;
   }
 }
