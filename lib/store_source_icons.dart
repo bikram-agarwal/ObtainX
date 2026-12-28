@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:obtainium/favicon_cache.dart';
 
@@ -115,8 +115,10 @@ class StoreSourceIconPaths {
   static const String apkpure = 'assets/graphics/ic_apkpure.png';
   static const String github = 'assets/graphics/ic_github.svg';
   static const String gitlab = 'assets/graphics/ic_gitlab.svg';
+  static const String gitcode = 'assets/graphics/ic_gitcode.svg';
   static const String codeberg = 'assets/graphics/ic_codeberg.svg';
   static const String forgejo = 'assets/graphics/ic_forgejo.svg';
+  static const String gitee = 'assets/graphics/ic_gitee.svg';
   static const String sourcehut = 'assets/graphics/ic_sourcehut.svg';
   static const String sourceforge = 'assets/graphics/ic_sourceforge.svg';
   static const String itchio = 'assets/graphics/ic_itchio.svg';
@@ -127,6 +129,9 @@ class StoreSourceIconPaths {
       'assets/graphics/ic_huaweiappgallery.svg';
   static const String tencent = 'assets/graphics/ic_tencent.svg';
   static const String vivoAppStore = 'assets/graphics/ic_vivoappstore.png';
+  // Samsung's own logo, the icon galaxystore.samsung.com declares
+  // (/galaxyapps.png); its /favicon.ico is an outdated green leaf.
+  static const String galaxyStore = 'assets/graphics/ic_galaxystore.png';
   static const String rustore = 'assets/graphics/ic_rustore.svg';
   static const String apk4free = 'assets/graphics/ic_apk4free.svg';
   static const String farsroid = 'assets/graphics/ic_farsroid.svg';
@@ -159,11 +164,17 @@ String? storeSourceAssetPathForHost(String host) {
   if (normalized.contains('gitlab.com')) {
     return StoreSourceIconPaths.gitlab;
   }
+  if (normalized.contains('gitcode.com')) {
+    return StoreSourceIconPaths.gitcode;
+  }
   if (normalized.contains('codeberg.org')) {
     return StoreSourceIconPaths.codeberg;
   }
   if (normalized.contains('codefloe.com')) {
     return StoreSourceIconPaths.forgejo;
+  }
+  if (normalized.contains('gitee.com')) {
+    return StoreSourceIconPaths.gitee;
   }
   if (normalized.contains('izzysoft.de')) {
     return StoreSourceIconPaths.izzydroid;
@@ -187,18 +198,27 @@ String? storeSourceAssetPathForHost(String host) {
     return StoreSourceIconPaths.uptodown;
   }
   if (normalized.contains('appgallery.huawei.com') ||
-      normalized.contains('appgallery.cloud.huawei.com')) {
+      normalized.contains('appgallery.cloud.huawei.com') ||
+      normalized.contains('appgallery.huawei.ru')) {
     return StoreSourceIconPaths.huaweiAppGallery;
   }
   if (normalized.contains('sj.qq.com')) {
     return StoreSourceIconPaths.tencent;
   }
   if (normalized.contains('h5.appstore.vivo.com.cn') ||
-      normalized.contains('h5coml.vivo.com.cn')) {
+      normalized.contains('h5coml.vivo.com.cn') ||
+      normalized.contains('detail-browser.vivo.com.cn')) {
     return StoreSourceIconPaths.vivoAppStore;
   }
   if (normalized.contains('rustore.ru')) {
     return StoreSourceIconPaths.rustore;
+  }
+  // SamsungGalaxyStore.hosts.
+  if (normalized.contains('galaxystore.samsung.com') ||
+      normalized.contains('apps.samsung.com') ||
+      normalized.contains('apps.samsung.cn') ||
+      normalized.contains('galaxyappstore.com')) {
+    return StoreSourceIconPaths.galaxyStore;
   }
   if (normalized.contains('apk4free.net')) {
     return StoreSourceIconPaths.apk4free;
@@ -243,6 +263,10 @@ String? storeSourceAssetPathForClassName(String className) {
       return StoreSourceIconPaths.codeberg;
     case 'Forgejo':
       return StoreSourceIconPaths.forgejo;
+    case 'Gitee':
+      return StoreSourceIconPaths.gitee;
+    case 'GitCode':
+      return StoreSourceIconPaths.gitcode;
     case 'FDroid':
       return StoreSourceIconPaths.fdroid;
     case 'APKMirror':
@@ -271,6 +295,8 @@ String? storeSourceAssetPathForClassName(String className) {
       return StoreSourceIconPaths.vivoAppStore;
     case 'RuStore':
       return StoreSourceIconPaths.rustore;
+    case 'SamsungGalaxyStore':
+      return StoreSourceIconPaths.galaxyStore;
     case 'Apk4Free':
       return StoreSourceIconPaths.apk4free;
     case 'Farsroid':

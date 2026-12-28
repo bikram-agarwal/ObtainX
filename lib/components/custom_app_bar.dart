@@ -1,6 +1,8 @@
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart' show SpringSimulation;
+import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
 import 'package:provider/provider.dart';
@@ -13,9 +15,16 @@ class CustomAppBar extends StatefulWidget {
     this.actions,
     this.bottom,
     this.searchWidget,
+    this.searchButton,
+    this.searchExpanded = false,
+    this.onSearchOpened,
+    this.collapsedSearchActions = const [],
+    this.compact = false,
     this.titleStyle,
     this.matchGradientBackground = false,
     this.progressiveBlurOverlayColor,
+    this.onTitleTap,
+    this.titleTapSemanticsHint,
   });
 
   final String title;
@@ -28,10 +37,21 @@ class CustomAppBar extends StatefulWidget {
   /// Pass a [PreferredSizeWidget] such as [PreferredSize].
   final PreferredSizeWidget? bottom;
 
-  /// When provided, replaces the expanding-title layout with a compact inline
-  /// row. The title and search field use the same bounded slot, with the caller
-  /// showing one at a time, while [actions] remain fixed at the end.
+  /// Uses the compact toolbar. With [searchButton], the field expands from
+  /// that button inside the title slot while [actions] stay fixed at the end.
   final Widget? searchWidget;
+
+  /// Anchors [searchWidget] to the trailing edge of the toolbar title slot.
+  final Widget? searchButton;
+  final bool searchExpanded;
+
+  /// Called when the search field first reaches its full width.
+  final VoidCallback? onSearchOpened;
+  final List<Widget> collapsedSearchActions;
+
+  /// Uses the compact inline toolbar layout (title aligned with [leading] and
+  /// [actions]) even when [searchWidget] is null.
+  final bool compact;
 
   /// Optional style override for the compact layout title.
   final TextStyle? titleStyle;
@@ -41,6 +61,13 @@ class CustomAppBar extends StatefulWidget {
 
   /// Optional tint override for progressive blur.
   final Color? progressiveBlurOverlayColor;
+
+  /// Compact layout only: makes the title text itself (not the space beside
+  /// it) a button. The apps pages refresh on it (v1.7.5 sync U1).
+  final VoidCallback? onTitleTap;
+
+  /// TalkBack's "double-tap to …" for [onTitleTap].
+  final String? titleTapSemanticsHint;
 
   @override
   State<CustomAppBar> createState() => _CustomAppBarState();
@@ -58,6 +85,57 @@ class _CustomAppBarState extends State<CustomAppBar> {
   // bottom) carries the "progressive" feel. See ProgressiveTopEdgeOverlay for
   // why graduated multi-pass blur is deliberately avoided (GPU cost).
   static const double _blurSigma = 3.0;
+
+  // Room the title's ripple takes on each side of the text. On the leading
+  // side the ripple is shifted back by as much, so a tappable title sits
+  // where a plain one does (see [_compactTitle] for pages with a back button).
+  static const double _titleTapInset = 8;
+
+  Widget _compactTitle(BuildContext context) {
+    final Widget text = Text(
+      widget.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final VoidCallback? onTitleTap = widget.onTitleTap;
+    if (onTitleTap == null) return text;
+    final bool rtl = Directionality.of(context) == TextDirection.rtl;
+    // With a leading back button the title starts right at the button's
+    // slot, so the ripple gets no room (and no shift) on that side: shifting
+    // it would cover the back button's touch area, and a tap there would
+    // refresh instead of going back.
+    final double startInset = widget.leading == null ? _titleTapInset : 0;
+    // Only the text is the button: left-aligned and sized to the title, so
+    // the empty space beside it stays inert. TalkBack reads e.g. "Apps,
+    // button, double-tap to refresh".
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Transform.translate(
+        offset: Offset(rtl ? startInset : -startInset, 0),
+        // No `container: true`: the button flag, tap and hint must annotate
+        // the app bar's own title node, which is the route's heading and names
+        // the page for TalkBack. A separate node took the label away from it
+        // (v1.7.5 sync Phase C).
+        child: Semantics(
+          button: true,
+          onTapHint: widget.titleTapSemanticsHint,
+          child: InkWell(
+            onTap: onTitleTap,
+            customBorder: const StadiumBorder(),
+            child: Padding(
+              padding: EdgeInsetsDirectional.only(
+                start: startInset,
+                end: _titleTapInset,
+                top: 6,
+                bottom: 6,
+              ),
+              child: text,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _buildBlur(Color overlayColor) {
     return ScrollLinkedProgressiveBlur(
@@ -129,7 +207,7 @@ class _CustomAppBarState extends State<CustomAppBar> {
     final bool transparentAppBar =
         blurEnabled || widget.matchGradientBackground;
 
-    if (widget.searchWidget != null) {
+    if (widget.compact || widget.searchWidget != null) {
       // Compact layout - draw the header background as flexibleSpace so the
       // toolbar title/actions render on top of it, not behind it.
       return SliverAppBar(
@@ -150,31 +228,44 @@ class _CustomAppBarState extends State<CustomAppBar> {
         iconTheme: IconThemeData(color: colorScheme.onSurface),
         actionsIconTheme: IconThemeData(color: colorScheme.onSurface),
         flexibleSpace: headerBackground,
+        // Directional, so a right-to-left layout gets the same 20 px start
+        // inset; the title tap's ripple shift relies on it (Phase C).
         title: Padding(
-          padding: EdgeInsets.only(
-            left: widget.leading != null ? 0 : 20,
-            right: 4,
+          padding: EdgeInsetsDirectional.only(
+            start: widget.leading != null ? 0 : 20,
+            end:
+                widget.searchButton != null && (widget.actions?.isEmpty ?? true)
+                ? 12
+                : 4,
           ),
-          child: Row(
-            children: [
-              if (widget.title.isNotEmpty) ...[
-                Expanded(
-                  child: AnimatedDefaultTextStyle(
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.fastEaseInToSlowEaseOut,
+          child: widget.searchButton != null && widget.searchWidget != null
+              ? _InlineToolbarSearch(
+                  expanded: widget.searchExpanded,
+                  onOpened: widget.onSearchOpened,
+                  title: DefaultTextStyle(
                     style: resolvedCompactTitle,
-                    child: Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    child: _compactTitle(context),
                   ),
+                  button: widget.searchButton!,
+                  collapsedActions: widget.collapsedSearchActions,
+                  field: widget.searchWidget!,
+                )
+              : Row(
+                  children: [
+                    if (widget.title.isNotEmpty) ...[
+                      Expanded(
+                        child: AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.fastEaseInToSlowEaseOut,
+                          style: resolvedCompactTitle,
+                          child: _compactTitle(context),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ] else if (widget.searchWidget != null)
+                      Expanded(child: widget.searchWidget!),
+                  ],
                 ),
-                const SizedBox(width: 10),
-              ] else
-                Expanded(child: widget.searchWidget!),
-            ],
-          ),
         ),
       );
     }
@@ -203,9 +294,8 @@ class _CustomAppBarState extends State<CustomAppBar> {
                 titlePadding: expandingTitlePadding,
                 title: Text(
                   widget.title,
-                  style: Theme.of(context).textTheme.titleLarge!.copyWith(
-                    color: colorScheme.onSurface,
-                  ),
+                  style: Theme.of(context).textTheme.titleLarge!
+                      .copyWith(color: colorScheme.onSurface),
                 ),
               ),
             ],
@@ -230,6 +320,187 @@ class _CustomAppBarState extends State<CustomAppBar> {
       iconTheme: IconThemeData(color: colorScheme.onSurface),
       actionsIconTheme: IconThemeData(color: colorScheme.onSurface),
       flexibleSpace: flexibleSpace,
+    );
+  }
+}
+
+class _InlineToolbarSearch extends StatefulWidget {
+  const _InlineToolbarSearch({
+    required this.expanded,
+    required this.onOpened,
+    required this.title,
+    required this.button,
+    required this.collapsedActions,
+    required this.field,
+  });
+
+  final bool expanded;
+  final VoidCallback? onOpened;
+  final Widget title;
+  final Widget button;
+  final List<Widget> collapsedActions;
+  final Widget field;
+
+  @override
+  State<_InlineToolbarSearch> createState() => _InlineToolbarSearchState();
+}
+
+class _InlineToolbarSearchState extends State<_InlineToolbarSearch>
+    with SingleTickerProviderStateMixin {
+  static const double _titleFadeEnd = 1 / 3;
+  static const Interval _titleFade = Interval(
+    0,
+    _titleFadeEnd,
+    curve: Easing.standard,
+  );
+  static const Interval _fieldFade = Interval(
+    _titleFadeEnd,
+    1,
+    curve: Easing.standard,
+  );
+
+  late final AnimationController _expansion = AnimationController(
+    vsync: this,
+    value: widget.expanded ? 1 : 0,
+  )..addListener(_onExpansionChanged);
+  late bool _fieldReady = widget.expanded;
+
+  void _onExpansionChanged() {
+    if (!widget.expanded || _fieldReady || _expansion.value < 1) return;
+    _fieldReady = true;
+    // Wait until the full-width field is painted before starting the keyboard.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.expanded && _fieldReady) widget.onOpened?.call();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _expansion.value = widget.expanded ? 1 : 0;
+    }
+  }
+
+  @override
+  void didUpdateWidget(_InlineToolbarSearch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.expanded == oldWidget.expanded) return;
+
+    _fieldReady = false;
+    final double target = widget.expanded ? 1 : 0;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _expansion.value = target;
+    } else {
+      _expansion.animateWith(
+        SpringSimulation(
+          Springs.expressiveSlowSpatial,
+          _expansion.value,
+          target,
+          _expansion.velocity,
+          snapToEnd: true,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _expansion.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Color containerColor = Theme.of(context)
+        .colorScheme
+        .surfaceContainerHigh;
+    final Widget searchBar = SearchBarTheme(
+      data: SearchBarTheme.of(context).copyWith(
+        backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+        elevation: const WidgetStatePropertyAll(0),
+        constraints: const BoxConstraints(),
+      ),
+      child: TextFieldTapRegion(child: widget.field),
+    );
+    return SizedBox(
+      height: kToolbarHeight,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final double fieldWidth = constraints.maxWidth;
+          final double buttonWidth = math.min(
+            kMinInteractiveDimension,
+            fieldWidth,
+          );
+          return AnimatedBuilder(
+            animation: _expansion,
+            builder: (BuildContext context, Widget? collapsedToolbar) {
+              final double progress = _expansion.value;
+              final bool fieldInteractive = widget.expanded && _fieldReady;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  Opacity(
+                    opacity: 1 - _titleFade.transform(progress),
+                    child: collapsedToolbar,
+                  ),
+                  if (widget.expanded || progress > 0)
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: SizedBox(
+                        height: kMinInteractiveDimension,
+                        width:
+                            buttonWidth + (fieldWidth - buttonWidth) * progress,
+                        child: Material(
+                          color: containerColor.withValues(alpha: progress),
+                          shape: const StadiumBorder(),
+                          clipBehavior: Clip.antiAlias,
+                          animationDuration: Duration.zero,
+                          // Keep the text and trailing action laid out at full
+                          // width while the Material surface reveals them.
+                          child: OverflowBox(
+                            alignment: AlignmentDirectional.centerStart,
+                            minWidth: fieldWidth,
+                            maxWidth: fieldWidth,
+                            child: IgnorePointer(
+                              ignoring: !fieldInteractive,
+                              child: ExcludeFocus(
+                                excluding: !fieldInteractive,
+                                child: ExcludeSemantics(
+                                  excluding: !fieldInteractive,
+                                  child: Opacity(
+                                    opacity: _fieldFade.transform(progress),
+                                    child: searchBar,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+            child: IgnorePointer(
+              ignoring: widget.expanded,
+              child: ExcludeFocus(
+                excluding: widget.expanded,
+                child: ExcludeSemantics(
+                  excluding: widget.expanded,
+                  child: Row(
+                    children: [
+                      Expanded(child: widget.title),
+                      ...widget.collapsedActions,
+                      SizedBox(width: buttonWidth, child: widget.button),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }

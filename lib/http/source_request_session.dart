@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
-import 'package:obtainium/http/response_bytes.dart';
+import 'package:obtainium/services/http_service.dart';
 
 /// Connection and repository-response ownership for one update operation.
 /// A new operation always starts fresh; parallel app checks share in-flight work.
@@ -34,13 +34,8 @@ class SourceRequestSession {
 
   HttpClient clientFor(bool allowInsecure) {
     return _clients.putIfAbsent(allowInsecure, () {
-      final client = HttpClient()
-        ..maxConnectionsPerHost = 8
-        ..connectionTimeout = sourceConnectionTimeout;
-      if (allowInsecure) {
-        client.badCertificateCallback = (_, _, _) => true;
-      }
-      return client;
+      return HttpService().createHttpClient(allowInsecure)
+        ..maxConnectionsPerHost = 8;
     });
   }
 
@@ -51,7 +46,11 @@ class SourceRequestSession {
     final pending = _repositoryResponses.putIfAbsent(key, load);
     try {
       final response = await pending;
+      // A missing index stays missing for this operation, so the next app from
+      // the same repo skips that URL shape; other failures are retried.
       if (response.statusCode != HttpStatus.ok &&
+          response.statusCode != HttpStatus.notFound &&
+          response.statusCode != HttpStatus.gone &&
           identical(_repositoryResponses[key], pending)) {
         unawaited(_repositoryResponses.remove(key));
       }

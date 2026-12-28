@@ -1,11 +1,15 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/app_sources/codeberg.dart';
 import 'package:obtainium/app_sources/github.dart';
+import 'package:obtainium/utils/update_health.dart' show updateHealthSectionKey;
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, LiquidGlassFab, showAppDialog;
+import 'package:obtainium/components/ui_widgets.dart' show AppPageFab;
 import 'package:obtainium/components/version_regex_assist_dialog.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/providers/apps_provider.dart';
@@ -155,9 +159,18 @@ Future<bool> persistAdditionalOptionsForm({
 
 /// Full-screen editor for per-app additional options (keyboard-friendly).
 class AdditionalOptionsPage extends StatefulWidget {
-  const AdditionalOptionsPage({super.key, required this.appId});
+  const AdditionalOptionsPage({
+    super.key,
+    required this.appId,
+    this.scrollToSection,
+  });
 
   final String appId;
+
+  /// The key of a [GeneratedFormSectionHeader] whose card the page opens
+  /// scrolled to (upstream's `scrollToSection`, for the Update health card,
+  /// `updateHealthSectionKey`). Unknown keys open at the top.
+  final String? scrollToSection;
 
   @override
   State<AdditionalOptionsPage> createState() => _AdditionalOptionsPageState();
@@ -178,6 +191,46 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
   ThemeData? _cachedPageTheme;
   String? _cachedPageThemeKey;
   bool _requestedMissingIconLoad = false;
+
+  /// Marks the [AdditionalOptionsPage.scrollToSection] card: an empty widget
+  /// rendered right under that card's header (the form renders an item's
+  /// `belowWidgets` after it), so no form-renderer change is needed.
+  final GlobalKey _scrollTargetKey = GlobalKey();
+
+  /// Puts [_scrollTargetKey] under the header keyed [sectionKey], if any.
+  bool _markScrollTarget(String sectionKey) {
+    for (final List<GeneratedFormItem> row in _items) {
+      for (final GeneratedFormItem item in row) {
+        if (item is GeneratedFormSectionHeader && item.key == sectionKey) {
+          item.belowWidgets = [SizedBox.shrink(key: _scrollTargetKey)];
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  void _scrollToMarkedSection({int framesLeft = 3}) {
+    if (!mounted) return;
+    final BuildContext? targetContext = _scrollTargetKey.currentContext;
+    if (targetContext == null) {
+      // Not laid out yet; the form builds its rows after the first frame.
+      if (framesLeft > 0) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _scrollToMarkedSection(framesLeft: framesLeft - 1),
+        );
+      }
+      return;
+    }
+    Scrollable.ensureVisible(
+      targetContext,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+      // Below the pinned app bar, with the card's header in view above.
+      alignment: 0.2,
+      alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
+    );
+  }
 
   @override
   void initState() {
@@ -209,7 +262,29 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
       app.url,
       overrideSource: app.overrideSource,
     );
-    _items = cloneFormItems(source.combinedAppSpecificSettingFormItems);
+    final List<List<GeneratedFormItem>> combined =
+        source.combinedAppSpecificSettingFormItems;
+    final bool includeSourceConfig =
+        app.overrideSource != null || source is Forgejo;
+    if (includeSourceConfig && source.sourceConfigSettingFormItems.isNotEmpty) {
+      final int updateHealthCardStart = combined.indexWhere(
+        (List<GeneratedFormItem> row) => row.any(
+          (GeneratedFormItem item) => item.key == updateHealthSectionKey,
+        ),
+      );
+      final int sourceConfigAt = updateHealthCardStart >= 0
+          ? updateHealthCardStart
+          : combined.length;
+      _items = cloneFormItems([
+        ...combined.sublist(0, sourceConfigAt),
+        ...source.sourceConfigSettingFormItems.map(
+          (GeneratedFormItem item) => <GeneratedFormItem>[item],
+        ),
+        ...combined.sublist(sourceConfigAt),
+      ]);
+    } else {
+      _items = cloneFormItems(combined);
+    }
     for (final List<GeneratedFormItem> row in _items) {
       for (final GeneratedFormItem element in row) {
         if (appAdditionalSettings[element.key] != null) {
@@ -225,6 +300,13 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
           } else {
             element.value = stored;
           }
+        }
+        if (element is GeneratedFormTextField &&
+            element.invertToggleKey != null &&
+            appAdditionalSettings[element.invertToggleKey!] != null) {
+          element.invertToggleValue = element.ensureInvertValue(
+            appAdditionalSettings[element.invertToggleKey!],
+          );
         }
         // Same shape as the build-verification gating below: the switch stays
         // visible but inert when VirusTotal scanning isn't usable, so people can
@@ -295,6 +377,12 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
           },
     );
     _valid = _items.isEmpty;
+    final String? scrollToSection = widget.scrollToSection;
+    if (scrollToSection != null && _markScrollTarget(scrollToSection)) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _scrollToMarkedSection(),
+      );
+    }
   }
 
   void _startIconSchemeLoadIfNeeded(Uint8List iconBytes, String cacheKey) {
@@ -416,12 +504,12 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
     BuildContext dialogHostContext,
     ThemeData dialogTheme,
   ) {
-    return showDialog<_AdditionalOptionsUnsavedAction>(
+    return showAppDialog<_AdditionalOptionsUnsavedAction>(
       context: dialogHostContext,
       builder: (BuildContext dialogContext) {
         return Theme(
           data: dialogTheme,
-          child: AlertDialog(
+          child: AppAlertDialog(
             title: Text(tr('appEditsUnsavedTitle')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('appEditsUnsavedBody')),
@@ -651,16 +739,29 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                FloatingActionButton.small(
-                  heroTag: 'additional_options_cancel',
-                  tooltip: tr('cancel'),
-                  onPressed: _saving
-                      ? null
-                      : () => _handleLeaveRequest(context, pageThemeForPage),
-                  child: const Icon(Icons.close),
+                LiquidGlassFab(
+                  builder: (BuildContext context, bool liquidGlass) =>
+                      FloatingActionButton.small(
+                        heroTag: 'additional_options_cancel',
+                        tooltip: tr('cancel'),
+                        backgroundColor: liquidGlass
+                            ? Colors.transparent
+                            : null,
+                        elevation: liquidGlass ? 0 : null,
+                        focusElevation: liquidGlass ? 0 : null,
+                        hoverElevation: liquidGlass ? 0 : null,
+                        highlightElevation: liquidGlass ? 0 : null,
+                        onPressed: _saving
+                            ? null
+                            : () => _handleLeaveRequest(
+                                context,
+                                pageThemeForPage,
+                              ),
+                        child: const Icon(Icons.close),
+                      ),
                 ),
                 const SizedBox(height: 12),
-                FloatingActionButton(
+                AppPageFab(
                   heroTag: 'additional_options_save',
                   tooltip: tr('continue'),
                   backgroundColor: canSave ? null : disabledSaveFabColor,
@@ -668,6 +769,7 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
                       ? null
                       : colorScheme.onSurface.withValues(alpha: 0.48),
                   elevation: canSave ? null : 0,
+                  includeBottomClearance: false,
                   onPressed: canSave ? _onSave : null,
                   child: _saving
                       ? Builder(
@@ -701,9 +803,8 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
                     matchGradientBackground: useGradientBackground,
                     leading: IconButton(
                       icon: const Icon(Icons.arrow_back),
-                      tooltip: MaterialLocalizations.of(
-                        context,
-                      ).backButtonTooltip,
+                      tooltip: MaterialLocalizations.of(context)
+                          .backButtonTooltip,
                       onPressed: () => Navigator.of(context).maybePop(),
                     ),
                   ),
@@ -720,6 +821,7 @@ class _AdditionalOptionsPageState extends State<AdditionalOptionsPage> {
                         outlinedInputFields: true,
                         prominentSectionHeaders: true,
                         wrapFormSectionsInCards: true,
+                        useGlassSectionCards: true,
                         onValueChanges: (values, valid, isBuilding) {
                           if (isBuilding) {
                             _values = values;

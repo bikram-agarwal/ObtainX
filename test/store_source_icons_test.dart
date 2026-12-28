@@ -11,7 +11,9 @@ void main() {
       'github.com': StoreSourceIconPaths.github,
       'gitlab.com': StoreSourceIconPaths.gitlab,
       'codeberg.org': StoreSourceIconPaths.codeberg,
+      'gitcode.com': StoreSourceIconPaths.gitcode,
       'codefloe.com': StoreSourceIconPaths.forgejo,
+      'gitee.com': StoreSourceIconPaths.gitee,
       'f-droid.org': StoreSourceIconPaths.fdroid,
       'izzysoft.de': StoreSourceIconPaths.izzydroid,
       'git.sr.ht': StoreSourceIconPaths.sourcehut,
@@ -26,10 +28,17 @@ void main() {
       'uptodown.com': StoreSourceIconPaths.uptodown,
       'appgallery.huawei.com': StoreSourceIconPaths.huaweiAppGallery,
       'appgallery.cloud.huawei.com': StoreSourceIconPaths.huaweiAppGallery,
+      'appgallery.huawei.ru': StoreSourceIconPaths.huaweiAppGallery,
       'sj.qq.com': StoreSourceIconPaths.tencent,
       'h5.appstore.vivo.com.cn': StoreSourceIconPaths.vivoAppStore,
       'h5coml.vivo.com.cn': StoreSourceIconPaths.vivoAppStore,
+      'detail-browser.vivo.com.cn': StoreSourceIconPaths.vivoAppStore,
       'rustore.ru': StoreSourceIconPaths.rustore,
+      'galaxystore.samsung.com': StoreSourceIconPaths.galaxyStore,
+      'apps.samsung.com': StoreSourceIconPaths.galaxyStore,
+      'apps.samsung.cn': StoreSourceIconPaths.galaxyStore,
+      'galaxyappstore.com': StoreSourceIconPaths.galaxyStore,
+      'apps.galaxyappstore.com': StoreSourceIconPaths.galaxyStore,
       'apk4free.net': StoreSourceIconPaths.apk4free,
       'farsroid.com': StoreSourceIconPaths.farsroid,
       'www.coolapk.com': StoreSourceIconPaths.coolapk,
@@ -69,6 +78,7 @@ void main() {
       StoreSourceIconPaths.apkpure,
       StoreSourceIconPaths.liteapks,
       StoreSourceIconPaths.vivoAppStore,
+      StoreSourceIconPaths.galaxyStore,
     ]) {
       expect(assetPath, endsWith('.png'), reason: assetPath);
     }
@@ -84,6 +94,18 @@ void main() {
     expect(
       storeSourceAssetPathForClassName('Forgejo'),
       StoreSourceIconPaths.forgejo,
+    );
+    expect(
+      storeSourceAssetPathForClassName('Gitee'),
+      StoreSourceIconPaths.gitee,
+    );
+    expect(
+      storeSourceAssetPathForClassName('GitCode'),
+      StoreSourceIconPaths.gitcode,
+    );
+    expect(
+      storeSourceAssetPathForClassName('SamsungGalaxyStore'),
+      StoreSourceIconPaths.galaxyStore,
     );
   });
 

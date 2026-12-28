@@ -1,6 +1,8 @@
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show watchLiquidGlassEnabled;
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
 
@@ -111,6 +113,10 @@ class ProgressiveBottomEdgeBlur extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // When Liquid Glass is active, drop the bottom pre-blur/scrim band behind
+    // the floating pill so scrolling cards stay crisp right into the glass
+    // lens's live optical refraction (parity with FilePipe/Remember).
+    if (watchLiquidGlassEnabled(context)) return const SizedBox.shrink();
     return IgnorePointer(
       child: RepaintBoundary(
         child: ClipRect(

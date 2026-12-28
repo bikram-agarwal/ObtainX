@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Inline tappable help-icon that pops a tooltip with [message] or
 /// [richMessage].
@@ -35,6 +35,7 @@ class HelpHintIcon extends StatefulWidget {
     this.size = 20,
     this.padding = const EdgeInsets.only(left: 6),
     this.showDuration = const Duration(seconds: 8),
+    this.color,
   }) : assert((message == null) != (richMessage == null));
 
   final String? message;
@@ -43,6 +44,9 @@ class HelpHintIcon extends StatefulWidget {
   final double size;
   final EdgeInsetsGeometry padding;
   final Duration showDuration;
+
+  /// The icon colour; onSurfaceVariant by default.
+  final Color? color;
 
   @override
   State<HelpHintIcon> createState() => _HelpHintIconState();
@@ -56,30 +60,34 @@ class _HelpHintIconState extends State<HelpHintIcon> {
     final double buttonSize = widget.size + 12;
     return Padding(
       padding: widget.padding,
-      child: Tooltip(
-        key: _tooltipKey,
-        message: widget.message,
-        richMessage: widget.richMessage,
-        triggerMode: TooltipTriggerMode.manual,
-        waitDuration: Duration.zero,
-        showDuration: widget.showDuration,
-        child: IconButton(
-          // Compact sizing keeps the IconButton hit target close to the
-          // size of the previous bare icon. Default IconButton has a
-          // 48dp tap target which would otherwise push other row items
-          // around.
-          iconSize: widget.size,
-          style: IconButton.styleFrom(
-            foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
-            padding: const EdgeInsets.all(4),
-            minimumSize: Size(buttonSize, buttonSize),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: VisualDensity.compact,
+      child: MergeSemantics(
+        child: Tooltip(
+          key: _tooltipKey,
+          message: widget.message,
+          richMessage: widget.richMessage,
+          triggerMode: TooltipTriggerMode.manual,
+          waitDuration: Duration.zero,
+          showDuration: widget.showDuration,
+          child: IconButton(
+            // Compact sizing keeps the IconButton hit target close to the
+            // size of the previous bare icon. Default IconButton has a
+            // 48dp tap target which would otherwise push other row items
+            // around.
+            iconSize: widget.size,
+            style: IconButton.styleFrom(
+              foregroundColor:
+                  widget.color ??
+                  Theme.of(context).colorScheme.onSurfaceVariant,
+              padding: const EdgeInsets.all(4),
+              minimumSize: Size(buttonSize, buttonSize),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+            ),
+            icon: Icon(widget.icon, size: widget.size),
+            onPressed: () {
+              _tooltipKey.currentState?.ensureTooltipVisible();
+            },
           ),
-          icon: Icon(widget.icon, size: widget.size),
-          onPressed: () {
-            _tooltipKey.currentState?.ensureTooltipVisible();
-          },
         ),
       ),
     );

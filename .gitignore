@@ -11,21 +11,14 @@
 .history
 .svn/
 .swiftpm/
-localdocs/
 migrate_working_dir/
-.vscode/*
-!.vscode/launch.json
+.vscode/
 
 # IntelliJ related
 *.iml
 *.ipr
 *.iws
 .idea/
-
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
 
 # Flutter/Dart/Pub related
 **/doc/api/
@@ -43,6 +36,8 @@ app.*.symbols
 
 # Obfuscation related
 app.*.map.json
+# Symbol maps written by the release build (CI)
+/debug_symbols/
 
 # Android Studio will place build artifacts here
 /android/app/debug

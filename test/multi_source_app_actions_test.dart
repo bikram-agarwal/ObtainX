@@ -10,17 +10,20 @@ import 'package:device_info_plus_platform_interface/device_info_plus_platform_in
 import 'package:easy_localization/easy_localization.dart';
 import 'package:easy_localization/src/localization.dart';
 import 'package:easy_localization/src/translations.dart';
-import 'package:flutter/material.dart';
+import 'package:expressive_refresh/expressive_refresh.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:obtainium/components/app_detail_widgets.dart';
 import 'package:obtainium/main.dart';
 import 'package:obtainium/pages/app.dart';
+import 'package:obtainium/models/progress_bar_state.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/logs_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/services/app_check_store.dart';
 import 'package:obtainium/services/bulk_scan_cache.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -28,6 +31,18 @@ import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class _EmptyUpdateHistory extends UpdateHistoryProvider {
+  @override
+  Future<List<UpdateHistoryEntry>> getEntries({
+    String? query,
+    String? packageId,
+    String? listingKey,
+    UpdateHistoryTrigger? trigger,
+    UpdateHistoryEventType? eventType,
+    int? limit,
+  }) async => const <UpdateHistoryEntry>[];
+}
 
 const _packageId = 'com.google.android.apps.tachyon';
 const _installed = '376.0.977329897.public_beta.duo.android_20260907.02_p0';
@@ -86,6 +101,7 @@ class _Device extends DeviceInfoPlatform {
       'totalDiskSize': 1,
       'physicalRamSize': 4096,
       'availableRamSize': 2048,
+      'time': 0,
       'isLowRamDevice': false,
       'systemFeatures': <String>[],
     });
@@ -168,7 +184,7 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   @override
   final LogsProvider logs = _Logs();
   @override
-  final Map<String, ({String? title, String message})> appPageErrors = {};
+  final Map<String, AppPageError> appPageErrors = {};
   @override
   final Set<String> detailPageAutoChecksInFlight = {};
   @override
@@ -177,7 +193,11 @@ class _Apps extends ChangeNotifier implements AppsProvider {
   @override
   Completer<List<App>>? updateCheckCompleter;
   @override
-  double? refreshProgress;
+  int updateCheckBatch = 0;
+  @override
+  CancellationToken? updateCheckCancellation;
+  @override
+  ProgressBarState refreshProgress = const ProgressIdle();
 
   @override
   void clearAppPageError(String appId) {
@@ -187,7 +207,11 @@ class _Apps extends ChangeNotifier implements AppsProvider {
 
   @override
   void setAppPageError(String appId, Object error, {String? title}) {
-    appPageErrors[appId] = (title: title, message: error.toString());
+    appPageErrors[appId] = (
+      title: title,
+      message: error.toString(),
+      fixTarget: null,
+    );
     notifyListeners();
   }
 
@@ -259,9 +283,8 @@ void main() {
       const Locale('en'),
       translations: Translations(translations),
     );
-    icon = (await rootBundle.load(
-      'assets/graphics/logo_remember.png',
-    )).buffer.asUint8List();
+    icon = (await rootBundle.load('assets/graphics/logo_remember.png')).buffer
+        .asUint8List();
   });
 
   setUp(() async {
@@ -322,6 +345,9 @@ void main() {
           ChangeNotifierProvider<AppsProvider>.value(value: provider),
           ChangeNotifierProvider<SettingsProvider>.value(value: settings),
           Provider<NotificationsProvider>.value(value: _Notifications()),
+          ChangeNotifierProvider<UpdateHistoryProvider>(
+            create: (_) => _EmptyUpdateHistory(),
+          ),
         ],
         child: MaterialApp(
           navigatorKey: globalNavigatorKey,
@@ -405,7 +431,7 @@ void main() {
     });
     expect(provider.apps[first.listingKey]!.app.latestVersion, '2.0');
     expect(provider.apps[second.listingKey]!.app.latestVersion, '3.0');
-    expect(provider.refreshProgress, isNull);
+    expect(provider.refreshProgress, isA<ProgressFinished>());
     expect(provider.updateCheckCompleter, isNull);
   });
 
@@ -436,7 +462,9 @@ void main() {
     final update = find.widgetWithText(FilledButton, 'Update · 145 MB');
     expect(tester.widget<FilledButton>(update).onPressed, isNotNull);
     await tester
-        .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+        .widget<ExpressiveRefreshIndicator>(
+          find.byType(ExpressiveRefreshIndicator),
+        )
         .onRefresh();
     await tester.pumpAndSettle();
     expect(provider.clearedErrors, [displayed.listingKey]);
@@ -496,7 +524,9 @@ void main() {
     // actual failure path without reaching a live store.
     await tester.runAsync(() async {
       await tester
-          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .widget<ExpressiveRefreshIndicator>(
+            find.byType(ExpressiveRefreshIndicator),
+          )
           .onRefresh();
     });
     await tester.pumpAndSettle();
@@ -530,7 +560,9 @@ void main() {
       ).copyWith(listingId: null);
       await openListing(tester, displayed, sibling);
       await tester
-          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .widget<ExpressiveRefreshIndicator>(
+            find.byType(ExpressiveRefreshIndicator),
+          )
           .onRefresh();
       await tester.pumpAndSettle();
       expect(provider.clearedErrors, [displayed.listingKey]);

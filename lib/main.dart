@@ -1,14 +1,23 @@
 import 'dart:async' show unawaited;
 import 'dart:io' show File;
-import 'dart:math' show max;
 import 'dart:ui' show PlatformDispatcher, PointerDeviceKind;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/app_distribution.dart';
 import 'package:obtainium/app_ui_scaling.dart';
+import 'package:obtainium/components/legacy_material_bridge.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, liquidGlassFallbackColor, showAppDialog;
+import 'package:obtainium/components/tv_focus.dart'
+    show TvFocusHighlight, TvPopupFocusObserver;
 import 'package:obtainium/pages/home.dart';
 import 'package:obtainium/custom_errors.dart' show setAppLocale;
+import 'package:obtainium/date_time_format.dart'
+    show DeviceDateOrderScope, setSystemDateOrder, setSystemFirstDayOfWeek;
+import 'package:obtainium/services/app_language.dart';
+import 'package:obtainium/services/bulk_import_service.dart'
+    show BulkImportService;
 import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/theme/app_segmented_button_theme.dart';
 import 'package:obtainium/theme/app_text_button_theme.dart';
@@ -17,24 +26,27 @@ import 'package:obtainium/theme/app_switch_theme.dart';
 import 'package:obtainium/theme.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/logs_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/utils/dynamic_color_utils.dart';
 import 'package:obtainium/widgets/app_toast.dart';
 import 'package:provider/provider.dart';
-import 'package:dynamic_color/dynamic_color.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:workmanager/workmanager.dart';
 import 'package:easy_localization/easy_localization.dart';
-// ignore: implementation_imports
-import 'package:easy_localization/src/easy_localization_controller.dart';
-// ignore: implementation_imports
-import 'package:easy_localization/src/localization.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+
+/// Esperanto, carried as en-EO (an easy_localization workaround:
+/// https://github.com/aissat/easy_localization/issues/220#issuecomment-846035493).
+/// Android's per-app language setting can't offer it (AppLanguage).
+const Locale esperantoLocale = Locale('en', 'EO');
 
 List<MapEntry<Locale, String>> supportedLocales = const [
   MapEntry(Locale('en'), 'English'),
+  MapEntry(Locale('bn'), 'বাংলা'),
   MapEntry(
     Locale.fromSubtags(
       languageCode: 'zh',
@@ -48,6 +60,7 @@ List<MapEntry<Locale, String>> supportedLocales = const [
   MapEntry(Locale('ja'), '日本語'),
   MapEntry(Locale('hu'), 'Magyar'),
   MapEntry(Locale('de'), 'Deutsch'),
+  MapEntry(Locale('el'), 'Ελληνικά'),
   MapEntry(Locale('fa'), 'فارسی'),
   MapEntry(Locale('fr'), 'Français'),
   MapEntry(Locale('es'), 'Español'),
@@ -63,10 +76,7 @@ List<MapEntry<Locale, String>> supportedLocales = const [
   MapEntry(Locale('tr'), 'Türkçe'),
   MapEntry(Locale('uk'), 'Українська'),
   MapEntry(Locale('da'), 'Dansk'),
-  MapEntry(
-    Locale('en', 'EO'),
-    'Esperanto',
-  ), // https://github.com/aissat/easy_localization/issues/220#issuecomment-846035493
+  MapEntry(esperantoLocale, 'Esperanto'),
   MapEntry(Locale('in'), 'Bahasa Indonesia'),
   MapEntry(Locale('ko'), '한국어'),
   MapEntry(Locale('ca'), 'Català'),
@@ -150,58 +160,58 @@ String _diagnosticErrorMessage(
   return buffer.toString().trimRight();
 }
 
-Future<void> loadTranslations() async {
-  // See easy_localization/issues/210
-  await EasyLocalizationController.initEasyLocation();
-  final s = SettingsProvider();
-  await s.initializeSettings();
-  final forceLocale = s.forcedLocale;
-  final controller = EasyLocalizationController(
-    saveLocale: true,
-    forceLocale: forceLocale,
-    fallbackLocale: fallbackLocale,
-    supportedLocales: supportedLocales.map((e) => e.key).toList(),
-    assetLoader: const RootBundleAssetLoader(),
-    useOnlyLangCode: false,
-    useFallbackTranslations: true,
-    path: localeDir,
-    onLoadError: (FlutterError e) {
-      throw e;
-    },
-  );
-  await controller.loadTranslations();
-  Localization.load(
-    controller.locale,
-    translations: controller.translations,
-    fallbackTranslations: controller.fallbackTranslations,
-  );
-}
-
 /// Unique task name used by WorkManager for periodic background update checks.
 const _workManagerTaskName = 'obtainiumBgUpdateCheck';
 
-/// WorkManager refuses anything shorter, and silently clamps to it.
-const int _minimumWorkManagerIntervalMinutes = 15;
+/// How often the background task wakes to see whether anything needs doing,
+/// whether WorkManager or the foreground service runs it. It is not the update
+/// interval: each app is still checked only once per interval, and a wake-up
+/// with nothing to do returns before any real work. Waking this often is what
+/// lets a check or install that missed its moment (unplugged, off Wi-Fi, a
+/// failed or cut-off download) catch up within minutes rather than a whole
+/// interval later (#317). It is also the shortest period WorkManager allows.
+const Duration _backgroundWakePeriod = Duration(minutes: 15);
+
+/// Executes a single WorkManager background task invocation.
+///
+/// Always returns `true` even on unhandled exceptions so `workmanager_android`
+/// finishes the job (`Result.success()`) instead of triggering WorkManager's
+/// unbounded `Result.retry()` loop with unchanged `inputData` (#445). The
+/// 15-minute periodic wake-up provides bounded recovery.
+@visibleForTesting
+Future<bool> runWorkManagerTask(
+  Map<String, dynamic>? inputData, {
+  Future<void> Function(String taskId, Map<String, dynamic>? params)? runCheck,
+  LogsProvider? logs,
+}) async {
+  final LogsProvider bgLogs = logs ?? LogsProvider();
+  final Future<void> Function(String taskId, Map<String, dynamic>? params)
+  execute = runCheck ?? bgUpdateCheck;
+  try {
+    final String taskId = 'wm_${DateTime.now().millisecondsSinceEpoch}';
+    await execute(taskId, inputData);
+    return true;
+  } catch (e, stack) {
+    try {
+      await bgLogs.add(
+        'WorkManager callback crashed: $e\n$stack',
+        level: LogLevel.error,
+      );
+    } catch (_) {}
+    return true;
+  }
+}
 
 @pragma('vm:entry-point')
 void callbackDispatcher() {
   Workmanager().executeTask((taskName, inputData) async {
-    final logs = LogsProvider();
-    try {
-      final taskId = 'wm_${DateTime.now().millisecondsSinceEpoch}';
-      await bgUpdateCheck(taskId, inputData);
-      return true;
-    } catch (e, stack) {
-      unawaited(
-        logs.add(
-          'WorkManager callback crashed: $e\n$stack',
-          level: LogLevel.error,
-        ),
-      );
-      return false;
-    }
+    return runWorkManagerTask(inputData);
   });
 }
+
+const MethodChannel _bgUpdateServiceChannel = MethodChannel(
+  'dev.imranr.obtainium/bg_update_service',
+);
 
 @pragma('vm:entry-point')
 void startCallback() {
@@ -209,17 +219,70 @@ void startCallback() {
 }
 
 class MyTaskHandler extends TaskHandler {
-  static const String incrementCountCommand = 'incrementCount';
+  static const String bgCheckCommand = 'bg_check';
+
+  final Future<void> Function({Future<void> Function()? onWorkStarted})
+  _runCheck;
+
+  MyTaskHandler({
+    Future<void> Function({Future<void> Function()? onWorkStarted})? runCheck,
+  }) : _runCheck =
+           runCheck ??
+           (({onWorkStarted}) =>
+               bgUpdateCheck('bg_check', null, onWorkStarted: onWorkStarted));
+
+  Future<void> _runBgCheck({int? nativeRunId}) async {
+    int? runId = nativeRunId;
+    bool ownsNativeRun = nativeRunId != null;
+    if (!ownsNativeRun) {
+      try {
+        runId = await _bgUpdateServiceChannel.invokeMethod<int>('beginRun');
+        if (runId == null) {
+          // A background check is already active under this service.
+          return;
+        }
+        ownsNativeRun = true;
+      } on MissingPluginException {
+        // Channel not attached (e.g. unit test).
+      } catch (_) {
+        // Proceed even if lock acquisition failed rather than dropping a check.
+      }
+    }
+    try {
+      await _runCheck(
+        onWorkStarted: ownsNativeRun
+            ? () async {
+                try {
+                  await _bgUpdateServiceChannel.invokeMethod<void>(
+                    'acquireWifiLock',
+                    runId,
+                  );
+                } catch (_) {}
+              }
+            : null,
+      );
+    } catch (error, stackTrace) {
+      debugPrint('Foreground bgUpdateCheck failed: $error\n$stackTrace');
+    } finally {
+      if (ownsNativeRun) {
+        try {
+          await _bgUpdateServiceChannel.invokeMethod<void>('endRun', runId);
+        } catch (_) {}
+      }
+    }
+  }
 
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
     debugPrint('onStart(starter: ${starter.name})');
-    unawaited(bgUpdateCheck('bg_check', null));
+    unawaited(_runBgCheck());
   }
 
   @override
   void onRepeatEvent(DateTime timestamp) {
-    bgUpdateCheck('bg_check', null);
+    // Periodic wake-ups are scheduled natively via AlarmManager and delivered
+    // through [onReceiveData] so the service does not hold a permanent wake
+    // lock between checks (#425).
   }
 
   @override
@@ -228,7 +291,13 @@ class MyTaskHandler extends TaskHandler {
   }
 
   @override
-  void onReceiveData(Object data) {}
+  void onReceiveData(Object data) {
+    if (data is Map && data['command'] == bgCheckCommand) {
+      final Object? rawRunId = data['runId'];
+      final int? runId = rawRunId is int ? rawRunId : null;
+      unawaited(_runBgCheck(nativeRunId: runId));
+    }
+  }
 }
 
 void main() async {
@@ -248,7 +317,17 @@ void main() async {
     settingsProvider.initializeSettings(),
     np.initialize(),
     Workmanager().initialize(callbackDispatcher),
+    // Before the first frame, so no date is drawn in the wrong order (#355).
+    BulkImportService.dateFormatOrder().then(setSystemDateOrder),
+    BulkImportService.firstDayOfWeek().then(setSystemFirstDayOfWeek),
+    AppLanguage.init(),
   ]);
+  // Before the first frame, so a language picked in the in-app list shows
+  // the same after Android's setting takes it over.
+  await AppLanguage.moveInAppChoiceToSystem(
+    settingsProvider,
+    WidgetsBinding.instance.platformDispatcher.locale,
+  );
   if ((await androidInfoFuture).version.sdkInt >= 29) {
     SystemChrome.setSystemUIOverlayStyle(
       const SystemUiOverlayStyle(systemNavigationBarColor: Colors.transparent),
@@ -266,12 +345,17 @@ void main() async {
   // frame and left the home list stuck behind a spinner). Settings are already
   // initialized above, so the ctor's initializeSettings() call hits its fast
   // path (no duplicate migrations / native lookups).
-  final appsProvider = AppsProvider(settingsProvider: settingsProvider);
+  final updateHistoryProvider = UpdateHistoryProvider();
+  final appsProvider = AppsProvider(
+    settingsProvider: settingsProvider,
+    updateHistoryProvider: updateHistoryProvider,
+  );
   runApp(
     MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: appsProvider),
         ChangeNotifierProvider.value(value: settingsProvider),
+        ChangeNotifierProvider.value(value: updateHistoryProvider),
         Provider(create: (context) => np),
         Provider(create: (context) => LogsProvider()),
       ],
@@ -297,9 +381,30 @@ class Obtainium extends StatefulWidget {
 class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
   var existingUpdateInterval = -1;
 
-  /// Interval the periodic task is currently registered for, so [build] does
-  /// not re-register it on every rebuild.
+  /// TV: focuses the first control of each dialog or sheet that opens
+  /// without one (D23). One instance: [MaterialApp.navigatorObservers] is
+  /// rebuilt with the app, and an observer belongs to one Navigator.
+  late final TvPopupFocusObserver _tvPopupFocusObserver = TvPopupFocusObserver(
+    () => mounted && context.read<SettingsProvider>().isTV,
+  );
+
+  /// Registration currently applied to the periodic task, so [build] does not
+  /// re-register it on every rebuild. Charging and unmetered network are part
+  /// of the WorkManager request: Android holds the task until they are met
+  /// instead of waking ObtainX to skip the run.
   int? _scheduledIntervalMinutes;
+  bool? _scheduledRequiresCharging;
+  bool? _scheduledUnmeteredNetwork;
+
+  /// Latest registration requested, including one that has not reached
+  /// WorkManager yet. Kept apart from the applied values so a slow first
+  /// register (prefs not loaded, charging requirement still off) cannot
+  /// finish after the real settings and put the old constraints back.
+  int? _desiredIntervalMinutes;
+  bool? _desiredRequiresCharging;
+  bool? _desiredUnmeteredNetwork;
+  bool _workManagerScheduleInFlight = false;
+  int _workManagerGeneration = 0;
 
   // Guards the lazy, one-shot attempt to adopt the device's explicit system
   // font family. Kicked off from [build] off the cold-start critical path; the
@@ -341,9 +446,41 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    BulkImportService.setSystemDateSettingsListener(
+      onDateOrder: setSystemDateOrder,
+      onFirstDayOfWeek: setSystemFirstDayOfWeek,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       requestNonOptionalPermissions();
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed) {
+      unawaited(BulkImportService.dateFormatOrder().then(setSystemDateOrder));
+      unawaited(
+        BulkImportService.firstDayOfWeek().then(setSystemFirstDayOfWeek),
+      );
+    }
+  }
+
+  /// The phone's language or region, or ObtainX's language in Android's
+  /// settings, changed while ObtainX was alive (the activity handles locale
+  /// changes itself, so it isn't recreated): re-read the date order, which
+  /// dates on screen redraw with through [DeviceDateOrderScope], and switch
+  /// to the new language unless one is picked in ObtainX.
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    super.didChangeLocales(locales);
+    unawaited(BulkImportService.dateFormatOrder().then(setSystemDateOrder));
+    unawaited(BulkImportService.firstDayOfWeek().then(setSystemFirstDayOfWeek));
+    final SettingsProvider settings = context.read<SettingsProvider>();
+    AppLanguage.onSystemLocaleChanged(settings);
+    if (settings.forcedLocale == null) {
+      unawaited(settings.resetLocaleSafe(context));
+    }
   }
 
   @override
@@ -354,33 +491,108 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _scheduleWorkManager(int intervalMinutes) async {
-    // Wake on the user's own interval rather than every 15 minutes only to find
-    // nothing is due. Android still decides when within the period to run, and
-    // clamps anything below its floor.
-    if (_scheduledIntervalMinutes == intervalMinutes) return;
-    _scheduledIntervalMinutes = intervalMinutes;
-    await Workmanager().registerPeriodicTask(
-      _workManagerTaskName,
-      _workManagerTaskName,
-      frequency: Duration(
-        minutes: max(_minimumWorkManagerIntervalMinutes, intervalMinutes),
-      ),
-      constraints: Constraints(
-        networkType: NetworkType.connected,
-        requiresBatteryNotLow: false,
-        requiresDeviceIdle: false,
-        requiresStorageNotLow: false,
-      ),
-      // `keep` pins the task to whatever frequency it was first registered
-      // with, so a changed interval would never reach an existing install.
-      existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
-    );
+  Future<void> _scheduleWorkManager({
+    required bool requiresCharging,
+    required bool unmeteredNetworkOnly,
+  }) async {
+    // Every [_backgroundWakePeriod], not the update interval: 2.20 woke only
+    // once per interval, and then anything that missed its moment waited a
+    // whole interval for the next try (#317). Android still decides when within
+    // the period to run. Charging and Wi-Fi guards set to Nothing are
+    // constraints on the wake, so while unplugged or off Wi-Fi it doesn't run
+    // at all.
+    final int intervalMinutes = _backgroundWakePeriod.inMinutes;
+    if (_desiredIntervalMinutes == intervalMinutes &&
+        _desiredRequiresCharging == requiresCharging &&
+        _desiredUnmeteredNetwork == unmeteredNetworkOnly &&
+        (_workManagerScheduleInFlight ||
+            (_scheduledIntervalMinutes == intervalMinutes &&
+                _scheduledRequiresCharging == requiresCharging &&
+                _scheduledUnmeteredNetwork == unmeteredNetworkOnly))) {
+      return;
+    }
+    _desiredIntervalMinutes = intervalMinutes;
+    _desiredRequiresCharging = requiresCharging;
+    _desiredUnmeteredNetwork = unmeteredNetworkOnly;
+    _workManagerGeneration++;
+    if (_workManagerScheduleInFlight) return;
+    _workManagerScheduleInFlight = true;
+    try {
+      while (true) {
+        final int generationAtStart = _workManagerGeneration;
+        final int? intervalMinutesToRegister = _desiredIntervalMinutes;
+        final bool? requiresChargingToRegister = _desiredRequiresCharging;
+        final bool? unmeteredNetworkToRegister = _desiredUnmeteredNetwork;
+        if (intervalMinutesToRegister == null ||
+            requiresChargingToRegister == null ||
+            unmeteredNetworkToRegister == null) {
+          break;
+        }
+        final SettingsProvider? settingsProvider = mounted
+            ? context.read<SettingsProvider>()
+            : null;
+        if (settingsProvider != null &&
+            settingsProvider.prefs != null &&
+            !settingsProvider.wmLegacyRetryTasksCleared) {
+          // One-time cleanup on upgrade from builds that scheduled untagged
+          // `retry_*` one-off WorkManager tasks (#445).
+          await Workmanager().cancelAll();
+          settingsProvider.wmLegacyRetryTasksCleared = true;
+        }
+        await Workmanager().registerPeriodicTask(
+          _workManagerTaskName,
+          _workManagerTaskName,
+          frequency: Duration(minutes: intervalMinutesToRegister),
+          constraints: Constraints(
+            networkType: unmeteredNetworkToRegister
+                ? NetworkType.unmetered
+                : NetworkType.connected,
+            requiresCharging: requiresChargingToRegister,
+            requiresBatteryNotLow: false,
+            requiresDeviceIdle: false,
+            requiresStorageNotLow: false,
+          ),
+          // `keep` pins the task to whatever it was first registered with, so
+          // neither changed constraints nor the move back from 2.20's
+          // interval-long period would reach an existing install.
+          existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+        );
+        if (generationAtStart != _workManagerGeneration) {
+          // A newer request, or a cancel, landed while this register was in
+          // flight. A late register would otherwise restore the old constraints
+          // after cancel, so undo it and apply whatever is desired now.
+          if (_desiredIntervalMinutes == null) {
+            await Workmanager().cancelAll();
+          }
+          continue;
+        }
+        _scheduledIntervalMinutes = intervalMinutesToRegister;
+        _scheduledRequiresCharging = requiresChargingToRegister;
+        _scheduledUnmeteredNetwork = unmeteredNetworkToRegister;
+        break;
+      }
+    } finally {
+      _workManagerScheduleInFlight = false;
+    }
   }
 
   Future<void> _cancelWorkManager() async {
+    _workManagerGeneration++;
+    _desiredIntervalMinutes = null;
+    _desiredRequiresCharging = null;
+    _desiredUnmeteredNetwork = null;
     _scheduledIntervalMinutes = null;
-    await Workmanager().cancelByUniqueName(_workManagerTaskName);
+    _scheduledRequiresCharging = null;
+    _scheduledUnmeteredNetwork = null;
+    await Workmanager().cancelAll();
+    if (mounted) {
+      final SettingsProvider settingsProvider = context
+          .read<SettingsProvider>();
+      if (settingsProvider.prefs != null &&
+          !settingsProvider.wmLegacyRetryTasksCleared) {
+        settingsProvider.wmLegacyRetryTasksCleared = true;
+      }
+    }
   }
 
   Future<void> requestNonOptionalPermissions() async {
@@ -405,10 +617,10 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
     }
     final BuildContext? dialogContext = globalNavigatorKey.currentContext;
     if (dialogContext == null || !dialogContext.mounted) return;
-    final bool? openSettings = await showDialog<bool>(
+    final bool? openSettings = await showAppDialog<bool>(
       context: dialogContext,
       builder: (BuildContext alertContext) {
-        return AlertDialog(
+        return AppAlertDialog(
           title: Text(tr('batteryOptimizationWarningTitle')),
           contentPadding: appDialogContentPadding,
           content: Text(tr('batteryOptimizationWarningBody')),
@@ -429,7 +641,14 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
       },
     );
     if (openSettings == true) {
-      await FlutterForegroundTask.openIgnoreBatteryOptimizationSettings();
+      // Show the system "always run in background?" prompt, which grants the
+      // exemption isIgnoringBatteryOptimizations actually checks. Fall back to
+      // the settings page if the prompt can't be shown or isn't accepted.
+      final bool granted =
+          await FlutterForegroundTask.requestIgnoreBatteryOptimization();
+      if (!granted) {
+        await FlutterForegroundTask.openIgnoreBatteryOptimizationSettings();
+      }
     }
   }
 
@@ -448,11 +667,14 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
           playSound: false,
         ),
         foregroundTaskOptions: ForegroundTaskOptions(
-          eventAction: ForegroundTaskEventAction.repeat(900000),
+          // Wake-ups are driven natively by BgUpdateAlarmScheduler via
+          // AlarmManager, which acquires CPU/Wi-Fi locks only for the duration
+          // of each check instead of holding them continuously (#425).
+          eventAction: ForegroundTaskEventAction.nothing(),
           autoRunOnBoot: true,
           autoRunOnMyPackageReplaced: true,
-          allowWakeLock: true,
-          allowWifiLock: true,
+          allowWakeLock: false,
+          allowWifiLock: false,
         ),
       );
     }
@@ -582,17 +804,32 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
   // cached, so the map lookup hits by identity and stays bounded to the live
   // light/dark pair (see the clear() above).
   String? _appThemeCacheFont;
+  bool? _appThemeCacheLiquidGlass;
   final Map<ColorScheme, ThemeData> _appThemeCache = {};
 
-  ThemeData _resolveAppThemeData(ColorScheme scheme, String? fontFamily) {
-    if (_appThemeCacheFont != fontFamily) {
+  ThemeData _resolveAppThemeData(
+    ColorScheme scheme,
+    String? fontFamily, {
+    required bool liquidGlassEnabled,
+  }) {
+    if (_appThemeCacheFont != fontFamily ||
+        _appThemeCacheLiquidGlass != liquidGlassEnabled) {
       _appThemeCache.clear();
       _appThemeCacheFont = fontFamily;
+      _appThemeCacheLiquidGlass = liquidGlassEnabled;
     }
-    return _appThemeCache[scheme] ??= _buildAppThemeData(scheme, fontFamily);
+    return _appThemeCache[scheme] ??= _buildAppThemeData(
+      scheme,
+      fontFamily,
+      liquidGlassEnabled: liquidGlassEnabled,
+    );
   }
 
-  ThemeData _buildAppThemeData(ColorScheme scheme, String? fontFamily) {
+  ThemeData _buildAppThemeData(
+    ColorScheme scheme,
+    String? fontFamily, {
+    required bool liquidGlassEnabled,
+  }) {
     // Best-of-both M3E theme: upstream's shape/motion tokens (RoundedSuperellipse
     // cards/dialogs/fields, stadium buttons/chips, FadeForwards page transitions)
     // via [buildObtainiumTheme], layered with the fork's boosted colour science
@@ -613,9 +850,13 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
       navigationBarTheme: _navigationBarThemeFor(scheme, base.textTheme),
       segmentedButtonTheme: appSegmentedButtonTheme(scheme),
       switchTheme: appSwitchTheme(scheme),
-      tooltipTheme: _tooltipThemeFor(scheme),
+      tooltipTheme: _tooltipThemeFor(
+        scheme,
+        liquidGlassEnabled: liquidGlassEnabled,
+      ),
       // Fork: tighten dialog action padding + text-button tap target (the "dead
       // space under the dialog action row" fix), keeping the M3E shapes.
+      // Dialogs use AppAlertDialog for full Liquid Glass BackdropFilter blur.
       dialogTheme: appDialogTheme().copyWith(shape: base.dialogTheme.shape),
       textButtonTheme: TextButtonThemeData(
         style: appTextButtonTheme().style!.merge(base.textButtonTheme.style),
@@ -639,12 +880,18 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
   // pointer routing used to recreate [RawTooltipState] and spam "multiple
   // tickers" framework errors. Call sites that need visible tooltips (e.g.
   // [HelpHintIcon]) set triggerMode explicitly.
-  TooltipThemeData _tooltipThemeFor(ColorScheme scheme) {
-    final Color background = Color.lerp(
+  TooltipThemeData _tooltipThemeFor(
+    ColorScheme scheme, {
+    required bool liquidGlassEnabled,
+  }) {
+    final Color baseBackground = Color.lerp(
       scheme.surfaceContainerHighest,
       scheme.inverseSurface,
       0.18,
     )!;
+    final Color background = liquidGlassEnabled
+        ? liquidGlassFallbackColor(scheme, baseColor: baseBackground)
+        : baseBackground;
     return TooltipThemeData(
       triggerMode: TooltipTriggerMode.manual,
       decoration: ShapeDecoration(
@@ -716,6 +963,8 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
       (s) => Object.hash(
         s.updateInterval,
         s.useFGService,
+        s.bgGuardWhileCharging,
+        s.bgGuardOnWiFi,
         s.prefs == null,
         s.forcedLocale,
         s.appAccentColorSource,
@@ -724,6 +973,7 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
         s.useBlackTheme,
         s.useGradientBackground,
         s.shadingIntensity,
+        s.liquidGlassEnabled,
         s.theme,
         s.appUiScale,
         s.customFontPath,
@@ -774,7 +1024,18 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
         startForegroundService(false);
       } else {
         stopForegroundService();
-        unawaited(_scheduleWorkManager(settingsProvider.updateInterval));
+        // Only a guard set to Nothing becomes a job constraint (the job
+        // doesn't run at all). Check only must still let the job run off
+        // Wi-Fi / unplugged; the task itself then holds back installs
+        // (`evaluateBgGuards`). Upstream schedules with no constraint.
+        unawaited(
+          _scheduleWorkManager(
+            requiresCharging:
+                settingsProvider.bgGuardWhileCharging == BgGuardMode.nothing,
+            unmeteredNetworkOnly:
+                settingsProvider.bgGuardOnWiFi == BgGuardMode.nothing,
+          ),
+        );
       }
     }
     if (settingsProvider.prefs == null) {
@@ -832,12 +1093,26 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
     });
 
     return WithForegroundTask(
-      child: DynamicColorBuilder(
+      // Upstream #3322: builds every Material You role from the OS tonal
+      // palettes; dynamic_color 1.x seeds the newer surface roles from the
+      // primary colour instead. The fork's scheme resolution below is unchanged.
+      child: ObtainiumDynamicColorBuilder(
         builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
           final ({ColorScheme light, ColorScheme dark}) schemes =
               _resolveThemeSchemes(settingsProvider, lightDynamic, darkDynamic);
           final ColorScheme lightColorScheme = schemes.light;
           final ColorScheme darkColorScheme = schemes.dark;
+          // Use the light scheme's primary (Material 3 tone 40) as the
+          // notification accent color: it tracks the active theme / Material
+          // You palette while staying mid-dark enough for high contrast on
+          // Android 16 Live Update / Samsung Now Bar status bar chips.
+          final Color notificationAccent = lightColorScheme.primary;
+          NotificationsProvider.activeAccentColor = notificationAccent;
+          unawaited(
+            NativeFeatures.setNotificationAccentColor(
+              notificationAccent.toARGB32(),
+            ),
+          );
 
           final ColorScheme themeColorScheme =
               settingsProvider.theme == ThemeSettings.dark
@@ -885,18 +1160,27 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
           final ThemeData lightTheme = _resolveAppThemeData(
             themeColorScheme,
             appFontFamily,
+            liquidGlassEnabled: settingsProvider.liquidGlassEnabled,
           );
           final ThemeData darkTheme = _resolveAppThemeData(
             darkThemeColorScheme,
             appFontFamily,
+            liquidGlassEnabled: settingsProvider.liquidGlassEnabled,
           );
           return MaterialApp(
             title: 'ObtainX',
             scrollBehavior: const AppScrollBehavior(),
-            localizationsDelegates: context.localizationDelegates,
+            // easy_localization's delegates carry the framework Material
+            // localizations (for the packages still on flutter/material);
+            // material_ui's widgets read material_ui's own (upstream #3258).
+            localizationsDelegates: [
+              ...context.localizationDelegates,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
             supportedLocales: context.supportedLocales,
             locale: renderableLocale,
             navigatorKey: globalNavigatorKey,
+            navigatorObservers: [_tvPopupFocusObserver],
             scaffoldMessengerKey: scaffoldMessengerKey,
             debugShowCheckedModeBanner: false,
             themeAnimationDuration: Duration.zero,
@@ -904,7 +1188,7 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
             // system text scaler. This keeps text, controls, icons, spacing,
             // overlays, and touch targets at the same user-selected scale.
             //
-            // Nothing else belongs in this builder. It used to also install
+            // No Overlay belongs in this builder. It used to also install
             // FToastBuilder's app-wide Overlay around this MediaQuery, and an
             // Overlay consumes [Overlay.initialEntries] exactly once in
             // initState — so the entry kept serving the child instance it was
@@ -912,10 +1196,22 @@ class _ObtainiumState extends State<Obtainium> with WidgetsBindingObserver {
             // That froze MediaQuery at the launch size and pinned the
             // phone/tablet layout to whichever one the app started in. The
             // toast host now lives under [home] instead; see [AppToastHost].
+            //
+            // The one other wrapper, [LegacyMaterialBridge], is a plain Theme
+            // (no Overlay, no Localizations): the app-wide fallback that gives
+            // any package still on flutter/material the app theme.
             builder: (BuildContext context, Widget? child) {
-              return AppUiScaler(
-                scale: settingsProvider.appUiScale,
-                child: child ?? const SizedBox.shrink(),
+              // Above the navigator, so every route's dates can follow a
+              // language or region change.
+              return DeviceDateOrderScope(
+                child: LegacyMaterialBridge(
+                  child: AppUiScaler(
+                    scale: settingsProvider.appUiScale,
+                    child: TvFocusHighlight(
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
               );
             },
             // Best-of-both M3E theme, built and memoized by

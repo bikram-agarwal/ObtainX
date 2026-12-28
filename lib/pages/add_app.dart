@@ -2,15 +2,22 @@ import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/app_sources/codeberg.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/layout_breakpoints.dart';
+import 'package:obtainium/components/app_page_section_surface.dart';
 import 'package:obtainium/components/app_page_section_title.dart';
 import 'package:obtainium/components/bulk_add_widget.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, LiquidGlassFab, showAppDialog, watchLiquidGlassEnabled;
+import 'package:obtainium/components/resizable_two_pane.dart';
 import 'package:obtainium/components/rippling_wavy_progress/linear.dart';
+import 'package:obtainium/components/tv_focus.dart' show TvTextFieldFocus;
+import 'package:obtainium/components/ui_widgets.dart'
+    show showConfirmDialog, unfocusTextInput;
 import 'package:obtainium/components/version_regex_assist_dialog.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/main.dart';
@@ -30,9 +37,10 @@ import 'package:obtainium/providers/virustotal_provider.dart';
 import 'package:obtainium/store_source_icons.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
-import 'package:obtainium/theme/app_page_icon_colors.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
 import 'package:obtainium/theme/m3e_expressive_list.dart';
+import 'package:obtainium/utils/format_utils.dart';
+import 'package:obtainium/utils/update_health.dart' show updateHealthSectionKey;
 import 'package:obtainium/widgets/help_hint_icon.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher_string.dart';
@@ -45,6 +53,10 @@ const double _fabMinimumSafeBottomPadding = 16.0;
 /// taking layout space, so the scrolled content has to reserve this itself or
 /// the last card ends up underneath it.
 const double _bottomActionFabHeight = 56.0;
+
+/// Corner radius of the search and result-filter fields' pills, which their
+/// TV focus ring follows too.
+const double _searchFieldRadius = 30;
 InlineSpan _tooltipMessageWithBoldMarkdown(String message) {
   final List<String> messageParts = message.split('**');
   return TextSpan(
@@ -86,6 +98,90 @@ List<String> searchPromptAutoCompleteOptions({
 }
 
 enum _AddMode { launcher, byUrl, search }
+
+/// One way to search a store: its search profile (D20, upstream 310cca1e).
+/// [source] is a template; searches run on fresh instances.
+class _SearchProfileOption {
+  const _SearchProfileOption(
+    this.source,
+    this.profile, {
+    required this.storeHasProfiles,
+  });
+
+  final AppSource source;
+  final SourceSearchProfile profile;
+
+  /// Whether the store has several profiles, so its results say which one
+  /// found them.
+  final bool storeHasProfiles;
+}
+
+/// A search result's key (D20): `profileId|url`, so one URL that two profiles
+/// found stays two results, each adding with its own profile's settings.
+String _searchResultKey(String profileId, String url) => '$profileId|$url';
+
+String _searchResultProfileId(String key) => key.substring(0, key.indexOf('|'));
+
+String _searchResultUrl(String key) => key.substring(key.indexOf('|') + 1);
+
+/// A single entry displayed in the inline source search results list.
+class SearchResultDisplayEntry {
+  const SearchResultDisplayEntry({
+    required this.sourceIdentifier,
+    required this.subtitleLines,
+    this.starCount,
+  });
+
+  final String sourceIdentifier;
+  final List<String> subtitleLines;
+  final int? starCount;
+}
+
+/// Filters search results by [filterQuery] and optionally sorts by star count
+/// descending, placing unstarred entries after starred ones while preserving
+/// relative order for ties and non-forge sources.
+List<MapEntry<String, SearchResultDisplayEntry>> filterAndSortSearchResults(
+  Map<String, SearchResultDisplayEntry> results, {
+  required String filterQuery,
+  required bool sortByStars,
+}) {
+  final String normalizedFilter = filterQuery.trim().toLowerCase();
+  final List<MapEntry<String, SearchResultDisplayEntry>> filteredEntries =
+      results.entries.where((MapEntry<String, SearchResultDisplayEntry> entry) {
+        if (normalizedFilter.isEmpty) return true;
+        final String resultUrl = _searchResultUrl(entry.key).toLowerCase();
+        final String subtitleText = entry.value.subtitleLines
+            .join(' ')
+            .toLowerCase();
+        return resultUrl.contains(normalizedFilter) ||
+            subtitleText.contains(normalizedFilter);
+      }).toList();
+
+  if (!sortByStars) {
+    return filteredEntries;
+  }
+
+  final List<({int index, MapEntry<String, SearchResultDisplayEntry> entry})>
+  indexedEntries = [
+    for (int index = 0; index < filteredEntries.length; index++)
+      (index: index, entry: filteredEntries[index]),
+  ];
+
+  indexedEntries.sort((leftItem, rightItem) {
+    final int? leftStars = leftItem.entry.value.starCount;
+    final int? rightStars = rightItem.entry.value.starCount;
+    if (leftStars != null && rightStars != null) {
+      final int starComparison = rightStars.compareTo(leftStars);
+      if (starComparison != 0) return starComparison;
+      return leftItem.index.compareTo(rightItem.index);
+    }
+    if (leftStars != null) return -1;
+    if (rightStars != null) return 1;
+    return leftItem.index.compareTo(rightItem.index);
+  });
+
+  return [for (final indexedItem in indexedEntries) indexedItem.entry];
+}
 
 enum _AddAppLauncherDestination {
   addByUrl,
@@ -158,6 +254,13 @@ class AddAppPage extends StatefulWidget {
   final ValueNotifier<int>? homeFabChromeTick;
   final VoidCallback? onStateChanged;
 
+  @visibleForTesting
+  static Future<Map<String, SearchResultDetails>> Function(
+    String sourceIdentifier,
+    String query,
+  )?
+  searchOverrideForTesting;
+
   @override
   State<AddAppPage> createState() => AddAppPageState();
 }
@@ -188,6 +291,15 @@ class AddAppPageState extends State<AddAppPage> {
   bool additionalSettingsValid = true;
   bool inferAppIdIfOptional = true;
 
+  /// Values the options form built after the last source change starts with
+  /// instead of its defaults: a kept On-demand choice, and a picked search
+  /// profile's settings (see [changeUserInput]).
+  Map<String, dynamic> _formCarriedSettings = {};
+
+  /// Part of the options form's key, so picking a search result whose profile
+  /// has settings of its own builds the form again, even for the same source.
+  int _additionalOptsFormGeneration = 0;
+
   /// Whether the "App ID - Custom" box currently holds a value, debounced.
   ///
   /// Drives the disabled state of the inference switch: a custom id wins
@@ -203,6 +315,8 @@ class AddAppPageState extends State<AddAppPage> {
   final GlobalKey _urlFieldKey = GlobalKey();
   late final TextEditingController _urlFieldController;
   late final FocusNode _urlFieldFocusNode;
+  late final TextEditingController _notesController;
+  late final FocusNode _notesFocusNode;
   _AddAppLauncherDestination _selectedLauncherDestination =
       _AddAppLauncherDestination.addByUrl;
   String? _launcherDetailUrl;
@@ -232,7 +346,7 @@ class AddAppPageState extends State<AddAppPage> {
       widget._initialMode == _AddMode.launcher && _mode != _AddMode.launcher;
 
   void clearInputFocus() {
-    FocusManager.instance.primaryFocus?.unfocus();
+    unfocusTextInput();
   }
 
   bool get _hasUnsavedFlowInput {
@@ -269,10 +383,10 @@ class AddAppPageState extends State<AddAppPage> {
           ? 'discardUnsavedChangesUrlExplanation'
           : 'discardUnsavedChangesSearchExplanation';
 
-      final bool? discard = await showDialog<bool>(
+      final bool? discard = await showAppDialog<bool>(
         context: context,
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr(titleKey)),
             contentPadding: appDialogContentPadding,
             content: Text(tr(explanationKey)),
@@ -344,6 +458,12 @@ class AddAppPageState extends State<AddAppPage> {
         _byUrlOpenedFromSearchPick = false;
         _mode = _AddMode.search;
       });
+      // TV: back to the results, not left on Save, which is hidden now.
+      if (context.read<SettingsProvider>().isTV) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _firstSearchResultFocusNode.requestFocus();
+        });
+      }
       _notifyModeChanged();
       return true;
     }
@@ -358,20 +478,31 @@ class AddAppPageState extends State<AddAppPage> {
   // so it cannot grow indefinitely. The key includes the selected sources, and
   // searches that prompt for per-source options are never cached because their
   // results depend on that dialog input (see runInlineSearch).
-  static final Map<String, Map<String, MapEntry<String, List<String>>>>
-  _searchCache = {};
+  static final Map<String, Map<String, SearchResultDisplayEntry>> _searchCache =
+      {};
   static const int _searchCacheMaxEntries = 50;
-  // Searchable-source names the user has selected (null = not yet initialised)
+
+  @visibleForTesting
+  static void clearSearchCacheForTesting() {
+    _searchCache.clear();
+  }
+
+  // Search profile IDs the user has selected (null = not yet initialised). A
+  // source with one profile has its name as the ID (D20).
   Set<String>? _searchSelectedStores;
-  // Interleaved search results: key=URL/identifier, value=(sourceName, subtitleLines)
-  Map<String, MapEntry<String, List<String>>> _searchResults = {};
+  // Interleaved search results: key=[_searchResultKey], value=[SearchResultDisplayEntry]
+  Map<String, SearchResultDisplayEntry> _searchResults = {};
   final Set<String> _searchSelectedResultUrls = {};
   bool _searchHasSearched = false;
+  bool _searchSortByStars = false;
   String _searchResultFilter = '';
   bool _byUrlOpenedFromSearchPick = false;
   late final TextEditingController _searchSomeSourcesController;
   late final TextEditingController _searchResultFilterController;
   late final FocusNode _searchSomeSourcesFocusNode;
+  final FocusNode _firstSearchResultFocusNode = FocusNode();
+  final FocusNode _saveFabFocusNode = FocusNode();
+  late final FocusNode _searchResultFilterFocusNode;
   final GlobalKey _searchResultFilterKey = GlobalKey();
 
   void linkFn(String input) {
@@ -409,9 +540,12 @@ class AddAppPageState extends State<AddAppPage> {
     _mode = widget._initialMode;
     _urlFieldController = TextEditingController();
     _urlFieldFocusNode = FocusNode();
+    _notesController = TextEditingController();
+    _notesFocusNode = FocusNode();
     _searchSomeSourcesController = TextEditingController();
     _searchResultFilterController = TextEditingController();
     _searchSomeSourcesFocusNode = FocusNode();
+    _searchResultFilterFocusNode = FocusNode();
     if (widget._initialUrl != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) linkFn(widget._initialUrl!);
@@ -424,9 +558,14 @@ class AddAppPageState extends State<AddAppPage> {
     _customAppIdDebounce?.cancel();
     _urlFieldController.dispose();
     _urlFieldFocusNode.dispose();
+    _notesController.dispose();
+    _notesFocusNode.dispose();
     _searchSomeSourcesController.dispose();
     _searchResultFilterController.dispose();
     _searchSomeSourcesFocusNode.dispose();
+    _firstSearchResultFocusNode.dispose();
+    _saveFabFocusNode.dispose();
+    _searchResultFilterFocusNode.dispose();
     super.dispose();
   }
 
@@ -455,6 +594,98 @@ class AddAppPageState extends State<AddAppPage> {
     return _searchSelectedStores!;
   }
 
+  /// The ways the stores can be searched, one chip each, in chip order: global
+  /// stores first, then by store name, each store's profiles in its own order
+  /// (D20: Galaxy Store has Global and China). Retired sources aren't offered
+  /// (D19).
+  List<_SearchProfileOption> _searchProfileOptions() {
+    final List<AppSource> searchableSources =
+        sourceProvider.sourceTemplates
+            .where((AppSource source) => source.canSearch && !source.retired)
+            .toList()
+          ..sort((AppSource a, AppSource b) {
+            if (a.regionalStore != b.regionalStore) {
+              return a.regionalStore ? 1 : -1;
+            }
+            return a.name.compareTo(b.name);
+          });
+    return [
+      for (final AppSource source in searchableSources)
+        for (final SourceSearchProfile profile in source.searchProfiles)
+          _SearchProfileOption(
+            source,
+            profile,
+            storeHasProfiles: source.searchProfiles.length > 1,
+          ),
+    ];
+  }
+
+  /// Adds [urls] that a search profile with settings of its own found (D20,
+  /// e.g. Galaxy Store China's device and CSC), as [AppsProvider.addAppsByURL]
+  /// adds the others: that takes no settings, so each app is fetched with
+  /// them here, then saved the same way. Errors are `[url or ID, message]`.
+  Future<List<List<String>>> _addSearchResultsWithSettings(
+    AppsProvider appsProvider,
+    List<String> urls,
+    AppSource source,
+    Map<String, dynamic> settings,
+    bool includePrereleases,
+  ) async {
+    final Set<String> trackedUrls = appsProvider.apps.values
+        .map((AppInMemory listing) => listing.app.url)
+        .toSet();
+    final List<List<String>> errors = [];
+    for (
+      int start = 0;
+      start < urls.length;
+      start += kDefaultFetchConcurrency
+    ) {
+      final List<String> batch = urls.sublist(
+        start,
+        (start + kDefaultFetchConcurrency).clamp(0, urls.length),
+      );
+      final List<Object> results = await Future.wait(
+        batch.map((String url) async {
+          try {
+            if (trackedUrls.contains(url)) {
+              throw ObtainiumError(tr('appAlreadyAdded'));
+            }
+            return await sourceProvider.getAppByURLNaive(
+              url,
+              sourceOverride: source,
+              includePrereleases: includePrereleases,
+              settings: settings,
+            );
+          } catch (error) {
+            return error;
+          }
+        }),
+      );
+      for (int index = 0; index < batch.length; index++) {
+        final Object result = results[index];
+        if (result is! App) {
+          errors.add([batch[index], result.toString()]);
+          continue;
+        }
+        final AppInMemory? existingListing = sameStoreListingIn(
+          appsProvider.apps,
+          result,
+        );
+        if (existingListing != null) {
+          errors.add([
+            result.id,
+            '${tr('appAlreadyAdded')}: ${existingListing.name}',
+          ]);
+          continue;
+        }
+        await appsProvider.saveApps([
+          appsProvider.withAllocatedListingId(result),
+        ], onlyIfExists: false);
+      }
+    }
+    return errors;
+  }
+
   bool _isUrlInputValid(String value) {
     if (value.trim().isEmpty) {
       return false;
@@ -469,12 +700,17 @@ class AddAppPageState extends State<AddAppPage> {
     }
   }
 
+  /// [appSettings]: a search profile's own app settings (D20, e.g. Galaxy
+  /// Store China's device and CSC). Picking such a result always starts the
+  /// options over from the source's defaults plus these, even when the source
+  /// is the one already picked.
   void changeUserInput(
     String input,
     bool valid,
     bool isBuilding, {
     bool updateUrlInput = false,
     String? overrideSource,
+    Map<String, dynamic>? appSettings,
   }) {
     userInput = input;
     if (!isBuilding) {
@@ -512,7 +748,8 @@ class AddAppPageState extends State<AddAppPage> {
             : null;
         if (pickedSource.runtimeType != source.runtimeType ||
             overrideChanged ||
-            (prevHost != null && prevHost != source?.hosts[0])) {
+            (prevHost != null && prevHost != source?.hosts[0]) ||
+            (appSettings != null && source != null)) {
           pickedSource = source;
           pickedSource?.runOnAddAppInputChange(userInput);
           final dynamic preservedOnDemandOnly =
@@ -522,9 +759,19 @@ class AddAppPageState extends State<AddAppPage> {
                   source.combinedAppSpecificSettingFormItems,
                 )
               : {};
-          if (preservedOnDemandOnly == true) {
-            additionalSettings['onDemandOnly'] = true;
-          }
+          // Carried into the new form too (buildAdditionalSettingsItems):
+          // the form reports its values when it's built (DET-14), and would
+          // otherwise put the defaults back.
+          _formCarriedSettings = {
+            if (preservedOnDemandOnly == true) 'onDemandOnly': true,
+            if (source != null) ...?appSettings,
+          };
+          additionalSettings.addAll(_formCarriedSettings);
+          // Always a new form: the settings were just reset, and only a
+          // rebuilt form shows them and reports what it shows (DET-14). Same
+          // runtime type with a new override or host kept the old form, which
+          // then showed values an untouched add didn't save (#3346).
+          _additionalOptsFormGeneration++;
           additionalSettingsValid = source != null
               ? !sourceProvider.ifRequiredAppSpecificSettingsExist(source)
               : true;
@@ -542,8 +789,10 @@ class AddAppPageState extends State<AddAppPage> {
     additionalSettings = {};
     additionalSettingsValid = true;
     inferAppIdIfOptional = true;
+    _formCarriedSettings = {};
     pickedCategories = [];
     _urlFieldController.clear();
+    _notesController.clear();
   }
 
   void _resetAllInputStates() {
@@ -555,6 +804,7 @@ class AddAppPageState extends State<AddAppPage> {
       _searchResults = {};
       _searchSelectedResultUrls.clear();
       _searchHasSearched = false;
+      _searchSortByStars = false;
       _searchResultFilter = '';
       _byUrlOpenedFromSearchPick = false;
       _searchSomeSourcesController.clear();
@@ -567,9 +817,15 @@ class AddAppPageState extends State<AddAppPage> {
   }
 
   void _scrollEmbeddedSearchResultsToFilter() {
-    if (!widget._embeddedDetail || _searchResults.isEmpty) return;
+    if (_searchResults.isEmpty) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      // TV: on to the results, or focus stays on the search field while they
+      // scroll into its place.
+      if (context.read<SettingsProvider>().isTV) {
+        _firstSearchResultFocusNode.requestFocus();
+      }
+      if (!widget._embeddedDetail) return;
       final BuildContext? filterContext = _searchResultFilterKey.currentContext;
       if (filterContext == null) return;
       Scrollable.ensureVisible(
@@ -583,7 +839,7 @@ class AddAppPageState extends State<AddAppPage> {
   }
 
   void _showSupportedSourcesDialog(BuildContext context) {
-    showDialog<void>(
+    showAppDialog<void>(
       context: context,
       builder: (context) {
         return GeneratedFormModal(
@@ -592,7 +848,8 @@ class AddAppPageState extends State<AddAppPage> {
           items: const [],
           additionalWidgets: [
             ...sourceProvider.sourceTemplates
-                .where((source) => source.name != 'RockMods')
+                // A retired source only keeps its apps loading (D19).
+                .where((source) => source.name != 'RockMods' && !source.retired)
                 .map(
                   (source) => Padding(
                     padding: const EdgeInsets.symmetric(vertical: 4),
@@ -639,11 +896,11 @@ class AddAppPageState extends State<AddAppPage> {
     VoidCallback? onTap,
   }) {
     final bool showSupportedSourcesButton = userInput.trim().isEmpty;
+    final bool isTV = context.read<SettingsProvider>().isTV;
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextStyle? launcherTextStyle = matchLauncherButton
-        ? Theme.of(context).textTheme.labelLarge?.copyWith(
-            color: colorScheme.onSecondaryContainer,
-          )
+        ? Theme.of(context).textTheme.labelLarge
+              ?.copyWith(color: colorScheme.onSecondaryContainer)
         : null;
     final Widget supportedSourcesButton = TweenAnimationBuilder<double>(
       tween: Tween<double>(end: showSupportedSourcesButton ? 1 : 0),
@@ -659,9 +916,12 @@ class AddAppPageState extends State<AddAppPage> {
               height: 48,
               child: Opacity(
                 opacity: animationValue,
-                child: IgnorePointer(
-                  ignoring: !showSupportedSourcesButton,
-                  child: child,
+                child: ExcludeFocus(
+                  excluding: !showSupportedSourcesButton,
+                  child: IgnorePointer(
+                    ignoring: !showSupportedSourcesButton,
+                    child: child,
+                  ),
                 ),
               ),
             ),
@@ -702,9 +962,8 @@ class AddAppPageState extends State<AddAppPage> {
               : null,
           labelStyle: launcherTextStyle,
           floatingLabelStyle: matchLauncherButton
-              ? Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: colorScheme.onSecondaryContainer,
-                )
+              ? Theme.of(context).textTheme.bodyLarge
+                    ?.copyWith(color: colorScheme.onSecondaryContainer)
               : null,
           contentPadding: matchLauncherButton
               ? const EdgeInsetsDirectional.fromSTEB(50, 16, 14, 16)
@@ -741,7 +1000,9 @@ class AddAppPageState extends State<AddAppPage> {
             minWidth: 0,
             minHeight: 0,
           ),
-          suffixIcon: supportedSourcesButton,
+          // TV: beside the field instead (below), where the remote can reach
+          // it (D23).
+          suffixIcon: isTV ? null : supportedSourcesButton,
         );
 
     final Widget textField = TextField(
@@ -777,6 +1038,26 @@ class AddAppPageState extends State<AddAppPage> {
       decoration: decoration,
     );
 
+    if (isTV) {
+      // D23: the field doesn't trap the remote, and the supported-sources
+      // button sits beside it (a suffix inside it would be unreachable).
+      return SizedBox(
+        height: SettingsProvider.collapsedHeaderHeight,
+        child: Row(
+          children: [
+            Expanded(
+              child: TvTextFieldFocus(
+                textFocusNode: _urlFieldFocusNode,
+                // The pill radius of the field's decoration above (U2).
+                borderRadius: SettingsProvider.collapsedHeaderHeight / 2,
+                child: textField,
+              ),
+            ),
+            supportedSourcesButton,
+          ],
+        ),
+      );
+    }
     return SizedBox(
       height: SettingsProvider.collapsedHeaderHeight,
       child: textField,
@@ -798,9 +1079,8 @@ class AddAppPageState extends State<AddAppPage> {
     // whether the navigation pill is drawn with a BackdropFilter, not where it
     // sits, and the system navigation bar is there either way. Gating on it left
     // the last row of content under both whenever the blur was off.
-    final double bottomChromeClearance = MediaQuery.viewPaddingOf(
-      context,
-    ).bottom;
+    final double bottomChromeClearance = MediaQuery.viewPaddingOf(context)
+        .bottom;
 
     final bool useTwoPaneLayout =
         MediaQuery.sizeOf(context).width >= kLargeScreenWidthBreakpoint &&
@@ -1120,89 +1400,74 @@ class AddAppPageState extends State<AddAppPage> {
                     )
                   : ColoredBox(color: colorScheme.surface),
             ),
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: Scaffold(
-                    resizeToAvoidBottomInset: false,
-                    backgroundColor: settingsProvider.useGradientBackground
-                        ? Colors.transparent
-                        : colorScheme.surface,
-                    body: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (settingsProvider.useGradientBackground)
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient:
-                                  colorScheme.schemePageBackgroundGradient,
-                            ),
+            ResizableTwoPane(
+              master: Scaffold(
+                resizeToAvoidBottomInset: false,
+                backgroundColor: settingsProvider.useGradientBackground
+                    ? Colors.transparent
+                    : colorScheme.surface,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (settingsProvider.useGradientBackground)
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: colorScheme.schemePageBackgroundGradient,
+                        ),
+                      ),
+                    CustomScrollView(
+                      key: const PageStorageKey<String>(
+                        'add-app-launcher-master-scroll',
+                      ),
+                      slivers: [
+                        CustomAppBar(
+                          title: tr('addApp'),
+                          matchGradientBackground:
+                              settingsProvider.useGradientBackground,
+                          progressiveBlurOverlayColor: colorScheme.surface
+                              .withValues(alpha: 0.72),
+                        ),
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            8,
+                            16,
+                            112 + bottomChromeClearance,
                           ),
-                        CustomScrollView(
-                          key: const PageStorageKey<String>(
-                            'add-app-launcher-master-scroll',
+                          sliver: SliverToBoxAdapter(
+                            child: actionColumn(actions),
                           ),
-                          slivers: [
-                            CustomAppBar(
-                              title: tr('addApp'),
-                              matchGradientBackground:
-                                  settingsProvider.useGradientBackground,
-                              progressiveBlurOverlayColor: colorScheme.surface
-                                  .withValues(alpha: 0.72),
-                            ),
-                            SliverPadding(
-                              padding: EdgeInsets.fromLTRB(
-                                16,
-                                8,
-                                16,
-                                112 + bottomChromeClearance,
-                              ),
-                              sliver: SliverToBoxAdapter(
-                                child: actionColumn(actions),
-                              ),
-                            ),
-                          ],
                         ),
                       ],
                     ),
-                  ),
+                  ],
                 ),
-                VerticalDivider(
-                  width: 1,
-                  thickness: 1,
-                  color: colorScheme.outlineVariant.withAlpha(50),
-                ),
-                Expanded(
-                  flex: 4,
-                  child: Scaffold(
-                    resizeToAvoidBottomInset: false,
-                    backgroundColor: settingsProvider.useGradientBackground
-                        ? Colors.transparent
-                        : colorScheme.surface,
-                    body: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (settingsProvider.useGradientBackground)
-                          Positioned.fill(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient:
-                                    colorScheme.schemePageBackgroundGradient,
-                              ),
-                            ),
+              ),
+              detail: Scaffold(
+                resizeToAvoidBottomInset: false,
+                backgroundColor: settingsProvider.useGradientBackground
+                    ? Colors.transparent
+                    : colorScheme.surface,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (settingsProvider.useGradientBackground)
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: colorScheme.schemePageBackgroundGradient,
                           ),
-                        KeyedSubtree(
-                          key: ValueKey<_AddAppLauncherDestination>(
-                            _selectedLauncherDestination,
-                          ),
-                          child: selectedDetail,
                         ),
-                      ],
+                      ),
+                    KeyedSubtree(
+                      key: ValueKey<_AddAppLauncherDestination>(
+                        _selectedLauncherDestination,
+                      ),
+                      child: selectedDetail,
                     ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ],
         ),
@@ -1291,9 +1556,8 @@ class AddAppPageState extends State<AddAppPage> {
     // viewInsets grow, which would drop the FAB onto the navigation bar mid
     // animation. See the note in _buildLauncher on why the blur setting has no
     // say in this.
-    final double bottomChromeClearance = MediaQuery.viewPaddingOf(
-      context,
-    ).bottom;
+    final double bottomChromeClearance = MediaQuery.viewPaddingOf(context)
+        .bottom;
     final double appVaultFabBottomPadding =
         (bottomChromeClearance > _fabMinimumSafeBottomPadding
             ? bottomChromeClearance
@@ -1319,7 +1583,7 @@ class AddAppPageState extends State<AddAppPage> {
           (!settingsProvider.hideTrackOnlyWarning || ignoreHideSetting)) {
         final NavigatorState? navigator = globalNavigatorKey.currentState;
         if (navigator == null || !navigator.mounted) return false;
-        final values = await showDialog(
+        final values = await showAppDialog(
           context: navigator.context,
           builder: (BuildContext ctx) {
             return GeneratedFormModal(
@@ -1358,7 +1622,7 @@ class AddAppPageState extends State<AddAppPage> {
       }
       final NavigatorState? navigator = globalNavigatorKey.currentState;
       if (navigator == null || !navigator.mounted) return false;
-      return await showDialog(
+      return await showAppDialog(
             context: navigator.context,
             builder: (BuildContext ctx) {
               return GeneratedFormModal(
@@ -1376,7 +1640,7 @@ class AddAppPageState extends State<AddAppPage> {
     ) async {
       final NavigatorState? navigator = globalNavigatorKey.currentState;
       if (navigator == null || !navigator.mounted) return null;
-      return showDialog<_PackageIdDetectionResult>(
+      return showAppDialog<_PackageIdDetectionResult>(
         context: navigator.context,
         barrierDismissible: false,
         builder: (BuildContext dialogContext) {
@@ -1400,11 +1664,11 @@ class AddAppPageState extends State<AddAppPage> {
       try {
         if (userInput.trim().toLowerCase().startsWith('http://')) {
           bool proceed = false;
-          await showDialog(
+          await showAppDialog(
             context: context,
             barrierDismissible: false,
             builder: (BuildContext dialogContext) {
-              return AlertDialog(
+              return AppAlertDialog(
                 title: Text(tr('insecureConnection')),
                 contentPadding: appDialogContentPadding,
                 content: Text(tr('cleartextWarningExplanation')),
@@ -1451,16 +1715,64 @@ class AddAppPageState extends State<AddAppPage> {
           }
           final trackOnly =
               pickedSource!.enforceTrackOnly || userPickedTrackOnly;
-          app = await sourceProvider.getApp(
-            pickedSource!,
-            userInput.trim(),
-            additionalSettings,
-            trackOnlyOverride: trackOnly,
-            sourceIsOverriden: pickedSourceOverride != null,
-            inferAppIdIfOptional: inferAppIdIfOptional,
-          );
-          // Only download the APK here if you need to for the package ID
-          if (isTempId(app) && app.additionalSettings['trackOnly'] != true) {
+          bool addedWithoutCheck = false;
+          try {
+            app = await sourceProvider.getApp(
+              pickedSource!,
+              userInput.trim(),
+              additionalSettings,
+              trackOnlyOverride: trackOnly,
+              sourceIsOverriden: pickedSourceOverride != null,
+              inferAppIdIfOptional: inferAppIdIfOptional,
+            );
+          } catch (e) {
+            // "Add anyway" (upstream #3345, D10), opt-in: only for a failure
+            // nobody expected (no connection, a source bug). An answer from
+            // the source, such as no matching release or a release too new
+            // for the minimum age, is shown as it is.
+            final bool unexpected =
+                (e is! ObtainiumError || e.unexpected) &&
+                e is! MinUpdateAgeError;
+            if (!unexpected ||
+                !settingsProvider.allowAddingAppsWithoutCheck ||
+                !context.mounted) {
+              rethrow;
+            }
+            final bool addAnyway = await showConfirmDialog(
+              context,
+              title: tr('addWithoutCheckQuestion'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(tr('addWithoutCheckExplanation')),
+                    const SizedBox(height: 8),
+                    Text('$e'),
+                  ],
+                ),
+              ),
+              confirmText: tr('addAnyway'),
+              cancelText: tr('cancel'),
+            );
+            if (!addAnyway || !context.mounted) {
+              throw ObtainiumError(tr('cancelled'));
+            }
+            app = sourceProvider.buildPlaceholderApp(
+              pickedSource!,
+              userInput.trim(),
+              additionalSettings,
+              trackOnlyOverride: trackOnly,
+              sourceIsOverriden: pickedSourceOverride != null,
+            );
+            addedWithoutCheck = true;
+          }
+          // Only download the APK here if you need to for the package ID. Not
+          // for an app added without a check: it has no APK yet, and its first
+          // install finds the package.
+          if (!addedWithoutCheck &&
+              isTempId(app) &&
+              app.additionalSettings['trackOnly'] != true) {
             final detectionResult = await showDownloadApkToIdentifyAppDialog(
               app,
             );
@@ -1493,48 +1805,27 @@ class AddAppPageState extends State<AddAppPage> {
               );
             }
           }
-          if (sameStoreListingIn(appsProvider.apps, app) != null) {
-            throw ObtainiumError(tr('appAlreadyAdded'));
+          final AppInMemory? sameStoreListing = sameStoreListingIn(
+            appsProvider.apps,
+            app,
+          );
+          if (sameStoreListing != null) {
+            throw appAlreadyAddedError(sameStoreListing);
           }
-          app.additionalSettings['useVersionCodeAsOSVersion'] =
-              app.versionDetectionMode == VersionDetectionMode.versionCode;
-          if (app.additionalSettings['trackOnly'] == true) {
-            app = app.copyWith(installedVersion: null);
-            if (isTempId(app)) {
-              app.additionalSettings['trackOnlyTemporaryPackageId'] = true;
-              app.additionalSettings['trackOnlyUndeterminedInstalledVersion'] =
-                  true;
-            } else {
-              app.additionalSettings['trackOnlyTemporaryPackageId'] = false;
-              final installedInfo = await getInstalledInfo(
-                app.id,
-                printErr: false,
-              );
-              if (installedInfo != null) {
-                app = app.copyWith(
-                  installedVersion: app.usesVersionCodeAsOsVersion
-                      ? installedInfo.versionCode.toString()
-                      : installedInfo.versionName,
-                );
-                app.additionalSettings['trackOnlyUndeterminedInstalledVersion'] =
-                    false;
-              } else {
-                app.additionalSettings['trackOnlyUndeterminedInstalledVersion'] =
-                    true;
-              }
-            }
-          } else if (!app.usesStandardVersionDetection) {
-            app = app.copyWith(installedVersion: app.latestVersion);
+          final String notesText = _notesController.text.trim();
+          final Map<String, dynamic> finalAdditionalSettings =
+              Map<String, dynamic>.from(app.additionalSettings);
+          if (notesText.isEmpty) {
+            finalAdditionalSettings.remove('about');
+          } else {
+            finalAdditionalSettings['about'] = notesText;
           }
-          app = app.copyWith(categories: pickedCategories);
-          // Tracking this package from a second store needs its own listing ID
-          // so the two records never overwrite each other.
-          app = appsProvider.withAllocatedListingId(app);
-          await appsProvider.saveApps([app], onlyIfExists: false);
-          final liveApp = appsProvider.apps[app.listingKey]?.app;
-          if (liveApp != null) {
-            await appsProvider.assignMatchingFoldersToAppIfNeeded(liveApp);
-          }
+          app = await appsProvider.addNewListing(
+            app.copyWith(
+              categories: pickedCategories,
+              additionalSettings: finalAdditionalSettings,
+            ),
+          );
           appWasAdded = true;
         }
         if (app != null) {
@@ -1597,11 +1888,24 @@ class AddAppPageState extends State<AddAppPage> {
     }
 
     List<List<GeneratedFormItem>> buildAdditionalSettingsItems() {
+      final List<List<GeneratedFormItem>> combined =
+          pickedSource!.combinedAppSpecificSettingFormItems;
+      // Per-app source config (tokens, request prefix) belongs at the end of
+      // the Advanced card. Rows after a section header join that header's
+      // card, and the Update health card now comes last (D8), so they go in
+      // before its header rather than at the very end.
+      final int updateHealthCardStart = combined.indexWhere(
+        (row) => row.any((item) => item.key == updateHealthSectionKey),
+      );
+      final int sourceConfigAt = updateHealthCardStart >= 0
+          ? updateHealthCardStart
+          : combined.length;
       final List<List<GeneratedFormItem>> items = cloneFormItems([
-        ...pickedSource!.combinedAppSpecificSettingFormItems,
-        ...(pickedSourceOverride != null
+        ...combined.sublist(0, sourceConfigAt),
+        ...(pickedSourceOverride != null || pickedSource is Forgejo
             ? pickedSource!.sourceConfigSettingFormItems.map((e) => [e])
             : []),
+        ...combined.sublist(sourceConfigAt),
       ]);
       // Pre-check the per-app "Include prereleases" switch for newly-added apps
       // when the global default is on. Only affects defaults at add-time; saved
@@ -1612,6 +1916,26 @@ class AddAppPageState extends State<AddAppPage> {
             item.value = true;
           }
         }
+      }
+      // Shown, so the form's first report (below) keeps them; see
+      // [_formCarriedSettings]. A dropdown keeps its default unless the value
+      // is one of its options.
+      for (final GeneratedFormItem item in items.expand((row) => row)) {
+        if (item is GeneratedFormTextField &&
+            item.invertToggleKey != null &&
+            _formCarriedSettings.containsKey(item.invertToggleKey!)) {
+          item.invertToggleValue = item.ensureInvertValue(
+            _formCarriedSettings[item.invertToggleKey!],
+          );
+        }
+        if (!_formCarriedSettings.containsKey(item.key)) continue;
+        final dynamic carried = _formCarriedSettings[item.key];
+        if (item is GeneratedFormDropdown &&
+            item.opts?.any((option) => option.key == carried.toString()) !=
+                true) {
+          continue;
+        }
+        item.value = carried;
       }
       // Mirrors AdditionalOptionsPage: the per-app VirusTotal switch stays visible
       // but inert when scanning isn't usable (global toggle off or no validated
@@ -1660,10 +1984,10 @@ class AddAppPageState extends State<AddAppPage> {
       final bool showAppIdField =
           pickedSource!.appIdInferIsOptional || pickedSource!.enforceTrackOnly;
       final List<List<GeneratedFormItem>> appIdRows = [
-        // Omitted where it would be inert: inference is skipped for track-only
-        // apps, so for e.g. APKMirror this switch used to sit there, on by
-        // default, doing nothing — and labelled 'from source code' for a store
-        // that has none. The manual field below stays, as the only way in.
+        // Omitted for sources that are always track-only. Their apps either
+        // skip the lookup, so the switch would sit there doing nothing, or
+        // always do it (APKMirror reads its store page, where 'from source
+        // code' is wrong). The manual field below overrides either.
         if (showInferToggle)
           [
             GeneratedFormSwitch(
@@ -1736,10 +2060,24 @@ class AddAppPageState extends State<AddAppPage> {
     }
 
     Future<void> addSelectedSearchResults() async {
-      final List<String> selectedUrls = _searchResults.keys
+      final List<String> selectedKeys = _searchResults.keys
           .where(_searchSelectedResultUrls.contains)
           .toList();
-      if (selectedUrls.isEmpty) return;
+      if (selectedKeys.isEmpty) return;
+      final List<String> selectedUrls = selectedKeys
+          .map(_searchResultUrl)
+          .toList();
+      // One chip at a time here, so one profile found them all.
+      final String profileId = _searchResultProfileId(selectedKeys.first);
+      final Map<String, dynamic> profileSettings =
+          _searchProfileOptions()
+              .where(
+                (_SearchProfileOption option) => option.profile.id == profileId,
+              )
+              .firstOrNull
+              ?.profile
+              .appSettings ??
+          const {};
 
       bool saveCompleted = false;
       final bool embeddedDetail = widget._embeddedDetail;
@@ -1752,17 +2090,26 @@ class AddAppPageState extends State<AddAppPage> {
       });
       try {
         final String? sourceIdentifier =
-            _searchResults[selectedUrls.first]?.key;
+            _searchResults[selectedKeys.first]?.sourceIdentifier;
         final AppSource? sourceOverride = sourceIdentifier == null
             ? null
             : sourceProvider.getSource(
                 selectedUrls.first,
                 overrideSource: sourceIdentifier,
               );
-        final List<List<String>> errors = await appsProvider.addAppsByURL(
-          selectedUrls,
-          sourceOverride: sourceOverride,
-        );
+        final List<List<String>> errors =
+            profileSettings.isEmpty || sourceOverride == null
+            ? await appsProvider.addAppsByURL(
+                selectedUrls,
+                sourceOverride: sourceOverride,
+              )
+            : await _addSearchResultsWithSettings(
+                appsProvider,
+                selectedUrls,
+                sourceOverride,
+                profileSettings,
+                settingsProvider.includePrereleasesByDefault,
+              );
         if (!context.mounted) return;
         saveCompleted = true;
         setState(() {
@@ -1781,7 +2128,7 @@ class AddAppPageState extends State<AddAppPage> {
           // post-save cleanup (pop + onBatchSearchSaved) must still run.
           final NavigatorState? navigator = globalNavigatorKey.currentState;
           if (navigator != null && navigator.mounted) {
-            await showDialog<void>(
+            await showAppDialog<void>(
               context: navigator.context,
               builder: (BuildContext dialogContext) {
                 return ImportErrorDialog(
@@ -1824,24 +2171,53 @@ class AddAppPageState extends State<AddAppPage> {
     Widget buildBottomActionFab() {
       final bool addsSearchResults =
           widget._searchAddsMultipleApps && _mode == _AddMode.search;
-      return FloatingActionButton.extended(
-        key: ValueKey<String>(
-          addsSearchResults
-              ? 'add-search-results-save-fab'
-              : 'add-app-save-fab',
-        ),
-        heroTag: 'add-app-save-fab',
-        onPressed: addsSearchResults ? batchSearchAddAction() : urlAddAction(),
-        icon: gettingAppInfo
-            ? ExpressiveLoadingIndicator(
-                color: Theme.of(context).colorScheme.onPrimaryContainer,
-                constraints: const BoxConstraints.tightFor(
-                  width: 24,
-                  height: 24,
-                ),
-              )
-            : const Icon(Icons.save_rounded),
-        label: Text(tr('save')),
+      final VoidCallback? onPressed = addsSearchResults
+          ? batchSearchAddAction()
+          : urlAddAction();
+      final bool isDisabled = onPressed == null && !gettingAppInfo;
+      final ThemeData fabTheme = Theme.of(context);
+      final ColorScheme fabScheme = fabTheme.colorScheme;
+      final Color disabledSaveFabColor =
+          Color.lerp(
+            fabScheme.surfaceContainerHighest,
+            fabScheme.onSurface,
+            fabTheme.brightness == Brightness.dark ? 0.18 : 0.08,
+          ) ??
+          fabScheme.surfaceContainerHighest;
+      return LiquidGlassFab(
+        tintBaseColor: isDisabled ? disabledSaveFabColor : null,
+        showShadow: !isDisabled,
+        builder: (BuildContext context, bool liquidGlass) =>
+            FloatingActionButton.extended(
+              key: ValueKey<String>(
+                addsSearchResults
+                    ? 'add-search-results-save-fab'
+                    : 'add-app-save-fab',
+              ),
+              heroTag: 'add-app-save-fab',
+              focusNode: _saveFabFocusNode,
+              onPressed: onPressed,
+              backgroundColor: liquidGlass
+                  ? Colors.transparent
+                  : (isDisabled ? disabledSaveFabColor : null),
+              foregroundColor: isDisabled
+                  ? fabScheme.onSurface.withValues(alpha: 0.48)
+                  : null,
+              elevation: liquidGlass || isDisabled ? 0 : null,
+              highlightElevation: liquidGlass || isDisabled ? 0 : null,
+              hoverElevation: liquidGlass || isDisabled ? 0 : null,
+              focusElevation: liquidGlass || isDisabled ? 0 : null,
+              icon: gettingAppInfo
+                  ? ExpressiveLoadingIndicator(
+                      color: fabScheme.onPrimaryContainer,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 24,
+                        height: 24,
+                      ),
+                    )
+                  : const Icon(Icons.save_rounded),
+              label: Text(tr('save')),
+            ),
       );
     }
 
@@ -1850,7 +2226,7 @@ class AddAppPageState extends State<AddAppPage> {
     // Bottom-right submit FAB for URL and batch-search flows.
     Widget buildBottomActionFabOverlay() {
       return Align(
-        alignment: Alignment.bottomRight,
+        alignment: AlignmentDirectional.bottomEnd,
         child: Padding(
           padding: EdgeInsets.fromLTRB(
             _fabHorizontalMargin,
@@ -1865,7 +2241,10 @@ class AddAppPageState extends State<AddAppPage> {
             builder: (context, animationValue, child) {
               return IgnorePointer(
                 ignoring: !showBottomActionFab,
-                child: Opacity(opacity: animationValue, child: child),
+                child: ExcludeFocus(
+                  excluding: !showBottomActionFab,
+                  child: Opacity(opacity: animationValue, child: child),
+                ),
               );
             },
             child: AnimatedSwitcher(
@@ -1899,7 +2278,9 @@ class AddAppPageState extends State<AddAppPage> {
                         ...sourceProvider.sourceTemplates
                             .where(
                               (s) =>
-                                  s.allowOverride ||
+                                  // Not a retired source (D19), unless it's
+                                  // the one the URL already picked.
+                                  (s.allowOverride && !s.retired) ||
                                   (pickedSource != null &&
                                       pickedSource.runtimeType ==
                                           s.runtimeType),
@@ -1939,41 +2320,72 @@ class AddAppPageState extends State<AddAppPage> {
     );
 
     Widget getAdditionalOptsCol() {
+      final Widget notesField = TextField(
+        controller: _notesController,
+        focusNode: _notesFocusNode,
+        scrollPadding: const EdgeInsets.only(bottom: 160),
+        decoration: appPageOutlinedInputDecoration(
+          context,
+          labelText: null,
+          hintText: tr('notes'),
+          isDense: true,
+        ),
+        keyboardType: TextInputType.multiline,
+        textInputAction: TextInputAction.newline,
+        minLines: 3,
+        maxLines: 8,
+        textCapitalization: TextCapitalization.sentences,
+      );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           GeneratedForm(
             key: Key(
-              '${pickedSource.runtimeType.toString()}-${pickedSource?.hostChanged.toString()}-${pickedSource?.hostIdenticalDespiteAnyChange.toString()}',
+              '${pickedSource.runtimeType.toString()}-${pickedSource?.hostChanged.toString()}-${pickedSource?.hostIdenticalDespiteAnyChange.toString()}-$_additionalOptsFormGeneration',
             ),
             outlinedInputFields: true,
             prominentSectionHeaders: true,
             wrapFormSectionsInCards: true,
+            useGlassSectionCards: true,
             items: buildAdditionalSettingsItems(),
             onValueChanges: (values, valid, isBuilding) {
-              if (!isBuilding) {
-                setState(() {
-                  // 'inferAppIdIfOptional' is an add-time-only choice passed
-                  // straight to SourceProvider.getApp, not a per-app setting —
-                  // take it out before the rest becomes additionalSettings so it
-                  // is never written to the app's stored JSON.
-                  final Map<String, dynamic> settings =
-                      Map<String, dynamic>.from(values);
-                  if (settings.containsKey('inferAppIdIfOptional')) {
-                    inferAppIdIfOptional =
-                        settings.remove('inferAppIdIfOptional') == true;
-                  }
-                  _scheduleCustomAppIdCheck(settings['appId']);
-                  additionalSettings = settings;
-                  additionalSettingsValid = valid;
-                });
+              // 'inferAppIdIfOptional' is an add-time-only choice passed
+              // straight to SourceProvider.getApp, not a per-app setting —
+              // take it out before the rest becomes additionalSettings so it
+              // is never written to the app's stored JSON. A copy: the form
+              // hands over its own map.
+              final Map<String, dynamic> settings = Map<String, dynamic>.from(
+                values,
+              );
+              final bool hasInferChoice = settings.containsKey(
+                'inferAppIdIfOptional',
+              );
+              final dynamic inferChoice = settings.remove(
+                'inferAppIdIfOptional',
+              );
+              if (isBuilding) {
+                // The form's values as first shown, kept without a rebuild:
+                // what it shows on its own (the global "include pre-releases"
+                // default, say) is what an untouched add saves (upstream
+                // #3377/#3346, 3291e9b4).
+                additionalSettings = settings;
+                additionalSettingsValid = valid;
+                return;
               }
+              setState(() {
+                if (hasInferChoice) {
+                  inferAppIdIfOptional = inferChoice == true;
+                }
+                _scheduleCustomAppIdCheck(settings['appId']);
+                additionalSettings = settings;
+                additionalSettingsValid = valid;
+              });
             },
           ),
-          Container(
-            margin: const EdgeInsets.only(top: 8, bottom: 8),
-            decoration: appPageSectionCardDecoration(context),
-            child: Padding(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: AppPageSectionSurface(
+              showStandardBorder: true,
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1997,6 +2409,31 @@ class AddAppPageState extends State<AddAppPage> {
               ),
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: AppPageSectionSurface(
+              showStandardBorder: true,
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8, bottom: 10),
+                    child: appPageCardSectionHeaderLabel(context, tr('notes')),
+                  ),
+                  if (settingsProvider.isTV)
+                    TvTextFieldFocus(
+                      textFocusNode: _notesFocusNode,
+                      borderRadius: 12,
+                      child: notesField,
+                    )
+                  else
+                    notesField,
+                ],
+              ),
+            ),
+          ),
         ],
       );
     }
@@ -2004,22 +2441,32 @@ class AddAppPageState extends State<AddAppPage> {
     // ── Search mode widgets ────────────────────────────────────────────
 
     final Set<String> searchSelectedStores = _getSearchSelectedStores();
+    final List<_SearchProfileOption> searchProfileOptions =
+        _searchProfileOptions();
+    final Map<String, _SearchProfileOption> searchProfileOptionsById = {
+      for (final _SearchProfileOption option in searchProfileOptions)
+        option.profile.id: option,
+    };
 
     // ── Inline search runner ───────────────────────────────────────────
 
     Future<void> runInlineSearch({required AppsProvider appsProvider}) async {
       _searchSomeSourcesFocusNode.unfocus();
-      FocusManager.instance.primaryFocus?.unfocus();
+      unfocusTextInput();
       _searchResultFilterController.clear();
 
-      final List<AppSource> selectedSources = sourceProvider.sourceTemplates
-          .where((e) => searchSelectedStores.contains(e.name))
+      final List<_SearchProfileOption> selectedOptions = searchProfileOptions
+          .where(
+            (_SearchProfileOption option) =>
+                searchSelectedStores.contains(option.profile.id),
+          )
           .toList();
       // Results from sources that prompt for per-search options depend on that
       // dialog input, so such searches must not be served from / written to the
       // cache (doing so would skip the prompt and reuse stale option values).
-      final bool cacheable = !selectedSources.any(
-        (e) => e.includeAdditionalOptsInMainSearch,
+      final bool cacheable = !selectedOptions.any(
+        (_SearchProfileOption option) =>
+            option.source.includeAdditionalOptsInMainSearch,
       );
       // Key on the query *and* the selected sources, so changing the source
       // selection doesn't return the previous selection's results.
@@ -2050,105 +2497,167 @@ class AddAppPageState extends State<AddAppPage> {
       });
 
       try {
-        final List<String> selectedSourceNames = searchSelectedStores.toList();
-        if (selectedSourceNames.isEmpty) {
+        if (selectedOptions.isEmpty) {
           throw ObtainiumError(tr('noResults'));
         }
+        // Fresh instances to search with, one per store: a store's profiles
+        // share it.
+        final Set<String> selectedSourceIds = {
+          for (final _SearchProfileOption option in selectedOptions)
+            option.source.sourceIdentifier,
+        };
+        final Map<String, AppSource> searchSources = {
+          for (final AppSource source in sourceProvider.sources)
+            if (selectedSourceIds.contains(source.sourceIdentifier))
+              source.sourceIdentifier: source,
+        };
 
-        final List<MapEntry<String, Map<String, List<String>>>?>
-        results = (await Future.wait(
-          sourceProvider.sources
-              .where((e) => selectedSourceNames.contains(e.name))
-              .map((e) async {
-                try {
-                  Map<String, dynamic>? querySettings = {};
-                  if (e.includeAdditionalOptsInMainSearch) {
-                    querySettings = await showDialog<Map<String, dynamic>?>(
-                      context: context,
-                      builder: (BuildContext ctx) {
-                        return GeneratedFormModal(
-                          title: tr('searchX', args: [e.name]),
-                          items: [
-                            ...e.searchQuerySettingFormItems.map((e) => [e]),
-                            [
-                              GeneratedFormTextField(
-                                'url',
-                                label: plural('url', 1).substring(2),
-                                autoCompleteOptions:
-                                    searchPromptAutoCompleteOptions(
-                                      trackedAppUrls: appsProvider.apps.values
-                                          .where(
-                                            (a) =>
-                                                sourceProvider
-                                                    .getSource(
-                                                      a.app.url,
-                                                      overrideSource:
-                                                          a.app.overrideSource,
-                                                    )
-                                                    .runtimeType ==
-                                                e.runtimeType,
-                                          )
-                                          .map((a) => a.app.url),
-                                    ),
-                                value: '',
-                                required: true,
-                              ),
-                            ],
-                          ],
-                        );
-                      },
+        // A store that can't answer (credentials needed, the store down, a
+        // changed page) must not lose the other stores' results, so its error
+        // is kept and reported once they are shown.
+        final Map<String, Object> failures = {};
+        final List<
+          MapEntry<_SearchProfileOption, Map<String, SearchResultDetails>>?
+        >
+        searchResultsByProfile = (await Future.wait(
+          selectedOptions.map((_SearchProfileOption option) async {
+            final AppSource sourceInstance =
+                searchSources[option.source.sourceIdentifier]!;
+            try {
+              Map<String, dynamic>? querySettings = {};
+              if (sourceInstance.includeAdditionalOptsInMainSearch) {
+                querySettings = await showAppDialog<Map<String, dynamic>?>(
+                  context: context,
+                  builder: (BuildContext dialogContext) {
+                    return GeneratedFormModal(
+                      title: tr('searchX', args: [sourceInstance.name]),
+                      items: [
+                        ...sourceInstance.searchQuerySettingFormItems.map(
+                          (GeneratedFormItem formItem) => [formItem],
+                        ),
+                        [
+                          GeneratedFormTextField(
+                            'url',
+                            label: plural('url', 1).substring(2),
+                            autoCompleteOptions:
+                                searchPromptAutoCompleteOptions(
+                                  trackedAppUrls: appsProvider.apps.values
+                                      .where(
+                                        (AppInMemory trackedApp) =>
+                                            sourceProvider
+                                                .getSource(
+                                                  trackedApp.app.url,
+                                                  overrideSource: trackedApp
+                                                      .app
+                                                      .overrideSource,
+                                                )
+                                                .runtimeType ==
+                                            sourceInstance.runtimeType,
+                                      )
+                                      .map(
+                                        (AppInMemory trackedApp) =>
+                                            trackedApp.app.url,
+                                      ),
+                                ),
+                            value: '',
+                            required: true,
+                          ),
+                        ],
+                      ],
                     );
-                    if (querySettings == null) {
-                      return null;
-                    }
-                  }
-                  return MapEntry(
-                    e.runtimeType.toString(),
-                    await e.search(searchQuery, querySettings: querySettings),
-                  );
-                } catch (err) {
-                  if (err is! CredsNeededError) {
-                    rethrow;
-                  } else {
-                    err.unexpected = true;
-                    showError(err);
-                    return null;
-                  }
+                  },
+                );
+                if (querySettings == null) {
+                  return null;
                 }
-              }),
-        )).where((a) => a != null).toList();
+              }
+              final Future<Map<String, SearchResultDetails>> Function(
+                String sourceIdentifier,
+                String query,
+              )?
+              searchOverride = AddAppPage.searchOverrideForTesting;
+              return MapEntry(
+                option,
+                searchOverride != null
+                    ? await searchOverride(
+                        option.source.sourceIdentifier,
+                        searchQuery,
+                      )
+                    : await sourceInstance.searchWithDetails(
+                        searchQuery,
+                        querySettings: {
+                          ...option.profile.querySettings,
+                          ...querySettings,
+                        },
+                      ),
+              );
+            } catch (err) {
+              // A dialog, as before: it says how to add the credentials.
+              if (err is CredsNeededError) err.unexpected = true;
+              failures[option.profile.name] = err;
+              return null;
+            }
+          }),
+        )).where((entry) => entry != null).toList();
 
         // Interleave results from multiple sources
-        final Map<String, MapEntry<String, List<String>>> res = {};
-        var si = 0;
-        var done = false;
-        while (!done) {
-          done = true;
-          for (var r in results) {
-            final sourceName = r!.key;
-            if (r.value.length > si) {
-              done = false;
-              final singleRes = r.value.entries.elementAt(si);
-              res[singleRes.key] = MapEntry(sourceName, singleRes.value);
+        final Map<String, SearchResultDisplayEntry> interleavedResults = {};
+        int sourceIndex = 0;
+        bool allExhausted = false;
+        while (!allExhausted) {
+          allExhausted = true;
+          for (final profileResult in searchResultsByProfile) {
+            final _SearchProfileOption option = profileResult!.key;
+            if (profileResult.value.length > sourceIndex) {
+              allExhausted = false;
+              final MapEntry<String, SearchResultDetails> singleResult =
+                  profileResult.value.entries.elementAt(sourceIndex);
+              interleavedResults[_searchResultKey(
+                option.profile.id,
+                singleResult.key,
+              )] = SearchResultDisplayEntry(
+                sourceIdentifier: option.source.sourceIdentifier,
+                subtitleLines: singleResult.value.subtitleLines,
+                starCount: singleResult.value.starCount,
+              );
             }
           }
-          si++;
+          sourceIndex++;
         }
 
         if (!context.mounted) return;
         setState(() {
-          _searchResults = res;
-          _searchHasSearched = true;
-          if (cacheable) {
+          _searchResults = interleavedResults;
+          // Not "no results" when no store could answer: the error says why.
+          _searchHasSearched =
+              searchResultsByProfile.isNotEmpty || failures.isEmpty;
+          // Not cached when a store failed, so searching again asks it again.
+          if (cacheable && failures.isEmpty) {
             // Evict the oldest entry once the cache is full (insertion order).
             if (_searchCache.length >= _searchCacheMaxEntries &&
                 !_searchCache.containsKey(cacheKey)) {
               _searchCache.remove(_searchCache.keys.first);
             }
-            _searchCache[cacheKey] = res;
+            _searchCache[cacheKey] = interleavedResults;
           }
         });
         _scrollEmbeddedSearchResultsToFilter();
+        if (failures.isNotEmpty) {
+          showError(
+            selectedOptions.length == 1
+                ? failures.values.single
+                : ObtainiumError(
+                    failures.entries
+                        .map((failure) => '${failure.key}: ${failure.value}')
+                        .join('\n'),
+                    // A dialog when any of them would be one on its own.
+                    unexpected: failures.values.any(
+                      (Object error) =>
+                          error is! ObtainiumError || error.unexpected,
+                    ),
+                  ),
+          );
+        }
       } catch (e) {
         showError(e);
       } finally {
@@ -2197,7 +2706,7 @@ class AddAppPageState extends State<AddAppPage> {
                     ? null
                     : () {
                         _searchSomeSourcesFocusNode.unfocus();
-                        FocusManager.instance.primaryFocus?.unfocus();
+                        unfocusTextInput();
                         hapticSelection();
                         runInlineSearch(appsProvider: appsProvider);
                       },
@@ -2212,49 +2721,58 @@ class AddAppPageState extends State<AddAppPage> {
                 ),
               ),
             );
+      final bool isTV = context.read<SettingsProvider>().isTV;
+      final Widget searchHelp = HelpHintIcon(
+        richMessage: _tooltipMessageWithBoldMarkdown(
+          tr(
+            widget._searchAddsMultipleApps
+                ? 'searchSourceAddAppsTooltip'
+                : 'searchSourcesAddAppTooltip',
+          ),
+        ),
+        icon: Icons.info_outline_rounded,
+        padding: EdgeInsets.zero,
+        showDuration: const Duration(seconds: 10),
+      );
+      final Widget searchField = TextField(
+        focusNode: _searchSomeSourcesFocusNode,
+        controller: _searchSomeSourcesController,
+        onChanged: (String text) {
+          setState(() {
+            searchQuery = text.trim();
+          });
+        },
+        textInputAction: TextInputAction.search,
+        onSubmitted: (_) {
+          if (!searchDisabled) {
+            _searchSomeSourcesFocusNode.unfocus();
+            hapticSelection();
+            runInlineSearch(appsProvider: appsProvider);
+          }
+        },
+        decoration: appPageOutlinedInputDecoration(
+          context,
+          labelText: null,
+          hintText: tr('search'),
+          isDense: true,
+          borderRadius: _searchFieldRadius,
+        ).copyWith(suffixIcon: isTV ? null : searchHelp),
+      );
       return Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
-            child: TextField(
-              focusNode: _searchSomeSourcesFocusNode,
-              controller: _searchSomeSourcesController,
-              onChanged: (String text) {
-                setState(() {
-                  searchQuery = text.trim();
-                });
-              },
-              textInputAction: TextInputAction.search,
-              onSubmitted: (_) {
-                if (!searchDisabled) {
-                  _searchSomeSourcesFocusNode.unfocus();
-                  hapticSelection();
-                  runInlineSearch(appsProvider: appsProvider);
-                }
-              },
-              decoration:
-                  appPageOutlinedInputDecoration(
-                    context,
-                    labelText: null,
-                    hintText: tr('search'),
-                    isDense: true,
-                    borderRadius: 30,
-                  ).copyWith(
-                    suffixIcon: HelpHintIcon(
-                      richMessage: _tooltipMessageWithBoldMarkdown(
-                        tr(
-                          widget._searchAddsMultipleApps
-                              ? 'searchSourceAddAppsTooltip'
-                              : 'searchSourcesAddAppTooltip',
-                        ),
-                      ),
-                      icon: Icons.info_outline_rounded,
-                      padding: EdgeInsets.zero,
-                      showDuration: const Duration(seconds: 10),
-                    ),
-                  ),
-            ),
+            // TV (D23): the field doesn't trap the remote, and its help
+            // button sits beside it, where the remote can reach it.
+            child: isTV
+                ? TvTextFieldFocus(
+                    textFocusNode: _searchSomeSourcesFocusNode,
+                    borderRadius: _searchFieldRadius,
+                    child: searchField,
+                  )
+                : searchField,
           ),
+          if (isTV) searchHelp,
           const SizedBox(width: 10),
           trailingSearch,
         ],
@@ -2262,32 +2780,22 @@ class AddAppPageState extends State<AddAppPage> {
     }
 
     Widget getSearchStoreChips() {
-      final searchableSources = sourceProvider.sourceTemplates
-          .where((e) => e.canSearch)
-          .toList();
-      if (searchableSources.isEmpty) return const SizedBox.shrink();
-
-      searchableSources.sort((a, b) {
-        if (a.regionalStore && !b.regionalStore) {
-          return 1;
-        } else if (!a.regionalStore && b.regionalStore) {
-          return -1;
-        }
-        return a.name.compareTo(b.name);
-      });
+      if (searchProfileOptions.isEmpty) return const SizedBox.shrink();
 
       return Wrap(
         spacing: 8,
         runSpacing: 4,
-        children: searchableSources.map((source) {
-          final selected = searchSelectedStores.contains(source.name);
+        children: searchProfileOptions.map((_SearchProfileOption option) {
+          final AppSource source = option.source;
+          final String profileId = option.profile.id;
+          final selected = searchSelectedStores.contains(profileId);
           final Widget? avatar = source.hosts.isNotEmpty
               ? StoreSourceChipAvatar(host: source.hosts.first, size: 16)
               : null;
           final Widget label = Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(source.name),
+              Text(option.profile.name),
               if (selected) ...[
                 const SizedBox(width: 4),
                 const Icon(Icons.check_rounded, size: 14),
@@ -2299,7 +2807,7 @@ class AddAppPageState extends State<AddAppPage> {
               if (widget._searchAddsMultipleApps) {
                 searchSelectedStores.clear();
                 if (value) {
-                  searchSelectedStores.add(source.name);
+                  searchSelectedStores.add(profileId);
                 }
                 _searchResults = {};
                 _searchSelectedResultUrls.clear();
@@ -2308,9 +2816,9 @@ class AddAppPageState extends State<AddAppPage> {
                 _searchResultFilterController.clear();
               } else {
                 if (value) {
-                  searchSelectedStores.add(source.name);
+                  searchSelectedStores.add(profileId);
                 } else {
-                  searchSelectedStores.remove(source.name);
+                  searchSelectedStores.remove(profileId);
                 }
               }
             });
@@ -2346,52 +2854,104 @@ class AddAppPageState extends State<AddAppPage> {
           child: Center(child: Text(tr('noResults'))),
         );
       }
-      // Apply filter if the user typed one.
-      final String filterQ = _searchResultFilter.trim().toLowerCase();
-      final entries = _searchResults.entries.where((e) {
-        if (filterQ.isEmpty) return true;
-        final title = e.key.toLowerCase();
-        final subtitle = e.value.value.join(' ').toLowerCase();
-        return title.contains(filterQ) || subtitle.contains(filterQ);
-      }).toList();
+      final bool hasStarredResults = _searchResults.values.any(
+        (SearchResultDisplayEntry item) => item.starCount != null,
+      );
+      final List<MapEntry<String, SearchResultDisplayEntry>> entries =
+          filterAndSortSearchResults(
+            _searchResults,
+            filterQuery: _searchResultFilter,
+            sortByStars: hasStarredResults && _searchSortByStars,
+          );
       final ColorScheme searchResultColorScheme = Theme.of(context).colorScheme;
+      final bool liquidGlass = watchLiquidGlassEnabled(context);
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.only(top: 16, bottom: 8),
-            child: Text(
-              tr('addAppSearchResultsTitle'),
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                color: Theme.of(context).colorScheme.primary,
-                fontWeight: FontWeight.w600,
-              ),
+            padding: EdgeInsets.only(
+              top: hasStarredResults ? 10 : 16,
+              bottom: hasStarredResults ? 4 : 8,
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text(
+                  tr('addAppSearchResultsTitle'),
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: searchResultColorScheme.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (hasStarredResults)
+                  FilterChip(
+                    avatar: Icon(
+                      Icons.star_rounded,
+                      size: 16,
+                      color: _searchSortByStars
+                          ? searchResultColorScheme.onSecondaryContainer
+                          : searchResultColorScheme.onSurfaceVariant,
+                    ),
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            tr('sortByMostStars'),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (_searchSortByStars) ...[
+                          const SizedBox(width: 4),
+                          const Icon(Icons.check_rounded, size: 14),
+                        ],
+                      ],
+                    ),
+                    selected: _searchSortByStars,
+                    onSelected: (bool selected) {
+                      setState(() {
+                        _searchSortByStars = selected;
+                      });
+                    },
+                  ),
+              ],
             ),
           ),
-          TextField(
-            key: _searchResultFilterKey,
-            controller: _searchResultFilterController,
-            onChanged: (v) => setState(() => _searchResultFilter = v),
-            decoration:
-                appPageOutlinedInputDecoration(
-                  context,
-                  labelText: null,
-                  hintText: tr('filter'),
-                  isDense: true,
-                  borderRadius: 30,
-                ).copyWith(
-                  prefixIcon: const Icon(Icons.filter_list_rounded, size: 20),
-                  suffixIcon: _searchResultFilter.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.close, size: 18),
-                          onPressed: () {
-                            _searchResultFilterController.clear();
-                            setState(() => _searchResultFilter = '');
-                          },
-                        )
-                      : null,
-                ),
+          // TV (D23): the field doesn't trap the remote above the results.
+          TvTextFieldFocus(
+            textFocusNode: _searchResultFilterFocusNode,
+            borderRadius: _searchFieldRadius,
+            child: TextField(
+              key: _searchResultFilterKey,
+              focusNode: _searchResultFilterFocusNode,
+              controller: _searchResultFilterController,
+              onChanged: (value) => setState(() => _searchResultFilter = value),
+              decoration:
+                  appPageOutlinedInputDecoration(
+                    context,
+                    labelText: null,
+                    hintText: tr('filter'),
+                    isDense: true,
+                    borderRadius: _searchFieldRadius,
+                  ).copyWith(
+                    prefixIcon: const Icon(Icons.filter_list_rounded, size: 20),
+                    suffixIcon: _searchResultFilter.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () {
+                              _searchResultFilterController.clear();
+                              setState(() => _searchResultFilter = '');
+                            },
+                          )
+                        : null,
+                  ),
+            ),
           ),
           if (entries.isEmpty)
             Padding(
@@ -2400,36 +2960,59 @@ class AddAppPageState extends State<AddAppPage> {
             ),
           const SizedBox(height: 8),
           ...entries.map((entry) {
-            final displayTitle = entry.key;
-            final sourceName = entry.value.key;
-            final subtitleLines = entry.value.value;
-            final bool selected = _searchSelectedResultUrls.contains(
-              displayTitle,
-            );
+            final String resultKey = entry.key;
+            final String displayTitle = _searchResultUrl(resultKey);
+            final SearchResultDisplayEntry resultItem = entry.value;
+            final String sourceName = resultItem.sourceIdentifier;
+            final List<String> subtitleLines = resultItem.subtitleLines;
+            final int? starCount = resultItem.starCount;
+            final _SearchProfileOption? profileOption =
+                searchProfileOptionsById[_searchResultProfileId(resultKey)];
+            // Which of the store's profiles found it, beside its address.
+            final String displayAddress =
+                profileOption != null && profileOption.storeHasProfiles
+                ? '${profileOption.profile.name} · $displayTitle'
+                : displayTitle;
+            final bool selected = _searchSelectedResultUrls.contains(resultKey);
+
+            // TV: a row is one focus stop, and SELECT picks the app. The
+            // arrow or checkbox drawn over the row can't be reached.
+            final bool isTV = settingsProvider.isTV;
 
             void updateResultSelection(bool value) {
               setState(() {
                 if (value) {
-                  _searchSelectedResultUrls.add(displayTitle);
+                  _searchSelectedResultUrls.add(resultKey);
                 } else {
-                  _searchSelectedResultUrls.remove(displayTitle);
+                  _searchSelectedResultUrls.remove(resultKey);
                 }
               });
             }
 
             void proceedWithSelection() {
               clearInputFocus();
+              final Map<String, dynamic>? profileSettings =
+                  profileOption?.profile.appSettings;
               changeUserInput(
                 displayTitle,
                 true,
                 false,
                 updateUrlInput: true,
                 overrideSource: sourceName,
+                appSettings: profileSettings == null || profileSettings.isEmpty
+                    ? null
+                    : profileSettings,
               );
               setState(() {
                 _byUrlOpenedFromSearchPick = true;
                 _mode = _AddMode.byUrl;
               });
+              // TV: the picked row is gone; go on with Save, the next step.
+              if (isTV) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _saveFabFocusNode.requestFocus();
+                });
+              }
             }
 
             void openExternalUrl() {
@@ -2443,51 +3026,104 @@ class AddAppPageState extends State<AddAppPage> {
               }
             }
 
-            return Card(
-              margin: const EdgeInsets.only(bottom: 6),
-              clipBehavior: Clip.antiAlias,
-              child: Stack(
-                children: [
-                  ListTile(
-                    selected: widget._searchAddsMultipleApps && selected,
-                    leading: SizedBox(
-                      width: 32,
-                      child: Center(child: _searchSourceIcon(sourceName)),
-                    ),
-                    title: subtitleLines.isNotEmpty
-                        ? Text(
-                            subtitleLines.join(' · '),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+            final Widget resultContent = Stack(
+              children: [
+                ListTile(
+                  selected: widget._searchAddsMultipleApps && selected,
+                  leading: SizedBox(
+                    width: 32,
+                    child: starCount != null
+                        ? Semantics(
+                            label: plural('starCountSemanticLabel', starCount),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                _searchSourceIcon(sourceName),
+                                const SizedBox(height: 2),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: ExcludeSemantics(
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.star_rounded,
+                                          size: 11,
+                                          color: searchResultColorScheme
+                                              .onSurfaceVariant,
+                                        ),
+                                        const SizedBox(width: 1),
+                                        Text(
+                                          formatCompactStarCount(starCount),
+                                          maxLines: 1,
+                                          softWrap: false,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelSmall
+                                              ?.copyWith(
+                                                fontSize: 10,
+                                                height: 1.1,
+                                                color: searchResultColorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           )
-                        : Text(
-                            displayTitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                    subtitle: subtitleLines.isNotEmpty
-                        ? Text(
-                            displayTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          )
-                        : null,
-                    trailing: widget._searchAddsMultipleApps
-                        ? const SizedBox.square(dimension: 28)
-                        : const SizedBox.square(dimension: 16),
-                    onTap: openExternalUrl,
+                        : Center(child: _searchSourceIcon(sourceName)),
                   ),
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                    width: widget._searchAddsMultipleApps ? 60 : 48,
+                  title: subtitleLines.isNotEmpty
+                      ? Text(
+                          subtitleLines.join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        )
+                      : Text(
+                          displayAddress,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  subtitle: subtitleLines.isNotEmpty
+                      ? Text(
+                          displayAddress,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        )
+                      : null,
+                  trailing: widget._searchAddsMultipleApps
+                      ? const SizedBox.square(dimension: 28)
+                      : const SizedBox.square(dimension: 16),
+                  focusNode: entry.key == entries.first.key
+                      ? _firstSearchResultFocusNode
+                      : null,
+                  onTap: !isTV
+                      ? openExternalUrl
+                      : widget._searchAddsMultipleApps
+                      ? () => updateResultSelection(!selected)
+                      : proceedWithSelection,
+                ),
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  width: widget._searchAddsMultipleApps ? 60 : 48,
+                  child: ExcludeFocus(
+                    excluding: isTV,
                     child: Material(
-                      color: Color.alphaBlend(
-                        searchResultColorScheme.primary.withValues(alpha: 0.05),
-                        searchResultColorScheme.surfaceContainerLow,
-                      ),
+                      color: liquidGlass
+                          ? Colors.transparent
+                          : Color.alphaBlend(
+                              searchResultColorScheme.primary.withValues(
+                                alpha: 0.05,
+                              ),
+                              searchResultColorScheme.surfaceContainerLow,
+                            ),
                       child: InkWell(
                         onTap: widget._searchAddsMultipleApps
                             ? () {
@@ -2521,8 +3157,25 @@ class AddAppPageState extends State<AddAppPage> {
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
+            );
+            const EdgeInsets resultSpacing = EdgeInsets.only(bottom: 6);
+            if (liquidGlass) {
+              return Padding(
+                padding: resultSpacing,
+                child: AppPageSectionSurface(
+                  backgroundColor: searchResultColorScheme.surfaceContainer,
+                  clipContent: true,
+                  glassReflection: true,
+                  child: resultContent,
+                ),
+              );
+            }
+            return Card(
+              margin: resultSpacing,
+              clipBehavior: Clip.antiAlias,
+              child: resultContent,
             );
           }),
         ],
@@ -2631,9 +3284,9 @@ class AddAppPageState extends State<AddAppPage> {
                                           val.data!.isNotEmpty
                                       ? Text(
                                           val.data!,
-                                          style: Theme.of(
-                                            context,
-                                          ).textTheme.bodySmall,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall,
                                         )
                                       : const SizedBox();
                                 },
@@ -2654,9 +3307,9 @@ class AddAppPageState extends State<AddAppPage> {
                                   : tr('storesToSearch'),
                               style: Theme.of(context).textTheme.labelMedium
                                   ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
                                   ),
                             ),
                             const SizedBox(height: 6),
@@ -2717,8 +3370,14 @@ class AddAppPageState extends State<AddAppPage> {
           // the viewport relayouts.
           Builder(
             builder: (BuildContext context) => Padding(
+              // TV: the form also ends above the Save button. Scrolling to a
+              // focused control stops at the edge, which would be under it.
               padding: EdgeInsets.only(
-                bottom: MediaQuery.viewInsetsOf(context).bottom,
+                bottom:
+                    MediaQuery.viewInsetsOf(context).bottom +
+                    (settingsProvider.isTV && showBottomActionFab
+                        ? appVaultFabBottomPadding + _bottomActionFabHeight
+                        : 0),
               ),
               child: flowScrollView,
             ),
@@ -2871,7 +3530,7 @@ class _DownloadApkToIdentifyAppDialogState
           _cancel();
         }
       },
-      child: AlertDialog(
+      child: AppAlertDialog(
         title: Text(tr('downloadAPKToIdentifyAppQuestion')),
         contentPadding: appDialogContentPadding,
         content: Column(
@@ -2910,9 +3569,9 @@ class _DownloadApkToIdentifyAppDialogState
           ),
           if (!_isDownloading) ...[
             TextButton(
-              onPressed: () => Navigator.of(
-                context,
-              ).pop(const _PackageIdDetectionResult.trackOnly()),
+              onPressed: () =>
+                  Navigator.of(context)
+                      .pop(const _PackageIdDetectionResult.trackOnly()),
               child: Text(tr('trackOnly')),
             ),
             FilledButton(

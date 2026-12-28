@@ -1,9 +1,20 @@
 import 'dart:async';
+import 'dart:ui' as ui show TextDirection;
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show
+        AppAlertDialog,
+        LiquidGlassSurface,
+        liquidGlassFabTint,
+        showAppDialog,
+        watchLiquidGlassEnabled;
+import 'package:obtainium/theme.dart';
 import 'package:flutter/services.dart';
+import 'package:obtainium/components/tv_focus.dart' show focusedTextInput;
 import 'package:obtainium/providers/settings_provider.dart';
+import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:obtainium/widgets/app_toast.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher_string.dart';
@@ -11,31 +22,210 @@ import 'package:url_launcher/url_launcher_string.dart';
 Future<void> copyToClipboard(BuildContext context, String text) async {
   await Clipboard.setData(ClipboardData(text: text));
   if (context.mounted) {
-    ScaffoldMessenger.of(
+    ScaffoldMessenger.of(context)
+        .showSnackBar(buildAppSnackBar(context, tr('copiedToClipboard')));
+  }
+}
+
+/// Shared primary page FAB used by standalone pages (e.g. Additional Options,
+/// Update History), using the app's FAB shape and elevation with consistent
+/// bottom safe-area clearance when
+/// [includeBottomClearance] is true.
+class AppPageFab extends StatelessWidget {
+  const AppPageFab({
+    super.key,
+    required this.heroTag,
+    required this.child,
+    this.tooltip,
+    this.onPressed,
+    this.backgroundColor,
+    this.foregroundColor,
+    this.elevation,
+    this.includeBottomClearance = true,
+  });
+
+  final Object heroTag;
+  final Widget child;
+  final String? tooltip;
+  final VoidCallback? onPressed;
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+  final double? elevation;
+  final bool includeBottomClearance;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final bool liquidGlass = watchLiquidGlassEnabled(context);
+    final FloatingActionButtonThemeData fabTheme = FloatingActionButtonTheme.of(
       context,
-    ).showSnackBar(buildAppSnackBar(context, tr('copiedToClipboard')));
+    );
+    final ShapeBorder? shape = fabTheme.shape;
+    final Color resolvedColor =
+        backgroundColor ??
+        fabTheme.backgroundColor ??
+        (theme.useMaterial3
+            ? theme.colorScheme.primaryContainer
+            : theme.colorScheme.secondary);
+    final Widget rawFab = FloatingActionButton(
+      heroTag: heroTag,
+      tooltip: tooltip,
+      backgroundColor: liquidGlass || shape is RoundedSuperellipseBorder
+          ? Colors.transparent
+          : backgroundColor,
+      foregroundColor: foregroundColor,
+      elevation: liquidGlass ? 0 : elevation,
+      focusElevation: liquidGlass ? 0 : null,
+      hoverElevation: liquidGlass ? 0 : null,
+      highlightElevation: liquidGlass ? 0 : null,
+      onPressed: onPressed,
+      child: liquidGlass
+          ? child
+          : (shape is RoundedSuperellipseBorder
+                ? Ink(
+                    decoration: ShapeDecoration(
+                      color: resolvedColor,
+                      shape: _SmoothFabFill(borderRadius: shape.borderRadius),
+                    ),
+                    child: Center(child: child),
+                  )
+                : child),
+    );
+    final Widget fab = liquidGlass
+        ? LiquidGlassSurface(
+            shape: shape,
+            borderRadius: BorderRadius.circular(AppRadii.fab),
+            tintColor: liquidGlassFabTint(
+              theme.colorScheme,
+              baseColor: resolvedColor,
+            ),
+            blurRadius: 3.0,
+            rimWidth: 1.0,
+            child: rawFab,
+          )
+        : rawFab;
+    if (!includeBottomClearance) return fab;
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).padding.bottom + 16,
+      ),
+      child: fab,
+    );
+  }
+}
+
+class _SmoothFabFill extends RoundedSuperellipseBorder {
+  const _SmoothFabFill({required super.borderRadius});
+
+  @override
+  void paintInterior(
+    Canvas canvas,
+    Rect rect,
+    Paint paint, {
+    ui.TextDirection? textDirection,
+  }) {
+    // Blend the fill's edge on Impeller. Ink paints the ripple and icon above it.
+    super.paintInterior(
+      canvas,
+      rect,
+      Paint()
+        ..color = paint.color
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.35),
+      textDirection: textDirection,
+    );
+  }
+}
+
+/// [child], a button or switch that's off, still answering a tap with a
+/// warning that says why ([reason]), as Settings' switches do. With a null
+/// [reason] it's on, and taps go to [child] alone.
+///
+/// Works because a control that's off claims no taps, so this one gets them.
+///
+/// Set [scaffoldHasBottomBar] on a page whose Scaffold has its own bottom bar,
+/// as for [buildAppSnackBar]; without it the warning floats far above that bar.
+class ExplainedWhenOff extends StatelessWidget {
+  const ExplainedWhenOff({
+    super.key,
+    required this.reason,
+    required this.child,
+    this.scaffoldHasBottomBar = false,
+    this.fixTarget,
+  });
+
+  final String? reason;
+  final Widget child;
+  final bool scaffoldHasBottomBar;
+  final AppFixTarget? fixTarget;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? why = reason;
+    if (why == null) return child;
+    final AppFixTarget? target = fixTarget;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            context,
+            why,
+            type: ToastType.warning,
+            duration: target != null
+                ? const Duration(seconds: 7)
+                : const Duration(seconds: 4),
+            persist: target != null ? false : null,
+            actionLabel: target?.actionLabel,
+            onAction: target == null ? null : () => triggerAppFixTarget(target),
+            scaffoldHasBottomBar: scaffoldHasBottomBar,
+          ),
+        ),
+      child: child,
+    );
   }
 }
 
 /// A Material switch that supplies the platform tap feedback omitted by
 /// Flutter's stock [Switch]. On Android this respects the system's touch-sound
 /// setting and plays the same click as buttons and tappable list rows.
+///
+/// Pass [semanticLabel] when the switch sits next to its label instead of
+/// inside a [SwitchListTile] (which merges its title in): TalkBack otherwise
+/// announces a bare "switch" with no name (upstream #3398).
 class AppSwitch extends StatelessWidget {
-  const AppSwitch({super.key, required this.value, required this.onChanged});
+  const AppSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.semanticLabel,
+  });
 
   final bool value;
   final ValueChanged<bool>? onChanged;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
-    return Switch(
-      value: value,
-      onChanged: onChanged == null
-          ? null
-          : (bool newValue) {
-              unawaited(Feedback.forTap(context));
-              onChanged!(newValue);
-            },
+    final ValueChanged<bool>? handler = onChanged == null
+        ? null
+        : (bool newValue) {
+            unawaited(Feedback.forTap(context));
+            onChanged!(newValue);
+          };
+    final Widget control = Switch(value: value, onChanged: handler);
+    final String? label = semanticLabel;
+    if (label == null) return control;
+    // One labelled node; its tap action goes through [handler], so a
+    // TalkBack double-tap gets the same feedback as a finger tap.
+    return Semantics(
+      container: true,
+      label: label,
+      toggled: value,
+      enabled: handler != null,
+      excludeSemantics: true,
+      onTap: handler == null ? null : () => handler(!value),
+      child: control,
     );
   }
 }
@@ -87,13 +277,17 @@ Future<bool> showConfirmDialog(
   String? cancelText,
   bool autofocusConfirm = false,
 }) async {
-  final confirmed = await showDialog<bool>(
+  final confirmed = await showAppDialog<bool>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => AppAlertDialog(
       title: Text(title),
       content: content,
       actions: [
         TextButton(
+          // On TV, focus the safe option unless the caller asked for the
+          // confirm button: an unfocused dialog would let remote input fall
+          // through to the page behind it.
+          autofocus: !autofocusConfirm && context.read<SettingsProvider>().isTV,
           onPressed: () => Navigator.of(ctx).pop(false),
           child: Text(cancelText ?? tr('no')),
         ),
@@ -172,55 +366,6 @@ class AppIcon extends StatelessWidget {
   }
 }
 
-class HighlightableButton extends StatelessWidget {
-  final bool highlight;
-  final VoidCallback? onPressed;
-  final VoidCallback? onLongPress;
-  final Widget? icon;
-  final Widget label;
-
-  const HighlightableButton({
-    super.key,
-    required this.highlight,
-    required this.onPressed,
-    this.onLongPress,
-    this.icon,
-    required this.label,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    if (highlight) {
-      if (icon != null) {
-        return FilledButton.icon(
-          onPressed: onPressed,
-          onLongPress: onLongPress,
-          icon: icon!,
-          label: label,
-        );
-      }
-      return FilledButton(
-        onPressed: onPressed,
-        onLongPress: onLongPress,
-        child: label,
-      );
-    }
-    if (icon != null) {
-      return TextButton.icon(
-        onPressed: onPressed,
-        onLongPress: onLongPress,
-        icon: icon!,
-        label: label,
-      );
-    }
-    return TextButton(
-      onPressed: onPressed,
-      onLongPress: onLongPress,
-      child: label,
-    );
-  }
-}
-
 class EmptyState extends StatelessWidget {
   final IconData icon;
   final String? message;
@@ -236,19 +381,21 @@ class EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
-              size: 56,
-              color: colorScheme.onSurfaceVariant,
-              semanticLabel: message,
+            ExcludeSemantics(
+              child: Icon(
+                icon,
+                size: 56,
+                color: colorScheme.onSurfaceVariant,
+                // The message is rendered below (announced once by the Text).
+                semanticLabel: message,
+              ),
             ),
             if (message != null) ...[
               const SizedBox(height: 16),
               Text(
                 message!,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
+                style: Theme.of(context).textTheme.headlineSmall
+                    ?.copyWith(color: colorScheme.onSurfaceVariant),
                 textAlign: TextAlign.center,
               ),
             ],
@@ -357,19 +504,10 @@ class ActionListTile extends StatelessWidget {
   }
 }
 
-class CustomAppBar extends StatelessWidget {
-  const CustomAppBar({super.key, required this.title, this.actions});
-
-  final String title;
-  final List<Widget>? actions;
-
-  @override
-  Widget build(BuildContext context) {
-    return SliverAppBar.large(
-      pinned: true,
-      automaticallyImplyLeading: false,
-      title: Text(title),
-      actions: actions,
-    );
-  }
+/// Closes the keyboard by taking focus off the text field that has it.
+///
+/// Focus on anything else is left alone: a remote or keyboard has just used
+/// that control, and without focus its next key press starts from nowhere.
+void unfocusTextInput() {
+  focusedTextInput()?.unfocus();
 }

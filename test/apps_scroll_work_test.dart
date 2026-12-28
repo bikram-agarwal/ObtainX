@@ -1,9 +1,10 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:easy_localization/src/localization.dart';
 import 'package:easy_localization/src/translations.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:obtainium/components/app_smooth_surface.dart';
 import 'package:obtainium/pages/apps.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
@@ -57,9 +58,9 @@ void main() {
     settings.rightSwipeAction = SwipeAction.pin;
     settings.leftSwipeAction = SwipeAction.pin;
     provider = _Apps();
-    final icon = (await rootBundle.load(
-      'assets/graphics/logo_remember.png',
-    )).buffer.asUint8List();
+    final icon = (await rootBundle.load('assets/graphics/logo_remember.png'))
+        .buffer
+        .asUint8List();
     for (int appIndex = 0; appIndex < 20; appIndex++) {
       final app = App(
         id: 'org.example.app$appIndex',
@@ -111,6 +112,54 @@ void main() {
     expect(find.descendant(of: rows, matching: find.text('')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'Liquid Glass keeps active filter chips visible and dismissible',
+    (tester) async {
+      settings.reduceVisualEffects = false;
+      await openApps(tester);
+      tester
+          .state<AppsPageState>(find.byType(AppsPage))
+          .showPackageListings('org.example.app0');
+      await tester.pumpAndSettle();
+
+      final chip = find.byType(InputChip);
+      final surface = find.ancestor(
+        of: chip,
+        matching: find.byType(AppSmoothRoundedSurface),
+      );
+      expect(chip, findsOneWidget);
+      expect(surface, findsNothing);
+      final standardChip = tester.widget<InputChip>(chip);
+      expect(standardChip.side, BorderSide.none);
+      expect(
+        standardChip.color?.resolve(<WidgetState>{}),
+        Theme.of(tester.element(chip)).colorScheme.primaryContainer,
+      );
+
+      settings.liquidGlassEnabled = true;
+      await tester.pumpAndSettle();
+      expect(surface, findsOneWidget);
+      final theme = Theme.of(tester.element(chip));
+      expect(theme.canvasColor, Colors.transparent);
+      final glass = tester.widget<AppSmoothRoundedSurface>(surface);
+      expect(glass.backgroundColor, theme.colorScheme.primaryContainer);
+      expect(glass.liquidGlass, isTrue);
+      expect(
+        find.descendant(of: surface, matching: find.byType(BackdropFilter)),
+        findsNothing,
+      );
+
+      final deleteIcon = find.descendant(
+        of: chip,
+        matching: find.byIcon(Icons.close),
+      );
+      await tester.tap(deleteIcon);
+      await tester.pumpAndSettle();
+      expect(chip, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('repeated cancelled swipes settle and preserve row state', (
     tester,

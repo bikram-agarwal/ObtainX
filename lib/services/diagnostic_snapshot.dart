@@ -263,7 +263,8 @@ Future<String> buildObtainxDiagnosticLog({
     'Installer',
     installerMode == InstallerMode.external.name
         ? '$installerMode (${settings.externalInstallerPackage ?? 'no target set'})'
-        : installerMode == InstallerMode.shizuku.name
+        : installerMode == InstallerMode.shizuku.name ||
+              installerMode == InstallerMode.root.name
         ? '$installerMode (pretends to be Play: ${settings.shizukuPretendToBeGooglePlay})'
         : installerMode,
   );
@@ -272,16 +273,28 @@ Future<String> buildObtainxDiagnosticLog({
     'Update checks',
     'background ${settings.enableBackgroundUpdates}, every ${settings.updateInterval} min, '
         'on start ${settings.checkOnStart}, installed/track-only only ${settings.onlyCheckInstalledOrTrackOnlyApps}, '
-        'prereleases ${settings.includePrereleasesByDefault}',
+        'prereleases ${settings.includePrereleasesByDefault}, '
+        'new asset as update ${settings.treatNewAssetSameVersionAsUpdate}',
   );
-  if (settings.enableBackgroundUpdates) {
+  // The Wi-Fi and charging guards apply to every background check. Each is
+  // what may still run off Wi-Fi / unplugged ([BgGuardMode] name).
+  if (settings.updateInterval > 0) {
     _writeLine(
       buffer,
       'Background conditions',
-      'Wi-Fi only ${settings.bgUpdatesOnWiFiOnly}, charging only ${settings.bgUpdatesWhileChargingOnly}, '
+      'off Wi-Fi ${settings.bgGuardOnWiFi.name}, not charging ${settings.bgGuardWhileCharging.name}, '
           'foreground service ${settings.useFGService}',
     );
   }
+  _writeLine(
+    buffer,
+    'Update safeguards',
+    'min age ${settings.minimumUpdateAgeDays} d, pinning ${settings.enableCertificatePinning}, '
+        'user CAs ${settings.useAndroidCertStore}, '
+        'signer check ${settings.verifySigningCertHashes}, '
+        'global APK filter ${settings.globalApkFilterRegEx != null}, '
+        'global version regex ${settings.globalVersionExtractionRegEx != null}',
+  );
   _writeLine(
     buffer,
     'Downloads',
@@ -321,7 +334,7 @@ Future<String> buildObtainxDiagnosticLog({
     'UI',
     'theme ${settings.theme.name} (platform ${display.platformBrightness.name}, black ${settings.blackThemeActive}), '
         'scale ${settings.appUiScale}, phone layout ${settings.alwaysUsePhoneLayout}, '
-        'blur ${settings.progressiveBlurEnabled}, reduced effects ${settings.reduceVisualEffects}, '
+        'blur ${settings.progressiveBlurEnabled}, liquid glass ${settings.liquidGlassEnabled}, reduced effects ${settings.reduceVisualEffects}, '
         'in-app web ${settings.showAppWebpage}',
   );
   if (settings.customFontName != null) {

@@ -1,1 +1,11 @@
-See changelog at https://github.com/bikram-agarwal/ObtainX/releases
+New:
+- Update history with timestamps, stored changelogs, search, and filters
+- Optional Liquid Glass theme
+- Resizable two-pane layout on tablets/landscape (drag to resize, double-tap to reset)
+- Full Android TV remote navigation
+- Option to trust user-installed CA certificates
+- One-tap Fix actions for installer, token, and folder errors
+
+Improved:
+- GitHub alerts & subscripts in changelogs
+- Better Package ID detection, installer handoff & auto-export fallback

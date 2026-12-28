@@ -1,21 +1,27 @@
 import 'dart:async';
-import 'dart:math';
 
-import 'package:hsluv/hsluv.dart';
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
+import 'package:obtainium/components/app_page_section_surface.dart';
 import 'package:obtainium/components/app_page_section_title.dart';
 import 'package:obtainium/components/app_dropdown_field.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, showAppDialog;
 import 'package:obtainium/components/category_action_chip.dart';
 import 'package:obtainium/components/generated_form_model.dart';
+import 'package:obtainium/components/m3e_slider_theme.dart';
 import 'package:obtainium/components/theme_accent_settings_section.dart';
+import 'package:obtainium/components/tv_focus.dart' show TvTextFieldFocus;
+import 'package:obtainium/components/tv_slider_wrapper.dart';
 import 'package:obtainium/components/ui_widgets.dart' show AppSwitch;
+import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
 import 'package:obtainium/theme/app_page_icon_colors.dart';
+import 'package:obtainium/utils/color_utils.dart';
 import 'package:obtainium/widgets/help_hint_icon.dart';
 import 'package:flutter_typeahead/flutter_typeahead.dart';
 import 'package:provider/provider.dart';
@@ -23,25 +29,11 @@ import 'package:url_launcher/url_launcher_string.dart';
 
 export 'generated_form_model.dart';
 
-// Generates a color in the HSLuv (Pastel) color space
-// https://pub.dev/documentation/hsluv/latest/hsluv/Hsluv/hpluvToRgb.html
-Color generateRandomLightColor() {
-  final randomSeed = Random().nextInt(120);
-  // https://en.wikipedia.org/wiki/Golden_angle
-  final goldenAngle = 180 * (3 - sqrt(5));
-  // Generate next golden angle hue
-  final double hue = randomSeed * goldenAngle;
-  // Map from HPLuv color space to RGB, use constant saturation=100, lightness=55
-  final List<double> rgbValuesDbl = Hsluv.hpluvToRgb([hue, 100, 55]);
-  // Map RBG values from 0-1 to 0-255:
-  final List<int> rgbValues = rgbValuesDbl
-      .map((rgb) => (rgb * 255).clamp(0, 255).toInt())
-      .toList();
-  return Color.fromARGB(255, rgbValues[0], rgbValues[1], rgbValues[2]);
-}
-
-typedef OnValueChanges =
-    void Function(Map<String, dynamic> values, bool valid, bool isBuilding);
+typedef OnValueChanges = void Function(
+  Map<String, dynamic> values,
+  bool valid,
+  bool isBuilding,
+);
 
 /// Copy tag map so form state is not the same instance as [GeneratedFormTagInput.value].
 Map<String, MapEntry<int, bool>> cloneCategoryTagInputValueMap(
@@ -96,6 +88,7 @@ class GeneratedForm extends StatefulWidget {
     this.prominentSectionHeaders = false,
     this.outlinedFieldsExternalLabels = false,
     this.wrapFormSectionsInCards = false,
+    this.useGlassSectionCards = false,
     this.outlinedFieldBorderRadius,
     this.tileMode = false,
   });
@@ -117,6 +110,9 @@ class GeneratedForm extends StatefulWidget {
 
   /// Group each [GeneratedFormSectionHeader] block in an app-page style card.
   final bool wrapFormSectionsInCards;
+
+  /// Uses the app-page surface for section cards, including in Liquid Glass mode.
+  final bool useGlassSectionCards;
 
   /// Upstream compatibility flag (settings-tile styled forms). The fork renders
   /// its own styled fields, so this is accepted for API parity but does not
@@ -598,6 +594,33 @@ class _ThemePinnedDropdownFormField extends StatelessWidget {
   final dynamic value;
   final void Function(dynamic newValue) onChanged;
 
+  /// [GeneratedFormDropdown.opts] as listed. With a
+  /// [GeneratedFormDropdown.globalValue], the '' entry is labelled with the
+  /// global value's current label ("Global (Stock)"). Every value keeps its
+  /// own entry, so an app can be pinned to the value the global has now and
+  /// keep it when the global value later changes.
+  List<MapEntry<String, String>> _shownOpts(BuildContext context) {
+    final List<MapEntry<String, String>> opts = formItem.opts ?? const [];
+    final String Function(SettingsProvider)? globalValue = formItem.globalValue;
+    if (globalValue == null || !opts.any((o) => o.key.isEmpty)) return opts;
+    // Watched, not read once: Add app stays alive beside Settings, so the
+    // global value can change while this form is open.
+    final String globalKey = context.select<SettingsProvider, String>(
+      globalValue,
+    );
+    final String? globalLabel = opts
+        .where((o) => o.key.isNotEmpty && o.key == globalKey)
+        .firstOrNull
+        ?.value;
+    if (globalLabel == null) return opts;
+    return [
+      for (final MapEntry<String, String> option in opts)
+        option.key.isEmpty
+            ? MapEntry('', tr('xGlobal', args: [globalLabel]))
+            : option,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -608,12 +631,20 @@ class _ThemePinnedDropdownFormField extends StatelessWidget {
         formItem.labelTooltip != null && formItem.labelTooltip!.isNotEmpty
         ? HelpHintIcon(
             message: formItem.labelTooltip!,
-            size: 18,
-            padding: EdgeInsets.zero,
+            size: 20,
+            padding: const EdgeInsets.only(right: 6),
           )
         : (formItem.helpUrl != null ? _helpUrlButton(formItem.helpUrl!) : null);
     final TextStyle? dropdownTextStyle = theme.textTheme.bodyLarge?.copyWith(
       color: scheme.onSurface,
+    );
+    final List<MapEntry<String, String>> opts = _shownOpts(context);
+    final InputDecoration baseDecoration = _generatedFormDropdownDecoration(
+      context: context,
+      labelText: formItem.label,
+      outlined: outlinedInputFields,
+      externalLabels: showExternalFieldLabels,
+      borderRadius: outlinedFieldBorderRadius,
     );
     final Widget field = appDropdownField<dynamic>(
       context: context,
@@ -621,20 +652,26 @@ class _ThemePinnedDropdownFormField extends StatelessWidget {
       labelText: formItem.label,
       menuWidth: appDropdownMenuWidth(
         context,
-        (formItem.opts ?? const []).map(
-          (MapEntry<String, String> option) => option.value,
-        ),
+        opts.map((MapEntry<String, String> option) => option.value),
         style: dropdownTextStyle,
       ),
       borderRadius: outlinedFieldBorderRadius,
-      decoration: _generatedFormDropdownDecoration(
-        context: context,
-        labelText: formItem.label,
-        outlined: outlinedInputFields,
-        externalLabels: showExternalFieldLabels,
-        borderRadius: outlinedFieldBorderRadius,
-      ),
-      items: formItem.opts!.map((MapEntry<String, String> option) {
+      decoration: helpIcon == null
+          ? baseDecoration
+          : baseDecoration.copyWith(
+              contentPadding: const EdgeInsetsDirectional.fromSTEB(
+                12,
+                10,
+                4,
+                10,
+              ),
+              suffixIcon: helpIcon,
+              suffixIconConstraints: const BoxConstraints(
+                minWidth: 36,
+                minHeight: 36,
+              ),
+            ),
+      items: opts.map((MapEntry<String, String> option) {
         final bool enabled =
             formItem.disabledOptKeys?.contains(option.key) != true;
         return DropdownMenuItem<dynamic>(
@@ -652,38 +689,15 @@ class _ThemePinnedDropdownFormField extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(left: 2, bottom: 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    formItem.label,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                if (helpIcon != null) ...[const SizedBox(width: 6), helpIcon],
-              ],
+            child: Text(
+              formItem.label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           field,
-        ],
-      );
-    }
-    if (helpIcon != null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          field,
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: helpIcon,
-            ),
-          ),
         ],
       );
     }
@@ -691,71 +705,142 @@ class _ThemePinnedDropdownFormField extends StatelessWidget {
   }
 }
 
-class _TVTextFieldFocus extends StatefulWidget {
-  final Widget child;
-  final FocusNode textFocusNode;
+/// A discrete-value slider backed by a [GeneratedFormSlider] (upstream #3251).
+/// Its own [StatefulWidget], so dragging only rebuilds the slider; the chosen
+/// value is committed to the form when the drag ends (or per step on TV, where
+/// a slider can't be dragged).
+class _SliderFormItem extends StatefulWidget {
+  const _SliderFormItem({
+    super.key,
+    required this.formItem,
+    required this.initialValue,
+    required this.onCommit,
+  });
 
-  const _TVTextFieldFocus({required this.child, required this.textFocusNode});
+  final GeneratedFormSlider formItem;
+  final dynamic initialValue;
+  final ValueChanged<String> onCommit;
 
   @override
-  State<_TVTextFieldFocus> createState() => _TVTextFieldFocusState();
+  State<_SliderFormItem> createState() => _SliderFormItemState();
 }
 
-class _TVTextFieldFocusState extends State<_TVTextFieldFocus> {
-  final FocusNode _outerFocus = FocusNode();
-  bool _activated = false;
+class _SliderFormItemState extends State<_SliderFormItem> {
+  // The slider's stops. With GeneratedFormSlider.globalValue, the first stop
+  // stores '' (follows the global value, labelled "Global (<value>)") and
+  // every value follows it, so an app can be pinned to the value the global
+  // has now and keep it when the global value later changes.
+  late final List<MapEntry<String, String>> stops;
+  late double sliderVal;
+  // As on the settings page: on TV the wrapper is the one focus stop, so the
+  // slider itself must not take focus.
+  late final FocusNode _sliderFocusNode;
+
+  int get _index => sliderVal.round().clamp(0, stops.length - 1);
+
+  String _optLabel(MapEntry<String, String> opt) {
+    final int? days = int.tryParse(opt.value);
+    return days != null ? plural('day', days) : opt.value;
+  }
 
   @override
   void initState() {
     super.initState();
-    widget.textFocusNode.addListener(_onTextFocusChange);
-  }
-
-  void _onTextFocusChange() {
-    if (!widget.textFocusNode.hasFocus && _activated) {
-      setState(() => _activated = false);
-      _outerFocus.requestFocus();
-    }
+    stops = [
+      if (widget.formItem.globalValue != null) const MapEntry('', ''),
+      ...?widget.formItem.opts,
+    ];
+    final int index = stops.indexWhere((e) => e.key == widget.initialValue);
+    // A value that isn't a stop shows as the first stop: following the global
+    // value where there is one, as '' does.
+    sliderVal = (index >= 0 ? index : 0).toDouble();
+    _sliderFocusNode = FocusNode(canRequestFocus: false, skipTraversal: true);
   }
 
   @override
   void dispose() {
-    widget.textFocusNode.removeListener(_onTextFocusChange);
-    _outerFocus.dispose();
+    _sliderFocusNode.dispose();
     super.dispose();
+  }
+
+  void _commit() {
+    widget.onCommit(stops[_index].key);
   }
 
   @override
   Widget build(BuildContext context) {
-    return Focus(
-      focusNode: _outerFocus,
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.enter)) {
-          setState(() => _activated = true);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            widget.textFocusNode.requestFocus();
-          });
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: ListenableBuilder(
-        listenable: _outerFocus,
-        builder: (context, child) => Container(
-          decoration: _outerFocus.hasFocus && !_activated
-              ? BoxDecoration(
-                  border: Border.all(
-                    color: Theme.of(context).colorScheme.primary,
-                    width: 2,
-                  ),
-                  borderRadius: BorderRadius.circular(4),
-                )
-              : null,
-          child: ExcludeFocus(excluding: !_activated, child: widget.child),
+    if (widget.formItem.opts?.isEmpty ?? true) {
+      return Text(tr('dropdownNoOptsError'));
+    }
+    final String Function(SettingsProvider)? globalValue =
+        widget.formItem.globalValue;
+    String? globalLabel;
+    if (globalValue != null) {
+      // Watched, not read once: Add app stays alive beside Settings, so the
+      // global value can change while this form is open.
+      final String globalKey = context.select<SettingsProvider, String>(
+        globalValue,
+      );
+      final MapEntry<String, String>? globalOpt = stops
+          .where((e) => e.key.isNotEmpty && e.key == globalKey)
+          .firstOrNull;
+      globalLabel = globalOpt != null
+          ? tr('xGlobal', args: [_optLabel(globalOpt)])
+          : tr('useGlobalDefault');
+    }
+    final MapEntry<String, String> stop = stops[_index];
+    final String label = stop.key.isEmpty && globalLabel != null
+        ? globalLabel
+        : _optLabel(stop);
+    final double max = (stops.length - 1).toDouble();
+    final int? divisions = stops.length > 1 ? stops.length - 1 : null;
+    void onChanged(double value) {
+      setState(() => sliderVal = value);
+    }
+
+    // Built exactly like the settings page's sliders (the M3E track and
+    // vertical-bar thumb from m3eSliderTheme, title left and value right):
+    // on TV the wrapper is one focus stop that steps with the D-pad,
+    // clamping quietly at either end.
+    final bool isTV = context.read<SettingsProvider>().isTV;
+    final Widget control = TVSliderWrapper(
+      value: sliderVal,
+      min: 0,
+      max: max,
+      divisions: divisions,
+      onChanged: onChanged,
+      onChangeEnd: (double value) => _commit(),
+      child: SliderTheme(
+        data: m3eSliderTheme(context),
+        child: Slider(
+          focusNode: isTV ? _sliderFocusNode : null,
+          value: sliderVal.clamp(0, max),
+          max: max,
+          divisions: divisions,
+          label: label,
+          onChanged: onChanged,
+          onChangeEnd: (double value) => _commit(),
         ),
       ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: DefaultTextStyle.merge(
+            style: m3eSliderTitleStyle(context),
+            child: Row(
+              children: [
+                Expanded(child: Text(widget.formItem.label)),
+                Text(label),
+              ],
+            ),
+          ),
+        ),
+        control,
+      ],
     );
   }
 }
@@ -775,6 +860,70 @@ class _GeneratedFormState extends State<GeneratedForm> {
       controller.dispose();
     }
     _textFieldControllers.clear();
+  }
+
+  Widget? _buildTextFieldTrailingActions({
+    required BuildContext context,
+    required GeneratedFormTextField formItem,
+    required _GeneratedFormState formState,
+  }) {
+    final bool hasPrimaryAction =
+        formItem.assistAction != null || formItem.helpUrl != null;
+    final bool hasInvertToggle = formItem.invertToggleKey != null;
+    if (!hasPrimaryAction && !hasInvertToggle) {
+      return null;
+    }
+    final bool compactIcons = hasPrimaryAction && hasInvertToggle;
+    final List<Widget> actionButtons = <Widget>[
+      if (formItem.assistAction != null)
+        IconButton(
+          visualDensity: compactIcons ? VisualDensity.compact : null,
+          tooltip: formItem.assistTooltip ?? tr('regexAssistTooltip'),
+          icon: Icon(formItem.assistIcon),
+          onPressed: () async {
+            await formItem.assistAction!(
+              context,
+              formState.applyTextFieldPatches,
+              formState.values,
+            );
+          },
+        )
+      else if (formItem.helpUrl != null)
+        _helpUrlButton(formItem.helpUrl!),
+      if (hasInvertToggle)
+        StatefulBuilder(
+          builder: (BuildContext buttonContext, StateSetter setButtonState) {
+            final String invertKey = formItem.invertToggleKey!;
+            final bool isInverted = formState.values[invertKey] == true;
+            return IconButton(
+              key: ValueKey<String>('invert_toggle_${formItem.key}'),
+              visualDensity: compactIcons ? VisualDensity.compact : null,
+              isSelected: isInverted,
+              tooltip: formItem.invertToggleTooltip ?? tr('invertRegEx'),
+              icon: const Icon(Icons.remove_circle_outline),
+              selectedIcon: Icon(
+                Icons.remove_circle,
+                color: Theme.of(buttonContext).colorScheme.primary,
+              ),
+              onPressed: () {
+                hapticSelection();
+                final bool nextValue = !(formState.values[invertKey] == true);
+                setButtonState(() {
+                  formState.values[invertKey] = nextValue;
+                });
+                formState.someValueChanged();
+              },
+            );
+          },
+        ),
+    ];
+    if (actionButtons.length == 1) {
+      return actionButtons.single;
+    }
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: Row(mainAxisSize: MainAxisSize.min, children: actionButtons),
+    );
   }
 
   void applyTextFieldPatches(Map<String, String> patches) {
@@ -864,6 +1013,9 @@ class _GeneratedFormState extends State<GeneratedForm> {
           );
         } else {
           values[e.key] = e.value;
+          if (e is GeneratedFormTextField && e.invertToggleKey != null) {
+            values[e.invertToggleKey!] = e.invertToggleValue;
+          }
         }
       }
     }
@@ -924,23 +1076,11 @@ class _GeneratedFormState extends State<GeneratedForm> {
                 decoration: baseDecoration.copyWith(
                   suffixIcon:
                       formItem.suffixIcon ??
-                      (formItem.assistAction != null
-                          ? IconButton(
-                              tooltip:
-                                  formItem.assistTooltip ??
-                                  tr('regexAssistTooltip'),
-                              icon: Icon(formItem.assistIcon),
-                              onPressed: () async {
-                                await formItem.assistAction!(
-                                  context,
-                                  formState.applyTextFieldPatches,
-                                  formState.values,
-                                );
-                              },
-                            )
-                          : (formItem.helpUrl != null
-                                ? _helpUrlButton(formItem.helpUrl!)
-                                : null)),
+                      _buildTextFieldTrailingActions(
+                        context: context,
+                        formItem: formItem,
+                        formState: formState,
+                      ),
                 ),
                 minLines: formItem.max <= 1 ? null : formItem.max,
                 maxLines: formItem.max <= 1 ? 1 : formItem.max,
@@ -959,8 +1099,10 @@ class _GeneratedFormState extends State<GeneratedForm> {
                 },
               );
               if (context.read<SettingsProvider>().isTV) {
-                return _TVTextFieldFocus(
+                return TvTextFieldFocus(
                   textFocusNode: focusNode,
+                  // The filled field's corners; an underlined one has none.
+                  borderRadius: widget.outlinedInputFields ? outlinedRadius : 4,
                   child: textField,
                 );
               }
@@ -1155,6 +1297,8 @@ class _GeneratedFormState extends State<GeneratedForm> {
                       else
                         const SizedBox(width: 8),
                       AppSwitch(
+                        // The label is a sibling Text, not merged in.
+                        semanticLabel: switchItem.label,
                         value: values[fieldKey],
                         onChanged: switchItem.disabled
                             ? null
@@ -1188,22 +1332,38 @@ class _GeneratedFormState extends State<GeneratedForm> {
               );
             },
           );
+        } else if (widget.items[r][e] is GeneratedFormSlider) {
+          final GeneratedFormSlider sliderItem =
+              widget.items[r][e] as GeneratedFormSlider;
+          formInputs[r][e] = _SliderFormItem(
+            key: ValueKey<String>('slider_$fieldKey'),
+            formItem: sliderItem,
+            initialValue: values[fieldKey],
+            onCommit: (String value) {
+              setState(() {
+                values[fieldKey] = value;
+                someValueChanged();
+              });
+            },
+          );
         } else if (widget.items[r][e] is GeneratedFormTagInput) {
           // Capture the form item here so that closures defined below don't
           // close over the for-loop variables r and e, which have stale
           // (final-iteration) values by the time the closures are invoked.
           final tagInput = widget.items[r][e] as GeneratedFormTagInput;
           Future<void> onAddPressed() async {
-            final NavigatorState navigator = Navigator.of(context);
             final result = await showCategorySheet(
-              navigator.context,
+              context,
               initialColor: generateRandomLightColor(),
               initialName: '',
             );
             if (!mounted || result == null) return;
             var temp = values[fieldKey] as Map<String, MapEntry<int, bool>>?;
             temp ??= {};
-            if (temp.containsKey(result.name)) return;
+            if (temp.containsKey(result.name)) {
+              showMessage(tr('categoryAlreadyExists'));
+              return;
+            }
             final singleSelect = tagInput.singleSelect;
             final someSelected = temp.values.any((v) => v.value);
             setState(() {
@@ -1313,15 +1473,19 @@ class _GeneratedFormState extends State<GeneratedForm> {
                                 final oldEntry = temp.entries.firstWhere(
                                   (e) => e.value.value,
                                 );
-                                final NavigatorState navigator = Navigator.of(
-                                  context,
-                                );
                                 final result = await showCategorySheet(
-                                  navigator.context,
+                                  context,
                                   initialColor: Color(oldEntry.value.key),
                                   initialName: oldEntry.key,
                                 );
                                 if (!mounted || result == null) return;
+                                // Renaming onto another category would merge
+                                // the two (upstream 1b53f2c6).
+                                if (result.name != oldEntry.key &&
+                                    temp.containsKey(result.name)) {
+                                  showMessage(tr('categoryAlreadyExists'));
+                                  return;
+                                }
                                 setState(() {
                                   if (result.name != oldEntry.key) {
                                     temp.remove(oldEntry.key);
@@ -1366,16 +1530,16 @@ class _GeneratedFormState extends State<GeneratedForm> {
                                     null) {
                                   final message =
                                       tagInput.deleteConfirmationMessage!;
-                                  showDialog<Map<String, dynamic>?>(
+                                  showAppDialog<Map<String, dynamic>?>(
                                     context: context,
                                     builder: (BuildContext ctx) {
                                       return GeneratedFormModal(
                                         title: message.key,
                                         message: message.value,
                                         items: const [],
-                                        primaryActionColour: Theme.of(
-                                          ctx,
-                                        ).colorScheme.error,
+                                        primaryActionColour: Theme.of(ctx)
+                                            .colorScheme
+                                            .error,
                                       );
                                     },
                                   ).then((value) {
@@ -1449,6 +1613,7 @@ class _GeneratedFormState extends State<GeneratedForm> {
                     outlinedFieldsExternalLabels:
                         widget.outlinedFieldsExternalLabels,
                     wrapFormSectionsInCards: widget.wrapFormSectionsInCards,
+                    useGlassSectionCards: widget.useGlassSectionCards,
                     items:
                         cloneFormItems(
                               (widget.items[r][e] as GeneratedFormSubForm)
@@ -1592,18 +1757,26 @@ class _GeneratedFormState extends State<GeneratedForm> {
           }
           sectionChildren.add(rowBars[2 * rowIndex]);
         }
+        final Widget cardBody = Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: sectionChildren,
+          ),
+        );
         sectionCards.add(
-          Container(
-            margin: const EdgeInsets.only(top: 8, bottom: 8),
-            decoration: appPageSectionCardDecoration(context),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: sectionChildren,
-              ),
-            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: widget.useGlassSectionCards
+                ? AppPageSectionSurface(
+                    showStandardBorder: true,
+                    child: cardBody,
+                  )
+                : Container(
+                    decoration: appPageSectionCardDecoration(context),
+                    child: cardBody,
+                  ),
           ),
         );
       }
@@ -1660,7 +1833,7 @@ class _GeneratedFormModalState extends State<GeneratedFormModal> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return AppAlertDialog(
       scrollable: true,
       title: Text(widget.title),
       contentPadding: appDialogContentPadding,

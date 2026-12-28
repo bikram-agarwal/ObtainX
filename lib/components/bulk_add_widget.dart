@@ -4,10 +4,10 @@ import 'dart:typed_data';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
-import 'package:obtainium/components/generated_form_renderer.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, LiquidGlassFab, showAppDialog;
 import 'package:obtainium/app_sources/apkmirror.dart';
 import 'package:obtainium/app_sources/apkpure.dart';
 import 'package:obtainium/app_sources/fdroid.dart';
@@ -1011,18 +1011,18 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
                                 vertical: 2,
                               ),
                               decoration: BoxDecoration(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.secondaryContainer,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .secondaryContainer,
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
                                 tr('alreadyTracked'),
                                 style: TextStyle(
                                   fontSize: 10,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSecondaryContainer,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSecondaryContainer,
                                 ),
                               ),
                             )
@@ -1035,7 +1035,7 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
         ),
         // FAB — replaces the full-width button row.
         Align(
-          alignment: Alignment.bottomRight,
+          alignment: AlignmentDirectional.bottomEnd,
           child: Padding(
             padding: EdgeInsets.fromLTRB(
               _bulkBottomActionHorizontalPadding,
@@ -1046,10 +1046,21 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
             child: Badge(
               isLabelVisible: _selectedPackages.isNotEmpty,
               label: Text('${_selectedPackages.length}'),
-              child: FloatingActionButton(
-                heroTag: 'bulkFindApps',
-                onPressed: _selectedPackages.isEmpty ? null : _startScanning,
-                child: const Icon(Icons.search_rounded),
+              child: LiquidGlassFab(
+                showShadow: _selectedPackages.isNotEmpty,
+                builder: (BuildContext context, bool liquidGlass) =>
+                    FloatingActionButton(
+                      heroTag: 'bulkFindApps',
+                      backgroundColor: liquidGlass ? Colors.transparent : null,
+                      elevation: liquidGlass ? 0 : null,
+                      focusElevation: liquidGlass ? 0 : null,
+                      hoverElevation: liquidGlass ? 0 : null,
+                      highlightElevation: liquidGlass ? 0 : null,
+                      onPressed: _selectedPackages.isEmpty
+                          ? null
+                          : _startScanning,
+                      child: const Icon(Icons.search_rounded),
+                    ),
               ),
             ),
           ),
@@ -1743,44 +1754,78 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
           ] else
             const Spacer(),
           showFabDone
-              ? FloatingActionButton.extended(
-                  heroTag: 'bulkResultsDone',
-                  onPressed: () {
-                    if (widget.standalone) {
-                      Navigator.pop(context);
-                    } else {
-                      widget.onComplete?.call();
-                    }
-                  },
-                  icon: const Icon(Icons.check_rounded),
-                  label: Text(tr('done')),
+              ? LiquidGlassFab(
+                  builder: (BuildContext context, bool liquidGlass) =>
+                      FloatingActionButton.extended(
+                        heroTag: 'bulkResultsDone',
+                        backgroundColor: liquidGlass
+                            ? Colors.transparent
+                            : null,
+                        elevation: liquidGlass ? 0 : null,
+                        focusElevation: liquidGlass ? 0 : null,
+                        hoverElevation: liquidGlass ? 0 : null,
+                        highlightElevation: liquidGlass ? 0 : null,
+                        onPressed: () {
+                          if (widget.standalone) {
+                            Navigator.pop(context);
+                          } else {
+                            widget.onComplete?.call();
+                          }
+                        },
+                        icon: const Icon(Icons.check_rounded),
+                        label: Text(tr('done')),
+                      ),
                 )
               : _addingApps
-              ? FloatingActionButton.extended(
-                  heroTag: 'bulkResultsCancel',
-                  onPressed: () => setState(() => _addCancelRequested = true),
-                  backgroundColor: colorScheme.errorContainer,
-                  foregroundColor: colorScheme.onErrorContainer,
-                  icon: const Icon(Icons.stop_rounded),
-                  label: Text(tr('cancel')),
+              ? LiquidGlassFab(
+                  tintBaseColor: colorScheme.errorContainer,
+                  builder: (BuildContext context, bool liquidGlass) =>
+                      FloatingActionButton.extended(
+                        heroTag: 'bulkResultsCancel',
+                        onPressed: () =>
+                            setState(() => _addCancelRequested = true),
+                        backgroundColor: liquidGlass
+                            ? Colors.transparent
+                            : colorScheme.errorContainer,
+                        foregroundColor: colorScheme.onErrorContainer,
+                        elevation: liquidGlass ? 0 : null,
+                        focusElevation: liquidGlass ? 0 : null,
+                        hoverElevation: liquidGlass ? 0 : null,
+                        highlightElevation: liquidGlass ? 0 : null,
+                        icon: const Icon(Icons.stop_rounded),
+                        label: Text(tr('cancel')),
+                      ),
                 )
-              : FloatingActionButton.extended(
-                  heroTag: 'bulkResultsAdd',
-                  onPressed: selectedNewFoundCount == 0
-                      ? null
-                      : () {
-                          final List<BulkFoundApp> selectedToAdd = newFound
-                              .where(
-                                (BulkFoundApp a) => _selectedNewFoundPackages
-                                    .contains(a.info.packageName),
-                              )
-                              .toList();
-                          _addFoundApps(selectedToAdd);
-                        },
-                  icon: const Icon(Icons.save_rounded),
-                  label: Text(
-                    tr('addFoundApps', args: ['$selectedNewFoundCount']),
-                  ),
+              : LiquidGlassFab(
+                  showShadow: selectedNewFoundCount > 0,
+                  builder: (BuildContext context, bool liquidGlass) =>
+                      FloatingActionButton.extended(
+                        heroTag: 'bulkResultsAdd',
+                        backgroundColor: liquidGlass
+                            ? Colors.transparent
+                            : null,
+                        elevation: liquidGlass ? 0 : null,
+                        focusElevation: liquidGlass ? 0 : null,
+                        hoverElevation: liquidGlass ? 0 : null,
+                        highlightElevation: liquidGlass ? 0 : null,
+                        onPressed: selectedNewFoundCount == 0
+                            ? null
+                            : () {
+                                final List<BulkFoundApp> selectedToAdd =
+                                    newFound
+                                        .where(
+                                          (BulkFoundApp a) =>
+                                              _selectedNewFoundPackages
+                                                  .contains(a.info.packageName),
+                                        )
+                                        .toList();
+                                _addFoundApps(selectedToAdd);
+                              },
+                        icon: const Icon(Icons.save_rounded),
+                        label: Text(
+                          tr('addFoundApps', args: ['$selectedNewFoundCount']),
+                        ),
+                      ),
                 ),
         ],
       ),
@@ -1994,16 +2039,14 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
                   ? Text(
                       tr('githubRateLimitWithTokenText'),
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onSecondaryContainer,
-                      ),
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: colorScheme.onSecondaryContainer),
                     )
                   : RichText(
                       textAlign: TextAlign.center,
                       text: TextSpan(
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: colorScheme.onSecondaryContainer,
-                        ),
+                        style: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(color: colorScheme.onSecondaryContainer),
                         children: [
                           TextSpan(text: tr('githubRateLimitWarningText')),
                           TextSpan(
@@ -2034,10 +2077,8 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Text(
         title,
-        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-          color: color,
-          fontWeight: FontWeight.bold,
-        ),
+        style: Theme.of(context).textTheme.labelMedium
+            ?.copyWith(color: color, fontWeight: FontWeight.bold),
       ),
     );
   }
@@ -2067,19 +2108,16 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
             Text(
               value,
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                color: accentColor,
-                fontWeight: FontWeight.bold,
-              ),
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(color: accentColor, fontWeight: FontWeight.bold),
             ),
             Text(
               label,
               textAlign: TextAlign.center,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: resolvedLabelColor),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: resolvedLabelColor),
             ),
           ],
         ),
@@ -2336,6 +2374,9 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
     });
 
     final logsProvider = context.read<LogsProvider>();
+    final bool includePrereleases = context
+        .read<SettingsProvider>()
+        .includePrereleasesByDefault;
     final sourceProvider = SourceProvider();
     final apkMirrorSource = APKMirror();
     final apkPureSource = APKPure();
@@ -2367,11 +2408,12 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
       final String storeName =
           _selectedSources[app.info.packageName] ?? app.bestStore;
       final source = sourceFor(storeName);
-      final settings = getDefaultValuesFromFormItems(
-        source.combinedAppSpecificSettingFormItems,
+      final settings = newAppDefaultSettings(
+        source,
+        includePrereleases: includePrereleases,
       );
-      // Force the known package name so store inference can't substitute a
-      // wrong ID (e.g. APKMirror scraping the wrong package from page HTML).
+      // Force the known package name: it's the one the stores were scanned
+      // for, so a store's own lookup can only cost a request or disagree.
       settings['appId'] = app.info.packageName;
 
       try {
@@ -2462,10 +2504,10 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
     }
 
     if (_step == BulkStep.results && _foundApps.isNotEmpty && !_addingDone) {
-      final bool? discard = await showDialog<bool>(
+      final bool? discard = await showAppDialog<bool>(
         context: dialogContext,
         builder: (BuildContext context) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr('discardUnsavedChangesQuestion')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('bulkScanDiscardResultsBody')),
@@ -2496,10 +2538,10 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
   ) async {
     if (!dialogContext.mounted) return false;
     final bool cancelSearch =
-        await showDialog<bool>(
+        await showAppDialog<bool>(
           context: dialogContext,
           builder: (BuildContext context) {
-            return AlertDialog(
+            return AppAlertDialog(
               title: Text(tr('bulkScanNavigationCancelTitle')),
               contentPadding: appDialogContentPadding,
               content: Text(tr('bulkScanNavigationCancelBody')),
@@ -2557,6 +2599,80 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
       return true;
     }
     return false;
+  }
+
+  @visibleForTesting
+  void setScanningStateForTesting({
+    required Set<String> selectedStores,
+    required String scanStatus,
+    int apkMirrorDone = 0,
+    int apkMirrorTotal = 0,
+    int apkPureDone = 0,
+    int apkPureTotal = 0,
+    int fdroidDone = 0,
+    int fdroidTotal = 0,
+    int izzyOnDroidDone = 0,
+    int izzyOnDroidTotal = 0,
+    int githubDone = 0,
+    int githubTotal = 0,
+  }) {
+    setState(() {
+      _loadingApps = false;
+      _step = BulkStep.scanning;
+      _selectedStores
+        ..clear()
+        ..addAll(selectedStores);
+      _scanStatus = scanStatus;
+      _apkMirrorDone = apkMirrorDone;
+      _apkMirrorTotal = apkMirrorTotal;
+      _apkPureDone = apkPureDone;
+      _apkPureTotal = apkPureTotal;
+      _fdroidDone = fdroidDone;
+      _fdroidTotal = fdroidTotal;
+      _izzyOnDroidDone = izzyOnDroidDone;
+      _izzyOnDroidTotal = izzyOnDroidTotal;
+      _githubDone = githubDone;
+      _githubTotal = githubTotal;
+    });
+  }
+
+  @visibleForTesting
+  void setResultsStateForTesting({
+    required List<BulkFoundApp> foundApps,
+    List<InstalledAppInfo> notFoundApps = const <InstalledAppInfo>[],
+    List<InstalledAppInfo> cancelledApps = const <InstalledAppInfo>[],
+    Set<String>? selectedNewFoundPackages,
+    Map<String, String> selectedSources = const <String, String>{},
+    bool addingApps = false,
+    int addingTotal = 0,
+    int addedCount = 0,
+    String addingStatus = '',
+  }) {
+    setState(() {
+      _loadingApps = false;
+      _step = BulkStep.results;
+      _trackedAtScanTime = <String>{};
+      _foundApps = List<BulkFoundApp>.from(foundApps);
+      _notFoundApps = List<InstalledAppInfo>.from(notFoundApps);
+      _cancelledApps = List<InstalledAppInfo>.from(cancelledApps);
+      _selectedNewFoundPackages
+        ..clear()
+        ..addAll(
+          selectedNewFoundPackages ??
+              foundApps.map((BulkFoundApp item) => item.info.packageName),
+        );
+      _selectedSources
+        ..clear()
+        ..addAll(selectedSources);
+      _addingApps = addingApps;
+      _addingTotal = addingTotal;
+      _addedCount = addedCount;
+      _failedCount = 0;
+      _addingDone = false;
+      _addingStatus = addingStatus;
+      _addedApps = <BulkFoundApp>[];
+      _failedApps = <BulkFoundApp>[];
+    });
   }
 
   String _stepTitle() {

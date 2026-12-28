@@ -8,13 +8,17 @@ import 'package:obtainium/components/generated_form_model.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/folders/app_folder.dart';
 import 'package:obtainium/http/source_request_session.dart';
+import 'package:obtainium/models/progress_bar_state.dart';
 import 'package:obtainium/providers/apps_provider.dart';
+import 'package:obtainium/providers/notifications_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/services/bulk_import_service.dart';
 import 'package:obtainium/services/bulk_scan_cache.dart';
 import 'package:obtainium/services/store_icon_resolver.dart';
+import 'package:obtainium/utils/min_update_age.dart';
+import 'package:obtainium/utils/update_health.dart';
 import 'package:obtainium/version/partial_download_version.dart';
 
 // ── Bounded update-check parallelism (device-tuned) ─────────────────────────
@@ -50,11 +54,20 @@ bool versionCodeModeCannotCompare(App app) {
 
 bool isSkipActiveForCurrentLatest(App app) {
   final skipped = app.additionalSettings['skippedLatestVersion'];
-  return skipped is String &&
+  final bool versionMatches =
+      skipped is String &&
       skipped.isNotEmpty &&
       (skipped == app.latestVersion ||
           compareVersionStrings(skipped, app.latestVersion).relation ==
               VersionRelation.same);
+  if (!versionMatches) return false;
+  if (effectiveTreatNewAssetSameVersionAsUpdate(app.additionalSettings)) {
+    final Object? skippedAsset = app.additionalSettings[skippedLatestAssetKey];
+    if (skippedAsset is String && skippedAsset.isNotEmpty) {
+      return skippedAsset == selectedPreferredAssetIdentity(app);
+    }
+  }
+  return true;
 }
 
 bool appIsUpToDateForFiltering(App app) {
@@ -77,7 +90,8 @@ App normalizeSkippedLatestVersion(App app) {
   }
   return app.copyWith(
     additionalSettings: Map<String, dynamic>.from(app.additionalSettings)
-      ..remove('skippedLatestVersion'),
+      ..remove('skippedLatestVersion')
+      ..remove(skippedLatestAssetKey),
   );
 }
 
@@ -88,6 +102,34 @@ bool appHasActionableUpdate(App app) {
     return false;
   }
   return versionDecisionForApp(app).relation == VersionRelation.older;
+}
+
+/// The device runs a newer build than the source's latest release, and that
+/// release exists: the app page's Downgrade action (#327), which installs it,
+/// or for a track-only app opens its page as Update does. Never an update, so
+/// lists, notifications and background installs, which go by
+/// [appHasActionableUpdate], keep ignoring it.
+bool appOffersDowngrade(App app) =>
+    app.installedVersion != null &&
+    app.latestVersion.isNotEmpty &&
+    // Also reads as newer on device, but there is no release to go to.
+    !appHasNoMatchingRelease(app) &&
+    versionDecisionForApp(app).relation == VersionRelation.newer;
+
+/// Records a by-hand downgrade of a track-only app whose package ObtainX can't
+/// read, so its installed version is the user's own mark. Unlike a plain
+/// [acknowledgeSourceRelease], which keeps a standard-detection app's installed
+/// version, the mark moves down to the source's release.
+App markTrackOnlyDowngraded(App app) {
+  final App acknowledged = acknowledgeSourceRelease(app);
+  return acknowledged.copyWith(
+    installedVersion: app.latestVersion,
+    additionalSettings:
+        Map<String, dynamic>.from(acknowledged.additionalSettings)
+          ..[trackOnlyUserMarkedInstalledKey] = true
+          ..['trackOnlyUndeterminedInstalledVersion'] = false
+          ..remove(installStatusResetKey),
+  );
 }
 
 bool versionOrderUncertainUpdate(App app) {
@@ -117,6 +159,52 @@ bool installedVersionIsNewerOrEqual(String? installed, String latest) {
   return decision.relation == VersionRelation.same ||
       decision.relation == VersionRelation.newer;
 }
+
+/// Stamps when [newApp]'s latest version changed (upstream #3407). With the
+/// per-app `detectionDateAsReleaseDate` option on (#3453), that time also
+/// stands in for the release date when the source gives none (direct APK
+/// links, most HTML pages).
+///
+/// Runs after min-age suppression: a dateless release stamped first would
+/// read as brand new, be held back, and be stamped again on every check.
+App recordLatestVersionChange(App currentApp, App newApp, {DateTime? now}) {
+  // An app added without a check (D10) carries a placeholder version, which
+  // was never seen at the source: its first real check is a first
+  // observation, so it doesn't date the release it finds.
+  final bool assetChangedWithOption =
+      effectiveTreatNewAssetSameVersionAsUpdate(newApp.additionalSettings) &&
+      !samePreferredAssetAs(currentApp, newApp) &&
+      !hasOnlyPlaceholderApks(currentApp);
+  final bool versionChanged =
+      (newApp.latestVersion != currentApp.latestVersion &&
+          !hasOnlyPlaceholderApks(currentApp)) ||
+      assetChangedWithOption;
+  final bool firstObservation = currentApp.latestVersionChangedAt == null;
+  final DateTime? changedAt = versionChanged || firstObservation
+      ? (now ?? DateTime.now())
+      : currentApp.latestVersionChangedAt;
+  final bool useDetectionDate =
+      newApp.releaseDate == null &&
+      newApp.settings.getBool('detectionDateAsReleaseDate') &&
+      (versionChanged || currentApp.releaseDate != null);
+  return newApp.copyWith(
+    latestVersionChangedAt: changedAt,
+    releaseDate: useDetectionDate ? changedAt : newApp.releaseDate,
+  );
+}
+
+/// The `preferredApkIndex` a fetched update is saved with.
+///
+/// The fetched one, which the source resolved from the index the request
+/// started with (and #3473 may have moved to the ABI match), unless the user
+/// picked another APK while the request ran: then theirs wins while it still
+/// exists. Keeping the live index regardless (as before D12) undid #3473 on
+/// every check.
+int _mergedPreferredApkIndex(App requestedApp, App liveApp, App fetchedApp) =>
+    liveApp.preferredApkIndex != requestedApp.preferredApkIndex &&
+        liveApp.preferredApkIndex < fetchedApp.apkUrls.length
+    ? liveApp.preferredApkIndex
+    : fetchedApp.preferredApkIndex;
 
 /// Track-only open URL: RSS release page when [App.changeLog] is http(s), else
 /// [App.url].
@@ -166,7 +254,9 @@ List<String> appIdsForManualRefresh({
         if (showFolderedAppsOnMainPage) {
           return true;
         }
-        return folderIdsForApp(app).where(existingFolderIds.contains).isEmpty;
+        // Same rule the Home list uses, so an app opted back onto Home is
+        // refreshed even though it also lives in a folder.
+        return appShowsOnMainPage(app, existingFolderIds);
       })
       .map((App app) => app.listingKey)
       .toList();
@@ -187,17 +277,27 @@ App? mergeFetchedUpdateWithLiveState({
       liveApp.overrideSource != requestedApp.overrideSource) {
     return null;
   }
-  final int preferredApkIndex =
-      liveApp.preferredApkIndex < fetchedApp.apkUrls.length
-      ? liveApp.preferredApkIndex
-      : fetchedApp.preferredApkIndex;
+  final int preferredApkIndex = _mergedPreferredApkIndex(
+    requestedApp,
+    liveApp,
+    fetchedApp,
+  );
   final bool malwareScanStillMatchesRelease =
-      liveApp.latestVersion == fetchedApp.latestVersion;
+      liveApp.latestVersion == fetchedApp.latestVersion &&
+      samePreferredAssetAs(liveApp, fetchedApp);
   final settings = Map<String, dynamic>.from(liveApp.additionalSettings)
-    ..remove(sourceVersionCodesKey);
+    ..remove(sourceVersionCodesKey)
+    ..remove(sourceAssetMetadataKey)
+    // This answer found a release.
+    ..remove(noMatchingReleaseKey);
+  clearNeedsAttentionCode(settings, needsAttentionVersionFilter);
   if (fetchedApp.additionalSettings[sourceVersionCodesKey] != null) {
     settings[sourceVersionCodesKey] =
         fetchedApp.additionalSettings[sourceVersionCodesKey];
+  }
+  if (fetchedApp.additionalSettings[sourceAssetMetadataKey] != null) {
+    settings[sourceAssetMetadataKey] =
+        fetchedApp.additionalSettings[sourceAssetMetadataKey];
   }
   settings.remove(sourceBuildComparisonKey);
   if (fetchedApp.additionalSettings[sourceBuildComparisonKey] != null) {
@@ -213,6 +313,13 @@ App? mergeFetchedUpdateWithLiveState({
   if (fetchedApp.additionalSettings[partialDownloadFingerprintKey] != null) {
     settings[partialDownloadFingerprintKey] =
         fetchedApp.additionalSettings[partialDownloadFingerprintKey];
+  }
+  // GitHub's 7-day throttle on the archived check (D8): source-owned, so it
+  // comes from the fetch or the check repeats every time.
+  settings.remove(repoArchivedCheckedAtKey);
+  if (fetchedApp.additionalSettings[repoArchivedCheckedAtKey] != null) {
+    settings[repoArchivedCheckedAtKey] =
+        fetchedApp.additionalSettings[repoArchivedCheckedAtKey];
   }
   return normalizeSelectedSourceVersion(
     liveApp.copyWith(
@@ -245,6 +352,13 @@ App? mergeFetchedUpdateWithLiveState({
       latestMalwareScanReportUrl: malwareScanStillMatchesRelease
           ? liveApp.latestMalwareScanReportUrl
           : null,
+      // Update health's source-owned fields (D8). `updateHealthEnabled` and
+      // `updateHealthDismissedVersion` are the user's (Ignore on the Update
+      // health page), so they stay as the live row has them.
+      latestVersionChangedAt: fetchedApp.latestVersionChangedAt,
+      consecutiveFailedChecks: fetchedApp.consecutiveFailedChecks,
+      isArchived: fetchedApp.isArchived,
+      newerReleasesFilteredOut: fetchedApp.newerReleasesFilteredOut,
     ),
   );
 }
@@ -381,6 +495,8 @@ App prepareAppForTrackedSourceSwap({
     partialDownloadFingerprintKey,
     'skippedLatestVersion',
     unreconciledVersionComparisonKey,
+    // Describes the previous store's repository, as isArchived does.
+    repoArchivedCheckedAtKey,
     ...storeShapedAppSettingKeys,
   ]) {
     settings.remove(metadataKey);
@@ -445,6 +561,9 @@ App prepareAppForTrackedSourceSwap({
     latestMalwareScanStatus: null,
     latestMalwareScanDetail: null,
     latestMalwareScanReportUrl: null,
+    // Describes the previous store's project; getApp only overwrites it when
+    // the destination reports it.
+    isArchived: null,
     additionalSettings: settings,
   );
 }
@@ -464,13 +583,17 @@ App? mergeTrackedSourceSwap({
       liveApp.overrideSource != originalOverrideSource) {
     return null;
   }
-  final int preferredApkIndex =
-      liveApp.preferredApkIndex < fetchedApp.apkUrls.length
-      ? liveApp.preferredApkIndex
-      : fetchedApp.preferredApkIndex;
-  final Map<String, dynamic> settings = Map<String, dynamic>.from(
-    requestedApp.additionalSettings,
-  )..remove(sourceVersionCodesKey);
+  final int preferredApkIndex = _mergedPreferredApkIndex(
+    requestedApp,
+    liveApp,
+    fetchedApp,
+  );
+  final Map<String, dynamic> settings =
+      Map<String, dynamic>.from(requestedApp.additionalSettings)
+        ..remove(sourceVersionCodesKey)
+        // The new source found a release.
+        ..remove(noMatchingReleaseKey);
+  clearNeedsAttentionCode(settings, needsAttentionVersionFilter);
   if (fetchedApp.additionalSettings[sourceVersionCodesKey] != null) {
     settings[sourceVersionCodesKey] =
         fetchedApp.additionalSettings[sourceVersionCodesKey];
@@ -489,6 +612,13 @@ App? mergeTrackedSourceSwap({
   if (fetchedApp.additionalSettings[partialDownloadFingerprintKey] != null) {
     settings[partialDownloadFingerprintKey] =
         fetchedApp.additionalSettings[partialDownloadFingerprintKey];
+  }
+  // GitHub's 7-day throttle on the archived check (D8): source-owned, so it
+  // comes from the fetch or the check repeats every time.
+  settings.remove(repoArchivedCheckedAtKey);
+  if (fetchedApp.additionalSettings[repoArchivedCheckedAtKey] != null) {
+    settings[repoArchivedCheckedAtKey] =
+        fetchedApp.additionalSettings[repoArchivedCheckedAtKey];
   }
   return normalizeSelectedSourceVersion(
     liveApp.copyWith(
@@ -517,11 +647,162 @@ App? mergeTrackedSourceSwap({
       latestMalwareScanStatus: null,
       latestMalwareScanDetail: null,
       latestMalwareScanReportUrl: null,
+      // As in [mergeFetchedUpdateWithLiveState]: the source-owned update
+      // health fields from the fetch, the user's Ignore choices from the live
+      // row.
+      latestVersionChangedAt: fetchedApp.latestVersionChangedAt,
+      consecutiveFailedChecks: fetchedApp.consecutiveFailedChecks,
+      isArchived: fetchedApp.isArchived,
+      newerReleasesFilteredOut: fetchedApp.newerReleasesFilteredOut,
     ),
   );
 }
 
 typedef _FetchedAppUpdate = ({App requestedApp, App fetchedApp});
+
+/// Whether [error] means the source was reached and answered, just with
+/// nothing usable: no release, APK or version matching the app's settings.
+///
+/// That still counts as a check, so it moves the app's check time. A network
+/// failure, rate limit or anything unclassified doesn't: the source was never
+/// heard from, and leaving the time alone keeps the app first in line for the
+/// next check.
+bool sourceAnsweredWithoutUpdate(Object error) =>
+    error is NoReleasesError || error is NoAPKError || error is NoVersionError;
+
+/// Whether a check failure is one a quick retry won't fix (v1.6.17 sync D10,
+/// converging upstream #3187): a broken source or a rejected request, as
+/// opposed to a network problem, a timeout, a rate limit or a server error.
+///
+/// A persistent failure still moves the app's check time, so a source that
+/// always fails isn't re-asked on every 15-minute background wake, which also
+/// keeps the cheap wake-up skip working. A transient one doesn't, keeping the
+/// app first in line, and answers are left to [sourceAnsweredWithoutUpdate].
+bool checkFailureIsPersistent(Object error) {
+  if (sourceAnsweredWithoutUpdate(error)) return false;
+  // Most sources wrap a network exception in an unexpected ObtainiumError
+  // (rethrowOrWrapError); judge the exception itself.
+  final Object? cause = error is ObtainiumError ? error.cause : null;
+  if (cause != null && !checkFailureIsPersistent(cause)) return false;
+  if (isTransientNetworkError(error) ||
+      error is RateLimitError ||
+      error is RepositoryRenamedError) {
+    return false;
+  }
+  if (error is ObtainiumError && error.code == 'HTTP_ERROR') {
+    final Object? statusCode = error.data['statusCode'];
+    return !(statusCode is int &&
+        (statusCode >= 500 || statusCode == 408 || statusCode == 429));
+  }
+  return true;
+}
+
+/// [app] as saved after its source answered with [error] (one that
+/// [sourceAnsweredWithoutUpdate] accepts) at [checkedAt].
+///
+/// The answer counts as a failed check for update health (D8) unless
+/// [countFailedCheck] is false: a background retry re-asks within the run
+/// whose failure was already counted.
+App appAfterAnswerWithoutUpdate(
+  App app,
+  Object error,
+  DateTime checkedAt, {
+  bool countFailedCheck = true,
+}) {
+  // A release exists and only its version couldn't be read, so keep what is
+  // known instead of claiming the source has nothing.
+  final App updated = error is NoVersionError
+      ? app.copyWith(lastUpdateCheck: checkedAt)
+      : appWithNoMatchingRelease(app, checkedAt);
+  final Map<String, dynamic> settings = Map<String, dynamic>.from(
+    updated.additionalSettings,
+  );
+  if (checkErrorNeedsAttention(app, error)) {
+    setNeedsAttention(
+      settings,
+      needsAttentionVersionFilter,
+      detail: releaseFilterFingerprint(app),
+    );
+  } else {
+    clearNeedsAttentionCode(settings, needsAttentionVersionFilter);
+  }
+  return updated.copyWith(
+    additionalSettings: settings,
+    consecutiveFailedChecks: countFailedCheck && shouldCountFailedCheck(error)
+        ? app.consecutiveFailedChecks + 1
+        : app.consecutiveFailedChecks,
+  );
+}
+
+/// How long Android 12+ holds back a new foreground service's notification.
+/// A short check ends inside it and never shows one, so progress waits as well.
+const Duration _foregroundServiceNotificationDelay = Duration(seconds: 10);
+
+/// Spacing between progress updates to the foreground check's notification;
+/// Android drops notification updates an app posts much faster than this.
+const Duration _foregroundCheckProgressInterval = Duration(seconds: 1);
+
+/// Runs [check] while UpdateCheckForegroundService keeps the process alive,
+/// and shows its progress in that service's notification once the check has
+/// run long enough to show one.
+///
+/// [check] gets the progress callback for [AppsProviderUpdates.checkUpdates],
+/// or null when Android refused the service; the check then runs as it did
+/// before the service existed. [elapsed] stands in for the real clock in tests.
+///
+/// The notification's progress posts carry a Stop action (v1.7.5 sync U1,
+/// upstream #698), which reaches [AppsProvider.cancelUpdateCheck] through the
+/// notifications channel. Tapping it switches the notification to "stopping"
+/// natively; [isCancelled] then holds back this check's remaining progress, so
+/// its last counts don't bring the Stop back while the in-flight apps finish.
+Future<T> runUpdateCheckKeptAlive<T>(
+  Future<T> Function(void Function(int completed, int total)? onProgress)
+  check, {
+  Duration Function()? elapsed,
+  bool Function()? isCancelled,
+}) async {
+  // The background check's notification channel, so a user who silenced
+  // that channel isn't shown this one either.
+  final ObtainiumNotification channel = CheckingUpdatesNotification('');
+  final bool keptAlive = await NativeFeatures.startUpdateCheckForegroundService(
+    title: channel.title,
+    channelCode: channel.channelCode,
+    channelName: channel.channelName,
+    channelDescription: channel.channelDescription,
+  );
+  final Stopwatch running = Stopwatch()..start();
+  final Duration Function() sinceStart = elapsed ?? () => running.elapsed;
+  Duration? lastPosted;
+  void postProgress(int completed, int total) {
+    if (isCancelled?.call() ?? false) return;
+    final Duration now = sinceStart();
+    if (now < _foregroundServiceNotificationDelay) return;
+    // The last count always goes through, so the notification doesn't sit
+    // at e.g. 47/50 while the results are saved.
+    if (completed < total &&
+        lastPosted != null &&
+        now - lastPosted! < _foregroundCheckProgressInterval) {
+      return;
+    }
+    lastPosted = now;
+    // Unawaited, but sent on the same channel as the stop below, so it can't
+    // land after it.
+    unawaited(
+      NativeFeatures.showUpdateCheckProgress(
+        completed: completed,
+        total: total,
+      ),
+    );
+  }
+
+  try {
+    return await check(keptAlive ? postProgress : null);
+  } finally {
+    if (keptAlive) {
+      await NativeFeatures.stopUpdateCheckForegroundService();
+    }
+  }
+}
 
 /// Update checking and pending-update bookkeeping for [AppsProvider].
 extension AppsProviderUpdates on AppsProvider {
@@ -548,12 +829,58 @@ extension AppsProviderUpdates on AppsProvider {
       currentApp.additionalSettings,
       currentApp: currentApp,
     );
+    if (await _minAgeHoldsReleaseBack(currentApp, fetchedApp)) {
+      // Hold the update back until the release reaches the minimum update age
+      // (supply-chain delay, upstream #3004/#3303). Before the size probe, so
+      // a held-back release costs no extra request.
+      fetchedApp = applyMinAgeSuppression(currentApp, fetchedApp);
+    }
+    // After the suppression (see [recordLatestVersionChange]). A successful
+    // check ends a run of failed ones (D8).
+    fetchedApp = recordLatestVersionChange(
+      currentApp,
+      fetchedApp.copyWith(consecutiveFailedChecks: 0),
+    );
     fetchedApp = await _fillDownloadSizeIfUpdatePending(
       source,
       currentApp,
       fetchedApp,
     );
     return (requestedApp: currentApp, fetchedApp: fetchedApp);
+  }
+
+  /// Whether the app's minimum update age holds [fetchedApp]'s release back:
+  /// it is younger than that age, or the sources' lookback (the newest release
+  /// old enough) went below the installed version, which the Downgrade action
+  /// would then offer until the newer release ages. Never when nothing new was
+  /// fetched, or when the app has no matching release now: there is no current
+  /// release to fall back to.
+  Future<bool> _minAgeHoldsReleaseBack(App currentApp, App fetchedApp) async {
+    final bool sameVersionAssetRebuild =
+        fetchedApp.latestVersion == currentApp.latestVersion &&
+        effectiveTreatNewAssetSameVersionAsUpdate(
+          currentApp.additionalSettings,
+        ) &&
+        !samePreferredAssetAs(currentApp, fetchedApp) &&
+        versionDecisionForApp(fetchedApp).reason == 'rebuiltAsset';
+    if (fetchedApp.latestVersion == currentApp.latestVersion &&
+        !sameVersionAssetRebuild) {
+      return false;
+    }
+    if (appHasNoMatchingRelease(currentApp)) return false;
+    final int minAgeDays = await effectiveMinUpdateAgeDays(
+      currentApp.additionalSettings,
+      settingsProvider: settingsProvider,
+    );
+    if (minAgeDays <= 0) return false;
+    final DateTime? candidateReleaseDate = sameVersionAssetRebuild
+        ? (DateTime.tryParse(selectedSourceAssetUploadedAt(fetchedApp) ?? '') ??
+              fetchedApp.releaseDate)
+        : fetchedApp.releaseDate;
+    if (isReleaseTooYoung(candidateReleaseDate, minAgeDays)) return true;
+    return versionDecisionForApp(fetchedApp).relation ==
+            VersionRelation.newer &&
+        versionDecisionForApp(currentApp).relation != VersionRelation.newer;
   }
 
   /// For sources that don't publish an APK size in their metadata (GitLab,
@@ -585,32 +912,39 @@ extension AppsProviderUpdates on AppsProvider {
             fetchedApp.preferredApkIndex < fetchedApp.apkUrls.length)
         ? fetchedApp.preferredApkIndex
         : 0;
-    final String url = fetchedApp.apkUrls[idx].value;
-    if (url.isEmpty) return fetchedApp;
+    // A split set (base plus splits from separate URLs, upstream #3298) is
+    // the sum of its parts; one part of unknown size leaves the total unknown.
+    final List<String> urls = splitMultiApkUrl(fetchedApp.apkUrls[idx].value);
+    if (urls.isEmpty) return fetchedApp;
     try {
-      // Resolve the real download URL first: sources like GitLab and Uptodown
-      // rewrite the asset URL in assetUrlPrefetchModifier, so probing the
-      // unresolved URL returns a wrong or missing Content-Length. The install
-      // path already resolves before downloading; do the same here. (#3104)
-      final String resolvedUrl = await source.assetUrlPrefetchModifier(
-        url,
-        currentApp.url,
-        currentApp.additionalSettings,
-      );
-      if (resolvedUrl.isEmpty) return fetchedApp;
-      final Map<String, String>? headers = await source.getRequestHeaders(
-        currentApp.additionalSettings,
-        resolvedUrl,
-        forAPKDownload: true,
-      );
-      final int? size = await getDownloadSize(
-        resolvedUrl,
-        headers: headers,
-        allowInsecure: currentApp.settings.getBool('allowInsecure'),
-      );
-      if (size != null && size > 0) {
-        return fetchedApp.copyWith(apkSizeBytes: size);
+      int totalSize = 0;
+      for (final String url in urls) {
+        // Resolve the real download URL first: sources like GitLab and Uptodown
+        // rewrite the asset URL in assetUrlPrefetchModifier, so probing the
+        // unresolved URL returns a wrong or missing Content-Length. The install
+        // path already resolves before downloading; do the same here. (#3104)
+        final String resolvedUrl = await source.assetUrlPrefetchModifier(
+          url,
+          currentApp.url,
+          currentApp.additionalSettings,
+        );
+        if (resolvedUrl.isEmpty) return fetchedApp;
+        final Map<String, String>? headers = await source.getRequestHeaders(
+          currentApp.additionalSettings,
+          resolvedUrl,
+          forAPKDownload: true,
+        );
+        final int? size = await getDownloadSize(
+          resolvedUrl,
+          headers: headers,
+          allowInsecure: currentApp.settings.getBool('allowInsecure'),
+          allowInsecureRedirects: source.allowInsecureRedirects,
+          certificatePinning: settingsProvider.enableCertificatePinning,
+        );
+        if (size == null || size <= 0) return fetchedApp;
+        totalSize += size;
       }
+      return fetchedApp.copyWith(apkSizeBytes: totalSize);
     } catch (_) {
       // Best-effort: leave the size unknown on any failure.
     }
@@ -636,7 +970,20 @@ extension AppsProviderUpdates on AppsProvider {
   }
 
   Future<App?> _checkUpdateInSession(String appId) async {
-    final _FetchedAppUpdate? update = await _fetchUpdateSnapshot(appId);
+    final _FetchedAppUpdate? update;
+    try {
+      update = await _fetchUpdateSnapshot(appId);
+    } catch (error) {
+      if (sourceAnsweredWithoutUpdate(error)) {
+        final App? app = apps[appId]?.app;
+        if (app != null) {
+          await saveApps([
+            appAfterAnswerWithoutUpdate(app, error, DateTime.now()),
+          ], updateInstalledInfo: false);
+        }
+      }
+      rethrow;
+    }
     if (update == null) return null;
     final App? mergedApp = mergeFetchedUpdateWithLiveState(
       requestedApp: update.requestedApp,
@@ -733,6 +1080,10 @@ extension AppsProviderUpdates on AppsProvider {
       requestedApp.additionalSettings,
       currentApp: requestedApp,
     );
+    fetchedApp = recordLatestVersionChange(
+      requestedApp,
+      fetchedApp.copyWith(consecutiveFailedChecks: 0),
+    );
     fetchedApp = await _fillDownloadSizeIfUpdatePending(
       destinationSource,
       requestedApp,
@@ -762,17 +1113,31 @@ extension AppsProviderUpdates on AppsProvider {
     bool onlyCheckInstalledOrTrackOnlyApps = false,
     bool forceAll = false,
   }) {
-    final minAge = DateTime.now().subtract(
+    final DateTime now = DateTime.now();
+    final minAge = now.subtract(
       Duration(minutes: settingsProvider.updateInterval),
     );
+    final Map<String, BgRateLimitBackoff> rateLimitBackoff = forceAll
+        ? const <String, BgRateLimitBackoff>{}
+        : settingsProvider.bgRateLimitBackoff;
     final List<String> appIds = apps.values
         .where((app) => !app.app.settings.getBool('onDemandOnly'))
+        // Paused until the user resolves the rename (see
+        // [_fetchUpdateSnapshot]): a check would skip it, and its old
+        // lastUpdateCheck would keep it "due" on every wake-up.
+        .where((app) => !app.app.hasPendingRepoRename)
         .where(
           (app) =>
               forceAll ||
               app.app.lastUpdateCheck == null ||
               app.app.lastUpdateCheck!.isBefore(minAge),
         )
+        .where((app) {
+          if (forceAll) return true;
+          final BgRateLimitBackoff? backoff =
+              rateLimitBackoff[app.app.listingKey];
+          return backoff == null || !backoff.until.isAfter(now);
+        })
         .where((app) {
           if (!onlyCheckInstalledOrTrackOnlyApps) {
             return true;
@@ -804,19 +1169,37 @@ extension AppsProviderUpdates on AppsProvider {
     final int intervalMinutes = settingsProvider.updateInterval;
     if (intervalMinutes <= 0) return null;
     final Duration interval = Duration(minutes: intervalMinutes);
+    final DateTime now = DateTime.now();
+    final Map<String, BgRateLimitBackoff> rateLimitBackoff =
+        settingsProvider.bgRateLimitBackoff;
     DateTime? earliest;
     for (final listing in apps.values) {
       final App app = listing.app;
       if (app.settings.getBool('onDemandOnly')) continue;
+      // Checks skip it until the rename is resolved, so its past due time
+      // would make every wake-up load in full (#317).
+      if (app.hasPendingRepoRename) continue;
       if (settingsProvider.onlyCheckInstalledOrTrackOnlyApps &&
           app.installedVersion == null &&
           !app.settings.getBool('trackOnly')) {
         continue;
       }
+      final BgRateLimitBackoff? backoff = rateLimitBackoff[app.listingKey];
+      final DateTime? backoffUntil =
+          backoff != null && backoff.until.isAfter(now) ? backoff.until : null;
       final DateTime? checked = app.lastUpdateCheck;
-      // Never checked means due now, which leaves nothing to wait for.
-      if (checked == null) return null;
-      final DateTime due = checked.add(interval);
+      // Never checked means due now unless currently waiting out a rate limit.
+      if (checked == null) {
+        if (backoffUntil == null) return null;
+        if (earliest == null || backoffUntil.isBefore(earliest)) {
+          earliest = backoffUntil;
+        }
+        continue;
+      }
+      DateTime due = checked.add(interval);
+      if (backoffUntil != null && backoffUntil.isAfter(due)) {
+        due = backoffUntil;
+      }
       if (earliest == null || due.isBefore(earliest)) earliest = due;
     }
     return earliest;
@@ -830,11 +1213,19 @@ extension AppsProviderUpdates on AppsProvider {
   /// change the string without putting the device behind. Callers that surface
   /// this to the user (notifications) or act on it (background install) must
   /// filter with [appUpdateIsUserVisible] so they agree with the app list.
+  ///
+  /// [retriedIds] are checked again by a background retry after failing
+  /// earlier in the same background run, so a failure of theirs isn't
+  /// counted toward update health's failed checks a second time.
+  ///
+  /// [onProgress] gets the checked and total app counts, at most every 250 ms.
   Future<List<App>> checkUpdates({
     bool throwErrorsForRetry = false,
     List<String>? specificIds,
     bool forceAll = false,
     SettingsProvider? sp,
+    Set<String> retriedIds = const {},
+    void Function(int completed, int total)? onProgress,
   }) {
     return SourceRequestSession.run(
       () => _checkUpdatesInSession(
@@ -842,8 +1233,44 @@ extension AppsProviderUpdates on AppsProvider {
         specificIds: specificIds,
         forceAll: forceAll,
         sp: sp,
+        retriedIds: retriedIds,
+        onProgress: onProgress,
       ),
     );
+  }
+
+  /// [checkUpdates] for a check the user started on screen (pull-to-refresh,
+  /// check on start, obtainium://refresh). A foreground service keeps the
+  /// process running so the check finishes if the user leaves the app (#360);
+  /// see [runUpdateCheckKeptAlive].
+  ///
+  /// Background checks don't use this: they already run as WorkManager work
+  /// or under the useFGService foreground task.
+  Future<List<App>> checkUpdatesInForeground({
+    List<String>? specificIds,
+    bool forceAll = false,
+  }) async {
+    if (!refreshProgress.isActive) {
+      refreshProgress = const ProgressStarting();
+    }
+    try {
+      return await runUpdateCheckKeptAlive(
+        (void Function(int completed, int total)? onProgress) => checkUpdates(
+          specificIds: specificIds,
+          forceAll: forceAll,
+          onProgress: onProgress,
+        ),
+        // Batches never overlap, so while this one reports progress the token
+        // is its own (see [_checkUpdatesInSession]).
+        isCancelled: () => updateCheckCancellation?.isCancelled ?? false,
+      );
+    } catch (_) {
+      // A failure before the batch started leaves no batch to finish it.
+      if (updateCheckCompleter == null && refreshProgress is ProgressStarting) {
+        refreshProgress = const ProgressFinished();
+      }
+      rethrow;
+    }
   }
 
   Future<List<App>> _checkUpdatesInSession({
@@ -851,23 +1278,36 @@ extension AppsProviderUpdates on AppsProvider {
     List<String>? specificIds,
     bool forceAll = false,
     SettingsProvider? sp,
+    Set<String> retriedIds = const {},
+    void Function(int completed, int total)? onProgress,
   }) async {
     final SettingsProvider settingsProvider = sp ?? this.settingsProvider;
-    if (updateCheckCompleter != null) {
-      return updateCheckCompleter!.future;
+    // A check already running may cover a different scope than this caller
+    // asked for (a folder or on-demand refresh during the startup or background
+    // check), so wait for it to finish and then run this one, instead of
+    // returning the other check's result (upstream 5bd8be8a).
+    while (updateCheckCompleter != null) {
+      final Completer<List<App>> runningCheck = updateCheckCompleter!;
+      await runningCheck.future.catchError((_) => <App>[]);
     }
     final completer = updateCheckCompleter = Completer<List<App>>();
+    // This batch's own token (upstream #698): a Stop cancels only the check
+    // running now, and one queued behind it then starts with a fresh token.
+    final CancellationToken cancellation = updateCheckCancellation =
+        CancellationToken();
     var completed = 0;
     var total = 0;
     DateTime lastProgressNotification = DateTime.fromMillisecondsSinceEpoch(0);
-    refreshProgress = 0.0;
+    updateCheckBatch++;
+    refreshProgress = const ProgressStarting();
     void reportProgress({bool force = false}) {
       final DateTime now = DateTime.now();
       if (force ||
           now.difference(lastProgressNotification) >=
               const Duration(milliseconds: 250)) {
         lastProgressNotification = now;
-        refreshProgress = total > 0 ? completed / total : 0.0;
+        refreshProgress = ProgressRunning(completed: completed, total: total);
+        onProgress?.call(completed, total);
       }
     }
 
@@ -903,7 +1343,20 @@ extension AppsProviderUpdates on AppsProvider {
         );
       }
       total = appIds.length;
+      refreshProgress = ProgressRunning(completed: 0, total: total);
       final List<_FetchedAppUpdate> pendingResults = [];
+      // Checked, but the source had nothing usable (see
+      // sourceAnsweredWithoutUpdate), keyed to that answer. Saved with the
+      // next flush, the same as a found release.
+      final Map<String, Object> pendingAnswered = {};
+      // Failed in a way a retry won't fix (see checkFailureIsPersistent), keyed
+      // to that failure: only their check time and failed-check count are
+      // saved, with the next flush.
+      final Map<String, Object> pendingPersistentFailures = {};
+      // Update health counts only the failures a retry won't fix (D8), and
+      // only in these save paths: D10 leaves transient failures unsaved.
+      bool countsAsFailedCheck(String appId, Object error) =>
+          !retriedIds.contains(appId) && shouldCountFailedCheck(error);
       DateTime lastSaveTime = DateTime.now();
       bool saveInProgress = false;
       const Duration saveInterval = Duration(seconds: 3);
@@ -922,7 +1375,7 @@ extension AppsProviderUpdates on AppsProvider {
           // Concurrent TLS handshakes to the same host can fail on certain
           // devices or networks. Keep retries inside the bounded worker so
           // they cannot bypass the device-tuned concurrency limit.
-          const int maxRetries = 5;
+          const int maxRetries = 2;
           final Random random = Random();
           for (int attempt = 0; attempt < maxRetries; attempt++) {
             await Future.delayed(
@@ -939,15 +1392,57 @@ extension AppsProviderUpdates on AppsProvider {
       }
 
       Future<void> flushFetchedResults({bool force = false}) async {
-        if (saveInProgress || pendingResults.isEmpty) return;
+        if (saveInProgress ||
+            (pendingResults.isEmpty &&
+                pendingAnswered.isEmpty &&
+                pendingPersistentFailures.isEmpty)) {
+          return;
+        }
         final DateTime now = DateTime.now();
         if (!force && now.difference(lastSaveTime) < saveInterval) return;
 
         saveInProgress = true;
         final List<_FetchedAppUpdate> batch = List.from(pendingResults);
         pendingResults.clear();
+        final Map<String, Object> answered = Map.from(pendingAnswered);
+        pendingAnswered.clear();
+        final Map<String, Object> failed = Map.from(pendingPersistentFailures);
+        pendingPersistentFailures.clear();
         try {
+          final List<App> failedCheckTimes = [
+            for (final MapEntry<String, Object> failure in failed.entries)
+              if (apps[failure.key]?.app case final App liveApp)
+                liveApp.copyWith(
+                  lastUpdateCheck: now,
+                  consecutiveFailedChecks:
+                      countsAsFailedCheck(failure.key, failure.value)
+                      ? liveApp.consecutiveFailedChecks + 1
+                      : liveApp.consecutiveFailedChecks,
+                ),
+          ];
+          if (failedCheckTimes.isNotEmpty) {
+            // Only the check time and the failure count move; nothing about
+            // the install changed.
+            await saveApps(
+              failedCheckTimes,
+              attemptToCorrectInstallStatus: false,
+              updateInstalledInfo: false,
+            );
+          }
           final List<App> fetched = [];
+          answered.forEach((String appId, Object error) {
+            final App? liveApp = apps[appId]?.app;
+            if (liveApp != null) {
+              fetched.add(
+                appAfterAnswerWithoutUpdate(
+                  liveApp,
+                  error,
+                  now,
+                  countFailedCheck: !retriedIds.contains(appId),
+                ),
+              );
+            }
+          });
           for (final _FetchedAppUpdate result in batch) {
             final App? mergedApp = mergeFetchedUpdateWithLiveState(
               requestedApp: result.requestedApp,
@@ -975,7 +1470,9 @@ extension AppsProviderUpdates on AppsProvider {
       }
 
       Future<void> runWorker() async {
-        while (nextIndex < total) {
+        // After a Stop the apps already being fetched finish and are saved;
+        // the rest keep their lastUpdateCheck, so the next check takes them.
+        while (nextIndex < total && !cancellation.isCancelled) {
           final String appId = appIds[nextIndex++];
           try {
             final _FetchedAppUpdate? update =
@@ -994,6 +1491,11 @@ extension AppsProviderUpdates on AppsProvider {
               await updatePendingRepoRename(appId, e.newUrl);
             } else {
               errors.add(appId, e, appName: apps[appId]?.name);
+              if (sourceAnsweredWithoutUpdate(e)) {
+                pendingAnswered[appId] = e;
+              } else if (checkFailureIsPersistent(e)) {
+                pendingPersistentFailures[appId] = e;
+              }
             }
           } finally {
             completed++;
@@ -1020,8 +1522,11 @@ extension AppsProviderUpdates on AppsProvider {
       rethrow;
     } finally {
       updateCheckCompleter = null;
+      // A Stop that lands after this (a late tap on a notification that is
+      // going away) has nothing to cancel; a queued check sets its own token.
+      updateCheckCancellation = null;
       finishPendingAutoExport();
-      refreshProgress = null;
+      refreshProgress = const ProgressFinished();
     }
   }
 
@@ -1063,6 +1568,34 @@ extension AppsProviderUpdates on AppsProvider {
       }
     }
     return updateAppIds;
+  }
+
+  /// After a successful foreground check, cancels the background task's
+  /// update notifications that nothing pending is left for (upstream #3415):
+  /// tapping one opened ObtainX to an app already up to date. ObtainX posts
+  /// installable and track-only updates separately, so each is judged by its
+  /// own apps. The pending set matches what the background task notifies:
+  /// installed apps, uncertain version order included, on-demand-only apps
+  /// excluded.
+  Future<void> clearStaleUpdateNotifications(
+    NotificationsProvider notificationsProvider,
+  ) async {
+    final List<String> pending = findExistingUpdates(
+      installedOnly: true,
+      excludeOnDemandOnly: true,
+      includeVersionOrderUncertain: true,
+    );
+    bool isTrackOnly(String listingKey) =>
+        apps[listingKey]?.app.settings.getBool('trackOnly') ?? false;
+    await clearStaleUpdateNotification(
+      notificationsProvider,
+      pending.where((String key) => !isTrackOnly(key)).toList(),
+    );
+    await clearStaleUpdateNotification(
+      notificationsProvider,
+      pending.where(isTrackOnly).toList(),
+      id: trackOnlyUpdateNotificationId,
+    );
   }
 
   /// Device-tuned upper bound on how many update checks run in parallel. Low-RAM

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Material 3's default [AlertDialog] leaves 24px of pure [actionsPadding]
 /// below the action buttons (on top of their own ~40dp touch height and the
@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 DialogThemeData appDialogTheme() {
   return const DialogThemeData(
     actionsPadding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+    barrierColor: Colors.black54,
   );
 }
 

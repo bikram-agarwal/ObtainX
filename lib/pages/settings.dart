@@ -8,32 +8,44 @@ import 'package:android_package_manager/android_package_manager.dart'
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:obtainium/app_distribution.dart';
+import 'package:obtainium/installers/root_installer.dart';
 import 'package:obtainium/layout_breakpoints.dart';
 import 'package:obtainium/widgets/help_hint_icon.dart';
+import 'package:obtainium/components/m3e_slider_theme.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
+import 'package:obtainium/components/access_tokens_sheet.dart';
 import 'package:obtainium/components/app_dropdown_field.dart';
+import 'package:obtainium/components/app_page_section_surface.dart';
+import 'package:obtainium/components/app_page_section_title.dart';
 import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/performance_recording_control.dart';
 import 'package:obtainium/components/themes_settings_section.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show AppAlertDialog, showAppDialog, watchLiquidGlassEnabled;
 import 'package:obtainium/components/tv_slider_wrapper.dart';
 import 'package:obtainium/components/ui_widgets.dart'
-    show AppSwitch, AppSwitchListTile;
+    show
+        AppSwitch,
+        AppSwitchListTile,
+        ExplainedWhenOff,
+        copyToClipboard,
+        unfocusTextInput;
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/installers/shizuku_plugin.dart';
 import 'package:obtainium/main.dart';
 import 'package:obtainium/app_sources/github.dart';
-import 'package:obtainium/app_sources/gitlab.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/external_install_bridge.dart';
 import 'package:obtainium/providers/logs_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
 import 'package:obtainium/providers/virustotal_provider.dart';
+import 'package:obtainium/services/app_language.dart';
 import 'package:obtainium/services/diagnostic_snapshot.dart';
 import 'package:obtainium/services/performance_recorder.dart';
 import 'package:obtainium/theme.dart';
@@ -41,13 +53,29 @@ import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
 import 'package:obtainium/theme/m3e_expressive_list.dart';
+import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:obtainium/widgets/app_toast.dart';
-import 'package:file_picker/file_picker.dart';
+import 'package:obtainium/services/pick_file.dart';
+import 'package:obtainium/pages/page_route_slide_up.dart';
+import 'package:obtainium/pages/update_health.dart'
+    show UpdateHealthPage, updateHealthSettingsToken;
+import 'package:obtainium/utils/update_health.dart'
+    show
+        hasUpdateHealthIssues,
+        isUpdateHealthIgnored,
+        updateHealthDayOptions,
+        updateHealthDaysLabel,
+        updateHealthFailedChecksLabel,
+        updateHealthFailedChecksOptions,
+        updateHealthFilteredReleasesLabel,
+        updateHealthFilteredReleasesOptions;
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shizuku_apk_installer/shizuku_apk_installer.dart' as shizuku;
 import 'package:url_launcher/url_launcher_string.dart';
+import 'package:obtainium/components/legacy_material_bridge.dart';
+import 'package:obtainium/components/resizable_two_pane.dart';
 
 IconData _swipeActionIcon(SwipeAction action) => switch (action) {
   SwipeAction.update => Icons.system_update_alt_rounded,
@@ -55,6 +83,7 @@ IconData _swipeActionIcon(SwipeAction action) => switch (action) {
   SwipeAction.appOptions => Icons.tune_rounded,
   SwipeAction.delete => Icons.delete_rounded,
   SwipeAction.open => Icons.open_in_new_rounded,
+  SwipeAction.openAppSource => Icons.public_rounded,
   SwipeAction.appInfo => Icons.info_rounded,
   SwipeAction.edit => Icons.edit_rounded,
   SwipeAction.none => Icons.block_rounded,
@@ -65,6 +94,7 @@ String get _aboutObtainXPrivacyUrl => tr('aboutObtainXPrivacyUrl');
 String get _aboutObtainXTermsUrl => tr('aboutObtainXTermsUrl');
 String get _aboutRememberUrl => tr('aboutRememberUrl');
 String get _aboutFilePipeUrl => tr('aboutFilePipeUrl');
+String get _aboutTagShelfUrl => tr('aboutTagShelfUrl');
 const String _aboutAuthorUrl = 'https://bikram-agarwal.github.io/';
 const String _aboutWikiUrl = 'https://wiki.obtainium.imranr.dev/';
 
@@ -95,11 +125,18 @@ class SettingsPageState extends State<SettingsPage> {
       GlobalKey<_SourceSpecificSectionState>();
   final GlobalKey<_IntegrationsSectionState> _integrationsKey =
       GlobalKey<_IntegrationsSectionState>();
+  final ValueNotifier<AppFixHighlightSignal?> _highlightSignal =
+      ValueNotifier<AppFixHighlightSignal?>(null);
+  int _highlightNonce = 0;
   late final Future<AndroidDeviceInfo> _androidInfo =
       DeviceInfoPlugin().androidInfo;
-  final ValueNotifier<Map<String, bool>> _expandedSettingsSections =
+  // Which sections are expanded (phone layout). Deliberately in memory only,
+  // for the life of the process: a cold start opens Settings with every
+  // section collapsed, and while the app keeps running, coming back to
+  // Settings (including a rebuild that recreates this State) shows them as the
+  // user left them. Static so it outlives this State; never disposed.
+  static final ValueNotifier<Map<String, bool>> _expandedSettingsSections =
       ValueNotifier<Map<String, bool>>(<String, bool>{});
-  bool _expandedSettingsSectionsLoaded = false;
 
   String? _selectedCategory;
 
@@ -118,6 +155,7 @@ class SettingsPageState extends State<SettingsPage> {
 
   static const List<String> _settingsSectionKeys = [
     'updates',
+    'updateHealth',
     'integrations',
     'warnings',
     'sourceSpecific',
@@ -127,41 +165,16 @@ class SettingsPageState extends State<SettingsPage> {
     'categories',
   ];
 
-  static const List<int> updateIntervalNodes = [
-    15,
-    30,
-    60,
-    120,
-    180,
-    360,
-    720,
-    1440,
-    4320,
-    10080,
-    20160,
-    43200,
-  ];
-
-  @override
-  void dispose() {
-    _expandedSettingsSections.dispose();
-    super.dispose();
-  }
-
   Future<bool> confirmDiscardUnsavedChanges() async {
-    final sourceSpecificState = _sourceSpecificKey.currentState;
     final integrationsState = _integrationsKey.currentState;
     final bool hasUnsavedChanges =
-        (sourceSpecificState != null &&
-            (sourceSpecificState.isGithubDirty ||
-                sourceSpecificState.isGitlabDirty)) ||
-        (integrationsState?.isVirusTotalApiKeyDirty ?? false);
+        integrationsState?.isVirusTotalApiKeyDirty ?? false;
     if (hasUnsavedChanges) {
-      final bool? discard = await showDialog<bool>(
+      final bool? discard = await showAppDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr('discardUnsavedChangesQuestion')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('discardUnsavedPATChangesExplanation')),
@@ -182,7 +195,6 @@ class SettingsPageState extends State<SettingsPage> {
         },
       );
       if (discard == true) {
-        sourceSpecificState?.discardChanges();
         integrationsState?.discardChanges();
         return true;
       }
@@ -191,17 +203,85 @@ class SettingsPageState extends State<SettingsPage> {
     return true;
   }
 
-  void _loadExpandedSettingsSections(SettingsProvider sp) {
-    if (_expandedSettingsSectionsLoaded || sp.prefs == null) return;
-    _expandedSettingsSections.value = <String, bool>{
-      for (final key in _settingsSectionKeys)
-        key: sp.prefs?.getBool('settingsSection_$key') ?? true,
-    };
-    _expandedSettingsSectionsLoaded = true;
+  static bool _sectionExpanded(Map<String, bool> expandedState, String key) {
+    return expandedState[key] ?? false;
   }
 
-  static bool _sectionExpanded(Map<String, bool> expandedState, String key) {
-    return expandedState[key] ?? true;
+  @override
+  void dispose() {
+    _highlightSignal.dispose();
+    super.dispose();
+  }
+
+  /// Opens the Settings section for [target] (expanding on phone or selecting
+  /// the category on large screens), scrolls the exact control into view, and
+  /// triggers a brief tonal highlight.
+  Future<void> focusFixTarget(AppFixTarget target) async {
+    final String? sectionKey = switch (target) {
+      AppFixTarget.settingsInstallerFix ||
+      AppFixTarget.settingsInstallerSetup => 'integrations',
+      AppFixTarget.settingsAccessTokens => 'sourceSpecific',
+      _ => null,
+    };
+    if (sectionKey == null || !mounted) return;
+
+    final bool wasExpanded = _sectionExpanded(
+      _expandedSettingsSections.value,
+      sectionKey,
+    );
+    if (!wasExpanded) {
+      _expandedSettingsSections.value = <String, bool>{
+        ..._expandedSettingsSections.value,
+        sectionKey: true,
+      };
+    }
+    if (_selectedCategory != sectionKey) {
+      setState(() {
+        _selectedCategory = sectionKey;
+      });
+    }
+
+    BuildContext? resolveTargetContext() => switch (target) {
+      AppFixTarget.settingsInstallerFix ||
+      AppFixTarget.settingsInstallerSetup =>
+        _integrationsKey.currentState?.installerRowContext,
+      AppFixTarget.settingsAccessTokens =>
+        _sourceSpecificKey.currentState?.accessTokensRowContext,
+      _ => null,
+    };
+
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+
+    final SettingsProvider sp = context.read<SettingsProvider>();
+    final bool isLargeScreen =
+        MediaQuery.sizeOf(context).width >= kLargeScreenWidthBreakpoint &&
+        !sp.alwaysUsePhoneLayout;
+
+    // On phone layout, collapsible sections animate open over 360ms; wait for
+    // the expansion to settle before the final ensureVisible so the target row
+    // lands squarely inside the viewport.
+    if (!isLargeScreen && !wasExpanded) {
+      await Future<void>.delayed(const Duration(milliseconds: 380));
+      if (!mounted) return;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+
+    final BuildContext? targetContext = resolveTargetContext();
+    if (targetContext != null && targetContext.mounted) {
+      await Scrollable.ensureVisible(
+        targetContext,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOutCubicEmphasized,
+        alignment: 0.25,
+      );
+    }
+    if (!mounted) return;
+    _highlightSignal.value = AppFixHighlightSignal(
+      target: target,
+      nonce: ++_highlightNonce,
+    );
   }
 
   @override
@@ -217,10 +297,8 @@ class SettingsPageState extends State<SettingsPage> {
 
     // One-time initialization guard.
     if (sp.prefs == null) sp.initializeSettings();
-    _loadExpandedSettingsSections(sp);
 
     void setSectionExpanded(String key, bool value) {
-      sp.prefs?.setBool('settingsSection_$key', value);
       _expandedSettingsSections.value = <String, bool>{
         ..._expandedSettingsSections.value,
         key: value,
@@ -228,9 +306,6 @@ class SettingsPageState extends State<SettingsPage> {
     }
 
     void setAllSettingsSectionsExpanded(bool value) {
-      for (final sectionKey in _settingsSectionKeys) {
-        sp.prefs?.setBool('settingsSection_$sectionKey', value);
-      }
       _expandedSettingsSections.value = <String, bool>{
         for (final sectionKey in _settingsSectionKeys) sectionKey: value,
       };
@@ -238,6 +313,7 @@ class SettingsPageState extends State<SettingsPage> {
 
     final List<String> visibleSettingsSectionKeys = [
       'updates',
+      'updateHealth',
       'integrations',
       'warnings',
       if (sourceProvider.sourceTemplates.any(
@@ -258,14 +334,30 @@ class SettingsPageState extends State<SettingsPage> {
     // frame, which reads as a shimmer/shiver while scrolling (made worse by the
     // app bar's BackdropFilter, which forces the content beneath it to re-raster
     // every frame). Cached layers just translate rigidly instead.
-    Widget settingsCard(List<Widget> children) {
-      return RepaintBoundary(
-        child: M3eExpressiveSettingsCard(colorScheme: cs, items: children),
+    Widget aboutCard() {
+      final Widget content = AboutSectionContent(colorScheme: cs);
+      return Builder(
+        builder: (context) {
+          if (watchLiquidGlassEnabled(context)) {
+            return SizedBox(
+              width: double.infinity,
+              child: AppPageSectionSurface(
+                backgroundColor: cs.surfaceContainer,
+                clipContent: true,
+                glassReflection: true,
+                child: content,
+              ),
+            );
+          }
+          return RepaintBoundary(
+            child: M3eExpressiveSettingsCard(colorScheme: cs, items: [content]),
+          );
+        },
       );
     }
 
     Widget collapsibleCard(String key, Widget child) {
-      // RepaintBoundary: see settingsCard above for why each section is its own
+      // RepaintBoundary: see aboutCard above for why each section is its own
       // cached layer.
       return RepaintBoundary(
         child: ValueListenableBuilder<Map<String, bool>>(
@@ -390,9 +482,10 @@ class SettingsPageState extends State<SettingsPage> {
                                   duration: headerTransitionDuration,
                                   curve: headerTransitionCurve,
                                   style: TextStyle(
-                                    fontFamily: Theme.of(
-                                      context,
-                                    ).textTheme.bodyLarge?.fontFamily,
+                                    fontFamily: Theme.of(context)
+                                        .textTheme
+                                        .bodyLarge
+                                        ?.fontFamily,
                                     fontWeight: expanded
                                         ? FontWeight.w600
                                         : FontWeight.w700,
@@ -462,9 +555,10 @@ class SettingsPageState extends State<SettingsPage> {
                   child: Text(
                     tr('about'),
                     style: TextStyle(
-                      fontFamily: Theme.of(
-                        context,
-                      ).textTheme.bodyLarge?.fontFamily,
+                      fontFamily: Theme.of(context)
+                          .textTheme
+                          .bodyLarge
+                          ?.fontFamily,
                       fontWeight: FontWeight.w600,
                       color: cs.primary,
                       fontSize: 13,
@@ -505,10 +599,19 @@ class SettingsPageState extends State<SettingsPage> {
         widget: _UpdatesSection(cs: cs, androidInfo: _androidInfo),
       ),
       _SettingsCategory(
+        key: 'updateHealth',
+        title: tr('updateHealth'),
+        icon: Icons.monitor_heart_rounded,
+        widget: _UpdateHealthSection(cs: cs),
+      ),
+      _SettingsCategory(
         key: 'integrations',
         title: tr('integrations'),
         icon: Icons.extension_rounded,
-        widget: _IntegrationsSection(key: _integrationsKey),
+        widget: _IntegrationsSection(
+          key: _integrationsKey,
+          highlightSignal: _highlightSignal,
+        ),
       ),
       _SettingsCategory(
         key: 'warnings',
@@ -523,7 +626,10 @@ class SettingsPageState extends State<SettingsPage> {
           key: 'sourceSpecific',
           title: tr('sourceSpecific'),
           icon: Icons.dns_rounded,
-          widget: _SourceSpecificSection(key: _sourceSpecificKey),
+          widget: _SourceSpecificSection(
+            key: _sourceSpecificKey,
+            highlightSignal: _highlightSignal,
+          ),
         ),
       _SettingsCategory(
         key: 'themes',
@@ -553,7 +659,7 @@ class SettingsPageState extends State<SettingsPage> {
         key: 'about',
         title: tr('about'),
         icon: Icons.info_rounded,
-        widget: settingsCard([AboutSectionContent(colorScheme: cs)]),
+        widget: aboutCard(),
       ),
     ];
 
@@ -618,9 +724,10 @@ class SettingsPageState extends State<SettingsPage> {
                         child: Text(
                           title,
                           style: TextStyle(
-                            fontFamily: Theme.of(
-                              context,
-                            ).textTheme.bodyLarge?.fontFamily,
+                            fontFamily: Theme.of(context)
+                                .textTheme
+                                .bodyLarge
+                                ?.fontFamily,
                             fontWeight: selected
                                 ? FontWeight.w600
                                 : FontWeight.w500,
@@ -688,139 +795,123 @@ class SettingsPageState extends State<SettingsPage> {
                     )
                   : ColoredBox(color: cs.surface),
             ),
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: Theme(
-                    data: Theme.of(context).copyWith(
-                      scrollbarTheme: const ScrollbarThemeData(
-                        thumbColor: WidgetStatePropertyAll(Colors.transparent),
-                        trackColor: WidgetStatePropertyAll(Colors.transparent),
-                        trackBorderColor: WidgetStatePropertyAll(
-                          Colors.transparent,
-                        ),
-                        minThumbLength: 0,
-                      ),
+            ResizableTwoPane(
+              master: Theme(
+                data: Theme.of(context).copyWith(
+                  scrollbarTheme: const ScrollbarThemeData(
+                    thumbColor: WidgetStatePropertyAll(Colors.transparent),
+                    trackColor: WidgetStatePropertyAll(Colors.transparent),
+                    trackBorderColor: WidgetStatePropertyAll(
+                      Colors.transparent,
                     ),
-                    child: Scaffold(
-                      // Keep IME animation from relaying out the entire settings
-                      // master pane and re-rasterizing its blurred app bar every
-                      // frame. The keyboard overlays the scroll view instead.
-                      resizeToAvoidBottomInset: false,
-                      backgroundColor: sp.useGradientBackground
-                          ? Colors.transparent
-                          : cs.surface,
-                      body: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (sp.useGradientBackground)
-                            Positioned.fill(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: cs.schemePageBackgroundGradient,
-                                ),
-                              ),
-                            ),
-                          ScrollConfiguration(
-                            behavior: const _NoScrollbarBehavior(),
-                            child: CustomScrollView(
-                              key: const PageStorageKey<String>(
-                                'settings-master-scroll',
-                              ),
-                              slivers: [
-                                CustomAppBar(
-                                  title: tr('settings'),
-                                  matchGradientBackground:
-                                      sp.useGradientBackground,
-                                  progressiveBlurOverlayColor: isLargeScreen
-                                      ? cs.surface.withValues(alpha: 0.72)
-                                      : null,
-                                ),
-                                SliverPadding(
-                                  padding: const EdgeInsets.all(16),
-                                  sliver: SliverList(
-                                    delegate: SliverChildBuilderDelegate(
-                                      (context, index) => buildCategoryTile(
-                                        categoriesList[index],
-                                      ),
-                                      childCount: categoriesList.length,
-                                    ),
-                                  ),
-                                ),
-                                SliverToBoxAdapter(
-                                  child: SizedBox(
-                                    height:
-                                        MediaQuery.paddingOf(context).bottom +
-                                        24.0,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    minThumbLength: 0,
                   ),
                 ),
-                VerticalDivider(
-                  width: 1,
-                  thickness: 1,
-                  color: cs.outlineVariant.withAlpha(50),
-                ),
-                Expanded(
-                  flex: 4,
-                  child: Scaffold(
-                    // The detail pane contains text fields but does not need its
-                    // full widget tree resized on every keyboard animation frame.
-                    resizeToAvoidBottomInset: false,
-                    backgroundColor: sp.useGradientBackground
-                        ? Colors.transparent
-                        : cs.surface,
-                    body: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (sp.useGradientBackground)
-                          Positioned.fill(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: cs.schemePageBackgroundGradient,
-                              ),
+                child: Scaffold(
+                  // Keep IME animation from relaying out the entire settings
+                  // master pane and re-rasterizing its blurred app bar every
+                  // frame. The keyboard overlays the scroll view instead.
+                  resizeToAvoidBottomInset: false,
+                  backgroundColor: sp.useGradientBackground
+                      ? Colors.transparent
+                      : cs.surface,
+                  body: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (sp.useGradientBackground)
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: cs.schemePageBackgroundGradient,
                             ),
                           ),
-                        CustomScrollView(
-                          key: ValueKey(
-                            'settings-detail-${selectedCategoryObj.key}',
+                        ),
+                      ScrollConfiguration(
+                        behavior: const _NoScrollbarBehavior(),
+                        child: CustomScrollView(
+                          key: const PageStorageKey<String>(
+                            'settings-master-scroll',
                           ),
                           slivers: [
-                            // No top app bar in the detail pane: it carried no
-                            // title, so it only added a blank frosted strip. The
-                            // status-bar inset is preserved with SliverSafeArea so
-                            // the content doesn't slide under the system bar.
-                            SliverSafeArea(
-                              top: true,
-                              bottom: false,
-                              sliver: SliverPadding(
-                                padding: const EdgeInsets.all(16),
-                                sliver: SliverToBoxAdapter(
-                                  child: selectedCategoryObj.widget,
+                            CustomAppBar(
+                              title: tr('settings'),
+                              matchGradientBackground: sp.useGradientBackground,
+                              progressiveBlurOverlayColor: isLargeScreen
+                                  ? cs.surface.withValues(alpha: 0.72)
+                                  : null,
+                            ),
+                            SliverPadding(
+                              padding: const EdgeInsets.all(16),
+                              sliver: SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) =>
+                                      buildCategoryTile(categoriesList[index]),
+                                  childCount: categoriesList.length,
                                 ),
                               ),
                             ),
                             SliverToBoxAdapter(
                               child: SizedBox(
                                 height:
-                                    MediaQuery.paddingOf(context).bottom +
-                                    (!isLargeScreen ? 88.0 : 24.0),
+                                    MediaQuery.paddingOf(context).bottom + 24.0,
                               ),
                             ),
                           ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
+              detail: Scaffold(
+                // The detail pane contains text fields but does not need its
+                // full widget tree resized on every keyboard animation frame.
+                resizeToAvoidBottomInset: false,
+                backgroundColor: sp.useGradientBackground
+                    ? Colors.transparent
+                    : cs.surface,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (sp.useGradientBackground)
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: cs.schemePageBackgroundGradient,
+                          ),
+                        ),
+                      ),
+                    CustomScrollView(
+                      key: ValueKey(
+                        'settings-detail-${selectedCategoryObj.key}',
+                      ),
+                      slivers: [
+                        // No top app bar in the detail pane: it carried no
+                        // title, so it only added a blank frosted strip. The
+                        // status-bar inset is preserved with SliverSafeArea so
+                        // the content doesn't slide under the system bar.
+                        SliverSafeArea(
+                          top: true,
+                          bottom: false,
+                          sliver: SliverPadding(
+                            padding: const EdgeInsets.all(16),
+                            sliver: SliverToBoxAdapter(
+                              child: selectedCategoryObj.widget,
+                            ),
+                          ),
+                        ),
+                        SliverToBoxAdapter(
+                          child: SizedBox(
+                            height:
+                                MediaQuery.paddingOf(context).bottom +
+                                (!isLargeScreen ? 88.0 : 24.0),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -906,6 +997,16 @@ class SettingsPageState extends State<SettingsPage> {
                                   androidInfo: _androidInfo,
                                 ),
                               ),
+                              // ── Update health ─────────────────────────────
+                              sectionHeader(
+                                tr('updateHealth'),
+                                Icons.monitor_heart_rounded,
+                                'updateHealth',
+                              ),
+                              collapsibleCard(
+                                'updateHealth',
+                                _UpdateHealthSection(cs: cs),
+                              ),
                               // ── Integrations ─────────────────────────────
                               sectionHeader(
                                 tr('integrations'),
@@ -914,7 +1015,10 @@ class SettingsPageState extends State<SettingsPage> {
                               ),
                               collapsibleCard(
                                 'integrations',
-                                _IntegrationsSection(key: _integrationsKey),
+                                _IntegrationsSection(
+                                  key: _integrationsKey,
+                                  highlightSignal: _highlightSignal,
+                                ),
                               ),
                               // ── Warnings ─────────────────────────────────
                               sectionHeader(
@@ -940,6 +1044,7 @@ class SettingsPageState extends State<SettingsPage> {
                                   'sourceSpecific',
                                   _SourceSpecificSection(
                                     key: _sourceSpecificKey,
+                                    highlightSignal: _highlightSignal,
                                   ),
                                 ),
                               ],
@@ -986,9 +1091,7 @@ class SettingsPageState extends State<SettingsPage> {
                                 const _CategoriesSection(),
                               ),
                               aboutSectionHeader(),
-                              settingsCard([
-                                AboutSectionContent(colorScheme: cs),
-                              ]),
+                              aboutCard(),
                             ],
                           ),
                   ),
@@ -1057,17 +1160,22 @@ class _UpdatesSection extends StatelessWidget {
 
   static int _updateSettingsHash(SettingsProvider sp) => Object.hash(
     sp.updateInterval,
-    sp.updateIntervalSliderVal,
     sp.useFGService,
     sp.enableBackgroundUpdates,
-    sp.bgUpdatesOnWiFiOnly,
-    sp.bgUpdatesWhileChargingOnly,
+    sp.bgGuardOnWiFi,
+    sp.bgGuardWhileCharging,
     sp.checkOnStart,
     sp.checkUpdateOnDetailPage,
     sp.onlyCheckInstalledOrTrackOnlyApps,
     sp.removeOnExternalUninstall,
     sp.parallelDownloads,
+    sp.showReinstall,
     sp.includePrereleasesByDefault,
+    sp.treatNewAssetSameVersionAsUpdate,
+    sp.allowAddingAppsWithoutCheck,
+    sp.skipBulkUpdateConfirmation,
+    // The background rows below depend on the installer.
+    sp.installerMode,
   );
 
   @override
@@ -1076,37 +1184,85 @@ class _UpdatesSection extends StatelessWidget {
     context.select<SettingsProvider, int>(_updateSettingsHash);
     final SettingsProvider sp = context.read<SettingsProvider>();
 
+    // Grouped under upstream's labels (Background checks / Update checks /
+    // Filtering & versions / Installation, v1.7.4 sync D26). Each group is its
+    // own card: the M3E card has no label row.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // First item in the Updates section, deliberately NOT inside the
-        // settings card: a manual trigger for the full background update
-        // worker (check → download → install-if-enabled → notify, across all
-        // eligible apps), as opposed to pull-to-refresh's foreground check of
-        // only the currently visible list.
+        _settingsGroupLabel(context, tr('backgroundChecks'), first: true),
+        // Deliberately NOT inside the settings card: a manual trigger for the
+        // background update worker's check (all eligible apps, then notify),
+        // as opposed to pull-to-refresh's foreground check of only the
+        // currently visible list. A manual run only checks: it never installs
+        // (upstream 1b0b45e9, UPD-8).
         const _RunBgUpdateCheckNowButton(),
         FutureBuilder<AndroidDeviceInfo>(
           future: androidInfo,
           builder: (context, snapshot) {
-            return _buildSettingsCardContent(context, sp, cs, snapshot);
+            return M3eExpressiveSettingsCard(
+              colorScheme: cs,
+              items: _backgroundCheckRows(context, sp, snapshot),
+            );
           },
+        ),
+        _settingsGroupLabel(context, tr('updateChecks')),
+        M3eExpressiveSettingsCard(colorScheme: cs, items: _updateCheckRows(sp)),
+        _settingsGroupLabel(context, tr('filteringAndVersions')),
+        M3eExpressiveSettingsCard(
+          colorScheme: cs,
+          items: _filteringRows(sp, cs),
+        ),
+        _settingsGroupLabel(context, tr('installation')),
+        M3eExpressiveSettingsCard(
+          colorScheme: cs,
+          items: <Widget>[
+            AppSwitchListTile(
+              key: const ValueKey<String>('parallel_downloads'),
+              title: Text(tr('parallelDownloads')),
+              value: sp.parallelDownloads,
+              onChanged: (bool value) => sp.parallelDownloads = value,
+            ),
+            // Mirrors "Allow adding unchecked apps": the explanation lives in the ? icon on
+            // the right instead of a subtitle row.
+            ListTile(
+              key: const ValueKey<String>('show_reinstall'),
+              title: Text(tr('showReinstall')),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  HelpHintIcon(
+                    message: tr('showReinstallDescription'),
+                    padding: EdgeInsets.zero,
+                  ),
+                  AppSwitch(
+                    semanticLabel: tr('showReinstall'),
+                    value: sp.showReinstall,
+                    onChanged: (bool value) => sp.showReinstall = value,
+                  ),
+                ],
+              ),
+              onTap: () => sp.showReinstall = !sp.showReinstall,
+            ),
+          ],
         ),
       ],
     );
   }
 
-  Widget _buildSettingsCardContent(
+  List<Widget> _backgroundCheckRows(
     BuildContext context,
     SettingsProvider sp,
-    ColorScheme cs,
     AsyncSnapshot<AndroidDeviceInfo> snapshot,
   ) {
-    final List<Widget> rows = <Widget>[_UpdateIntervalSlider(cs: cs)];
+    final List<Widget> rows = <Widget>[const _UpdateIntervalSlider()];
+    // Root installs silently on any Android version, like Shizuku and Dhizuku.
     final bool showBgControls =
         (sp.updateInterval > 0) &&
         (((snapshot.data?.version.sdkInt ?? 0) >= 30) ||
             sp.useShizuku ||
-            sp.useDhizuku);
+            sp.useDhizuku ||
+            sp.installerMode == InstallerMode.root.name);
     if (showBgControls) {
       rows
         ..add(
@@ -1121,6 +1277,7 @@ class _UpdatesSection extends StatelessWidget {
                   padding: EdgeInsets.zero,
                 ),
                 AppSwitch(
+                  semanticLabel: tr('foregroundServiceForUpdateChecking'),
                   value: sp.useFGService,
                   onChanged: (bool value) => sp.useFGService = value,
                 ),
@@ -1142,6 +1299,7 @@ class _UpdatesSection extends StatelessWidget {
                   padding: EdgeInsets.zero,
                 ),
                 AppSwitch(
+                  semanticLabel: tr('enableBackgroundUpdates'),
                   value: sp.enableBackgroundUpdates,
                   onChanged: (bool value) => sp.enableBackgroundUpdates = value,
                 ),
@@ -1151,27 +1309,37 @@ class _UpdatesSection extends StatelessWidget {
                 sp.enableBackgroundUpdates = !sp.enableBackgroundUpdates,
           ),
         );
-      if (sp.enableBackgroundUpdates) {
-        rows
-          ..add(
-            AppSwitchListTile(
-              key: const ValueKey<String>('background_install_wifi_only'),
-              title: Text(tr('bgUpdatesOnWiFiOnly')),
-              value: sp.bgUpdatesOnWiFiOnly,
-              onChanged: (bool value) => sp.bgUpdatesOnWiFiOnly = value,
-            ),
-          )
-          ..add(
-            AppSwitchListTile(
-              key: const ValueKey<String>('background_install_charging_only'),
-              title: Text(tr('bgUpdatesWhileChargingOnly')),
-              value: sp.bgUpdatesWhileChargingOnly,
-              onChanged: (bool value) => sp.bgUpdatesWhileChargingOnly = value,
-            ),
-          );
-      }
     }
-    rows.addAll(<Widget>[
+    // The Wi-Fi and charging guards can hold back every background check,
+    // not just installs, so they show whenever checks run (upstream #3070).
+    // Tri-state since the v1.7.4 sync (upstream #3370, D5); the old switch ON
+    // is "Nothing" (see [BgGuardMode]).
+    if (sp.updateInterval > 0) {
+      rows
+        ..add(
+          _bgGuardRow(
+            context,
+            rowKey: 'background_guard_on_wifi',
+            label: tr('whenNotOnWiFi'),
+            value: sp.bgGuardOnWiFi,
+            onChanged: (BgGuardMode mode) => sp.bgGuardOnWiFi = mode,
+          ),
+        )
+        ..add(
+          _bgGuardRow(
+            context,
+            rowKey: 'background_guard_while_charging',
+            label: tr('whenNotCharging'),
+            value: sp.bgGuardWhileCharging,
+            onChanged: (BgGuardMode mode) => sp.bgGuardWhileCharging = mode,
+          ),
+        );
+    }
+    return rows;
+  }
+
+  List<Widget> _updateCheckRows(SettingsProvider sp) {
+    return <Widget>[
       AppSwitchListTile(
         key: const ValueKey<String>('check_updates_on_start'),
         title: Text(tr('checkOnStart')),
@@ -1184,11 +1352,26 @@ class _UpdatesSection extends StatelessWidget {
         value: sp.checkUpdateOnDetailPage,
         onChanged: (bool value) => sp.checkUpdateOnDetailPage = value,
       ),
-      AppSwitchListTile(
-        key: const ValueKey<String>('include_prereleases_by_default'),
-        title: Text(tr('includePrereleasesByDefault')),
-        value: sp.includePrereleasesByDefault,
-        onChanged: (bool value) => sp.includePrereleasesByDefault = value,
+      // Opt-in "Add anyway" when the check during add fails (upstream #3345).
+      ListTile(
+        key: const ValueKey<String>('allow_adding_apps_without_check'),
+        title: Text(tr('allowAddingAppsWithoutCheck')),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            HelpHintIcon(
+              message: tr('allowAddingAppsWithoutCheckHelp'),
+              padding: EdgeInsets.zero,
+            ),
+            AppSwitch(
+              semanticLabel: tr('allowAddingAppsWithoutCheck'),
+              value: sp.allowAddingAppsWithoutCheck,
+              onChanged: (bool value) => sp.allowAddingAppsWithoutCheck = value,
+            ),
+          ],
+        ),
+        onTap: () =>
+            sp.allowAddingAppsWithoutCheck = !sp.allowAddingAppsWithoutCheck,
       ),
       AppSwitchListTile(
         key: const ValueKey<String>('only_check_installed_or_track_only_apps'),
@@ -1196,6 +1379,13 @@ class _UpdatesSection extends StatelessWidget {
         value: sp.onlyCheckInstalledOrTrackOnlyApps,
         onChanged: (bool value) => sp.onlyCheckInstalledOrTrackOnlyApps = value,
       ),
+    ];
+  }
+
+  List<Widget> _filteringRows(SettingsProvider sp, ColorScheme cs) {
+    return <Widget>[
+      const _GlobalApkFilterField(),
+      const _GlobalVersionRegExFields(),
       AppSwitchListTile(
         key: const ValueKey<String>('remove_on_external_uninstall'),
         title: Text(tr('removeOnExternalUninstall')),
@@ -1203,21 +1393,95 @@ class _UpdatesSection extends StatelessWidget {
         onChanged: (bool value) => sp.removeOnExternalUninstall = value,
       ),
       AppSwitchListTile(
-        key: const ValueKey<String>('parallel_downloads'),
-        title: Text(tr('parallelDownloads')),
-        value: sp.parallelDownloads,
-        onChanged: (bool value) => sp.parallelDownloads = value,
+        key: const ValueKey<String>('include_prereleases_by_default'),
+        title: Text(tr('includePrereleasesByDefault')),
+        value: sp.includePrereleasesByDefault,
+        onChanged: (bool value) => sp.includePrereleasesByDefault = value,
       ),
-    ]);
-    return M3eExpressiveSettingsCard(colorScheme: cs, items: rows);
+      AppSwitchListTile(
+        key: const ValueKey<String>('treat_new_asset_same_version_as_update'),
+        title: Text(tr('treatNewAssetSameVersionAsUpdate')),
+        value: sp.treatNewAssetSameVersionAsUpdate,
+        onChanged: (bool value) => sp.treatNewAssetSameVersionAsUpdate = value,
+      ),
+      AppSwitchListTile(
+        key: const ValueKey<String>('skip_bulk_update_confirmation'),
+        title: Text(tr('skipBulkUpdateConfirmation')),
+        value: sp.skipBulkUpdateConfirmation,
+        onChanged: (bool value) => sp.skipBulkUpdateConfirmation = value,
+      ),
+      _MinimumUpdateAgeSlider(cs: cs),
+    ];
+  }
+
+  /// A group label inside the Updates section (above a card).
+  Widget _settingsGroupLabel(
+    BuildContext context,
+    String label, {
+    bool first = false,
+  }) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        kM3eSettingsCardHorizontalInset,
+        first ? 4 : 20,
+        kM3eSettingsCardHorizontalInset,
+        8,
+      ),
+      child: appPageCardSectionHeaderLabel(context, label),
+    );
+  }
+
+  Widget _bgGuardRow(
+    BuildContext context, {
+    required String rowKey,
+    required String label,
+    required BgGuardMode value,
+    required ValueChanged<BgGuardMode> onChanged,
+  }) {
+    String modeLabel(BgGuardMode mode) => switch (mode) {
+      BgGuardMode.nothing => tr('bgGuardNothing'),
+      BgGuardMode.checksOnly => tr('bgGuardChecksOnly'),
+      BgGuardMode.checksAndUpdates => tr('bgGuardChecksAndUpdates'),
+    };
+    return Padding(
+      key: ValueKey<String>(rowKey),
+      padding: const EdgeInsets.fromLTRB(
+        kM3eSettingsCardHorizontalInset,
+        12,
+        kM3eSettingsCardHorizontalInset,
+        12,
+      ),
+      child: appDropdownField<BgGuardMode>(
+        // Keyed by value so an import that changes the mode re-seeds it.
+        key: ValueKey<String>('${rowKey}_${value.name}'),
+        context: context,
+        value: value,
+        labelText: label,
+        menuWidth: appDropdownMenuWidth(
+          context,
+          BgGuardMode.values.map(modeLabel),
+          style: Theme.of(context).textTheme.bodyLarge,
+        ),
+        items: <DropdownMenuItem<BgGuardMode>>[
+          for (final BgGuardMode mode in BgGuardMode.values)
+            DropdownMenuItem<BgGuardMode>(
+              value: mode,
+              child: Text(modeLabel(mode)),
+            ),
+        ],
+        onChanged: (BgGuardMode? mode) {
+          if (mode != null) onChanged(mode);
+        },
+      ),
+    );
   }
 }
 
 /// Manual trigger for the background update check, shown as the first item in
 /// the Updates section (intentionally outside the settings card). Unlike
 /// pull-to-refresh — a foreground check of the currently visible list — this
-/// runs the actual background worker: check → download → install (when
-/// enabled) → notifications, across all eligible apps ([forceAll]).
+/// runs the background worker's check and notification pass across all
+/// eligible apps ([forceAll]). Manual runs only check and never install.
 class _RunBgUpdateCheckNowButton extends StatefulWidget {
   const _RunBgUpdateCheckNowButton();
 
@@ -1280,7 +1544,9 @@ class _RunBgUpdateCheckNowButtonState
               ? const SizedBox(
                   width: 20,
                   height: 20,
-                  child: ExpressiveLoadingIndicator(),
+                  child: LegacyMaterialBridge(
+                    child: ExpressiveLoadingIndicator(),
+                  ),
                 )
               : Text(tr('runBgCheckNow')),
         ),
@@ -1294,9 +1560,7 @@ class _RunBgUpdateCheckNowButtonState
 /// (onChangeEnd), avoiding a notifyListeners → full-page rebuild on every
 /// slider tick during drag.
 class _UpdateIntervalSlider extends StatefulWidget {
-  const _UpdateIntervalSlider({required this.cs});
-
-  final ColorScheme cs;
+  const _UpdateIntervalSlider();
 
   @override
   State<_UpdateIntervalSlider> createState() => _UpdateIntervalSliderState();
@@ -1318,16 +1582,20 @@ class _UpdateIntervalSliderState extends State<_UpdateIntervalSlider> {
     super.dispose();
   }
 
+  static const List<int> _stops = SettingsProvider.updateIntervalStops;
+
+  /// Position 0 is never; the stop at index n sits at n + 1.
   int _intervalForVal(double val) {
-    final int index = val.round().clamp(
-      0,
-      SettingsPageState.updateIntervalNodes.length,
-    );
+    final int index = val.round().clamp(0, _stops.length);
     if (index == 0) {
       return 0;
     }
-    return SettingsPageState.updateIntervalNodes[index - 1];
+    return _stops[index - 1];
   }
+
+  /// [SettingsProvider.updateInterval] is always a stop or 0, so this is exact.
+  double _valForInterval(int minutes) =>
+      minutes == 0 ? 0 : (_stops.indexOf(minutes) + 1).toDouble();
 
   String _labelForVal(double val) {
     final int minutes = _intervalForVal(val);
@@ -1347,82 +1615,67 @@ class _UpdateIntervalSliderState extends State<_UpdateIntervalSlider> {
   Widget build(BuildContext context) {
     final double sliderVal =
         _dragValue ??
-        context.select<SettingsProvider, double>(
-          (s) => s.updateIntervalSliderVal,
+        _valForInterval(
+          context.select<SettingsProvider, int>((s) => s.updateInterval),
         );
     final String label = _labelForVal(sliderVal);
     final isTV = context.read<SettingsProvider>().isTV;
+    // No leading icon. As in [_IntOptionSlider], the outer inset is 8 less
+    // than the card's and the title row adds those 8 back, so the title lines
+    // up with the card's other rows and with the slider track.
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-        kM3eSettingsCardHorizontalInset,
+        kM3eSettingsCardHorizontalInset - 8,
         8,
-        kM3eSettingsCardHorizontalInset,
+        kM3eSettingsCardHorizontalInset - 8,
         8,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Icon(Icons.update_rounded, color: widget.cs.onSurfaceVariant),
-          const SizedBox(width: 8),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text(tr('bgUpdateCheckInterval'))),
-                      Text(label),
-                    ],
+                  child: DefaultTextStyle.merge(
+                    style: m3eSliderTitleStyle(context),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(tr('bgUpdateCheckInterval'))),
+                        Text(label),
+                      ],
+                    ),
                   ),
                 ),
                 TVSliderWrapper(
                   value: sliderVal,
                   min: 0,
-                  max: SettingsPageState.updateIntervalNodes.length.toDouble(),
-                  divisions: SettingsPageState.updateIntervalNodes.length,
+                  max: _stops.length.toDouble(),
+                  divisions: _stops.length,
                   onChanged: (double value) {
                     setState(() => _dragValue = value);
                   },
                   onChangeEnd: (double value) {
-                    final SettingsProvider sp = context
-                        .read<SettingsProvider>();
-                    sp.updateIntervalSliderVal = value;
-                    sp.updateInterval = _intervalForVal(value);
+                    context.read<SettingsProvider>().updateInterval =
+                        _intervalForVal(value);
                     setState(() => _dragValue = null);
                   },
                   child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 16,
-                      trackShape: const _GappedTrackShape(),
-                      thumbShape: const _VerticalBarThumbShape(),
-                      activeTickMarkColor: Theme.of(
-                        context,
-                      ).colorScheme.onPrimary,
-                      inactiveTickMarkColor: Theme.of(
-                        context,
-                      ).colorScheme.primary,
-                      overlayShape: SliderComponentShape.noOverlay,
-                    ),
+                    data: m3eSliderTheme(context),
                     child: Slider(
                       focusNode: isTV ? _sliderFocusNode : null,
-                      value: sliderVal.clamp(
-                        0,
-                        SettingsPageState.updateIntervalNodes.length.toDouble(),
-                      ),
-                      max: SettingsPageState.updateIntervalNodes.length
-                          .toDouble(),
-                      divisions: SettingsPageState.updateIntervalNodes.length,
+                      value: sliderVal.clamp(0, _stops.length.toDouble()),
+                      max: _stops.length.toDouble(),
+                      divisions: _stops.length,
                       label: label,
                       onChanged: (double value) {
                         setState(() => _dragValue = value);
                       },
                       onChangeEnd: (double value) {
-                        final SettingsProvider sp = context
-                            .read<SettingsProvider>();
-                        sp.updateIntervalSliderVal = value;
-                        sp.updateInterval = _intervalForVal(value);
+                        context.read<SettingsProvider>().updateInterval =
+                            _intervalForVal(value);
                         setState(() => _dragValue = null);
                       },
                     ),
@@ -1437,85 +1690,596 @@ class _UpdateIntervalSliderState extends State<_UpdateIntervalSlider> {
   }
 }
 
+/// Global minimum update age (upstream #3004): a release is offered once it's
+/// this many days old; an app can set its own. Like [_UpdateIntervalSlider],
+/// a drag stays local and the setting is written when the finger lifts.
+class _MinimumUpdateAgeSlider extends StatefulWidget {
+  const _MinimumUpdateAgeSlider({required this.cs});
+
+  final ColorScheme cs;
+
+  @override
+  State<_MinimumUpdateAgeSlider> createState() =>
+      _MinimumUpdateAgeSliderState();
+}
+
+class _MinimumUpdateAgeSliderState extends State<_MinimumUpdateAgeSlider> {
+  double? _dragValue;
+  late final FocusNode _sliderFocusNode;
+
+  @override
+  void initState() {
+    super.initState();
+    _sliderFocusNode = FocusNode(canRequestFocus: false, skipTraversal: true);
+  }
+
+  @override
+  void dispose() {
+    _sliderFocusNode.dispose();
+    super.dispose();
+  }
+
+  static const List<int> _options = minimumUpdateAgeOptions;
+
+  int _daysForVal(double val) =>
+      _options[val.round().clamp(0, _options.length - 1)];
+
+  /// The stored value is always an option ([snapMinimumUpdateAgeDays]).
+  double _valForDays(int days) => _options.indexOf(days).toDouble();
+
+  String _labelForVal(double val) {
+    final int days = _daysForVal(val);
+    return days == 0 ? tr('none') : plural('day', days);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double sliderVal =
+        _dragValue ??
+        _valForDays(
+          context.select<SettingsProvider, int>((s) => s.minimumUpdateAgeDays),
+        );
+    final String label = _labelForVal(sliderVal);
+    final bool isTV = context.read<SettingsProvider>().isTV;
+    final double max = (_options.length - 1).toDouble();
+    void save(double value) {
+      context.read<SettingsProvider>().minimumUpdateAgeDays = _daysForVal(
+        value,
+      );
+      setState(() => _dragValue = null);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        kM3eSettingsCardHorizontalInset,
+        8,
+        kM3eSettingsCardHorizontalInset,
+        8,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.hourglass_bottom_rounded,
+            color: widget.cs.onSurfaceVariant,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: DefaultTextStyle.merge(
+                    style: m3eSliderTitleStyle(context),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(tr('minimumUpdateAgeDays'))),
+                        Text(label),
+                      ],
+                    ),
+                  ),
+                ),
+                TVSliderWrapper(
+                  value: sliderVal,
+                  min: 0,
+                  max: max,
+                  divisions: _options.length - 1,
+                  onChanged: (double value) {
+                    setState(() => _dragValue = value);
+                  },
+                  onChangeEnd: save,
+                  child: SliderTheme(
+                    data: m3eSliderTheme(context),
+                    child: Slider(
+                      focusNode: isTV ? _sliderFocusNode : null,
+                      value: sliderVal.clamp(0, max),
+                      max: max,
+                      divisions: _options.length - 1,
+                      label: label,
+                      onChanged: (double value) {
+                        setState(() => _dragValue = value);
+                      },
+                      onChangeEnd: save,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Global APK filter (upstream #2979), used by apps without an APK filter of
+/// their own. Saved as typed while it's a valid regex or empty.
+class _GlobalApkFilterField extends StatefulWidget {
+  const _GlobalApkFilterField();
+
+  @override
+  State<_GlobalApkFilterField> createState() => _GlobalApkFilterFieldState();
+}
+
+class _GlobalApkFilterFieldState extends State<_GlobalApkFilterField> {
+  late final TextEditingController _controller;
+  String? _stored;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _stored = context.read<SettingsProvider>().globalApkFilterRegEx;
+    _controller = TextEditingController(text: _stored ?? '');
+  }
+
+  // An import can rewrite the pref while this stays mounted; see
+  // [_SourceSpecificSectionState.didChangeDependencies].
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final String? stored = context
+        .read<SettingsProvider>()
+        .globalApkFilterRegEx;
+    if (stored != _stored) {
+      _stored = stored;
+      if (_controller.text.trim() != (stored ?? '')) {
+        _controller.text = stored ?? '';
+        _error = null;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String value) {
+    final String trimmed = value.trim();
+    final String? error = trimmed.isEmpty ? null : regExValidator(trimmed);
+    setState(() => _error = error);
+    if (error != null) return;
+    final SettingsProvider sp = context.read<SettingsProvider>();
+    sp.globalApkFilterRegEx = trimmed;
+    _stored = sp.globalApkFilterRegEx;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Registers the dependency [didChangeDependencies] syncs from.
+    context.select<SettingsProvider, String?>((s) => s.globalApkFilterRegEx);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        kM3eSettingsCardHorizontalInset,
+        12,
+        kM3eSettingsCardHorizontalInset,
+        12,
+      ),
+      child: TextField(
+        controller: _controller,
+        decoration: appPageOutlinedInputDecoration(
+          context,
+          labelText: tr('globalApkFilterRegEx'),
+          isDense: true,
+        ).copyWith(errorText: _error),
+        onChanged: _onChanged,
+      ),
+    );
+  }
+}
+
+/// Global version-trimming regex and its match group (upstream #3368), used
+/// by apps without a version regex of their own. Like [_GlobalApkFilterField],
+/// the regex is saved as typed while it's valid or empty.
+class _GlobalVersionRegExFields extends StatefulWidget {
+  const _GlobalVersionRegExFields();
+
+  @override
+  State<_GlobalVersionRegExFields> createState() =>
+      _GlobalVersionRegExFieldsState();
+}
+
+class _GlobalVersionRegExFieldsState extends State<_GlobalVersionRegExFields> {
+  late final TextEditingController _regExController;
+  late final TextEditingController _matchGroupController;
+  String? _storedRegEx;
+  String? _storedMatchGroup;
+  String? _regExError;
+
+  @override
+  void initState() {
+    super.initState();
+    final SettingsProvider sp = context.read<SettingsProvider>();
+    _storedRegEx = sp.globalVersionExtractionRegEx;
+    _storedMatchGroup = sp.globalMatchGroupToUse;
+    _regExController = TextEditingController(text: _storedRegEx ?? '');
+    _matchGroupController = TextEditingController(
+      text: _storedMatchGroup ?? '',
+    );
+  }
+
+  // An import can rewrite the prefs while this stays mounted, as for
+  // [_GlobalApkFilterFieldState.didChangeDependencies].
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final SettingsProvider sp = context.read<SettingsProvider>();
+    final String? regEx = sp.globalVersionExtractionRegEx;
+    if (regEx != _storedRegEx) {
+      _storedRegEx = regEx;
+      if (_regExController.text.trim() != (regEx ?? '')) {
+        _regExController.text = regEx ?? '';
+        _regExError = null;
+      }
+    }
+    final String? matchGroup = sp.globalMatchGroupToUse;
+    if (matchGroup != _storedMatchGroup) {
+      _storedMatchGroup = matchGroup;
+      if (_matchGroupController.text.trim() != (matchGroup ?? '')) {
+        _matchGroupController.text = matchGroup ?? '';
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _regExController.dispose();
+    _matchGroupController.dispose();
+    super.dispose();
+  }
+
+  void _onRegExChanged(String value) {
+    final String trimmed = value.trim();
+    final String? error = trimmed.isEmpty ? null : regExValidator(trimmed);
+    setState(() => _regExError = error);
+    if (error != null) return;
+    final SettingsProvider sp = context.read<SettingsProvider>();
+    sp.globalVersionExtractionRegEx = trimmed;
+    _storedRegEx = sp.globalVersionExtractionRegEx;
+  }
+
+  void _onMatchGroupChanged(String value) {
+    final SettingsProvider sp = context.read<SettingsProvider>();
+    sp.globalMatchGroupToUse = value;
+    _storedMatchGroup = sp.globalMatchGroupToUse;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Registers the dependency [didChangeDependencies] syncs from.
+    context.select<SettingsProvider, int>(
+      (s) =>
+          Object.hash(s.globalVersionExtractionRegEx, s.globalMatchGroupToUse),
+    );
+    final String regExLabel = tr('globalVersionExtractionRegEx');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        kM3eSettingsCardHorizontalInset,
+        12,
+        kM3eSettingsCardHorizontalInset,
+        12,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _regExController,
+            decoration:
+                appPageOutlinedInputDecoration(
+                  context,
+                  labelText: regExLabel,
+                  isDense: true,
+                ).copyWith(
+                  errorText: _regExError,
+                  // Warns that pseudo-version apps change version once.
+                  suffixIcon: HelpHintIcon(
+                    message: tr('globalVersionExtractionRegExHelp'),
+                    padding: const EdgeInsets.only(right: 8),
+                  ),
+                ),
+            onChanged: _onRegExChanged,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _matchGroupController,
+            decoration: appPageOutlinedInputDecoration(
+              context,
+              labelText: tr('matchGroupToUseForX', args: [regExLabel]),
+              isDense: true,
+            ).copyWith(hintText: '\$0'),
+            onChanged: _onMatchGroupChanged,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The Update health section (upstream #1753, v1.7.4 sync D8): its own
+/// section, as upstream has it. The global thresholds (each app can override
+/// them on its options page; 0, "Disabled", turns a heuristic off), the list
+/// marker toggle, and last a row opening the list of flagged apps.
+class _UpdateHealthSection extends StatelessWidget {
+  const _UpdateHealthSection({required this.cs});
+
+  final ColorScheme cs;
+
+  @override
+  Widget build(BuildContext context) {
+    // The sliders select their own values.
+    final bool archivedEnabled = context.select<SettingsProvider, bool>(
+      (s) => s.updateHealthArchivedEnabled,
+    );
+    final bool showIndicator = context.select<SettingsProvider, bool>(
+      (s) => s.showUpdateHealthIndicator,
+    );
+    // The count below re-runs only when AppsProvider notifies; a threshold or
+    // switch change notifies SettingsProvider, so depend on those too (as the
+    // apps list does).
+    context.select<SettingsProvider, int>(updateHealthSettingsToken);
+    final SettingsProvider sp = context.read<SettingsProvider>();
+    // Rebuilds when an app's state or a threshold changes.
+    final int flaggedCount = context.select<AppsProvider, int>(
+      (AppsProvider ap) => ap.apps.values
+          .where(
+            (a) =>
+                !isUpdateHealthIgnored(a.app) &&
+                hasUpdateHealthIssues(a.app, sp),
+          )
+          .length,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        M3eExpressiveSettingsCard(
+          colorScheme: cs,
+          items: [
+            _IntOptionSlider(
+              key: const ValueKey<String>('update_health_stale_release'),
+              title: tr('updateHealthStaleReleaseCheck'),
+              options: updateHealthDayOptions,
+              read: (SettingsProvider s) => s.updateHealthStaleReleaseDays,
+              write: (SettingsProvider s, int days) =>
+                  s.updateHealthStaleReleaseDays = days,
+              labelFor: updateHealthDaysLabel,
+            ),
+            _IntOptionSlider(
+              key: const ValueKey<String>('update_health_stale_version'),
+              title: tr('updateHealthStaleVersionCheck'),
+              options: updateHealthDayOptions,
+              read: (SettingsProvider s) => s.updateHealthStaleVersionDays,
+              write: (SettingsProvider s, int days) =>
+                  s.updateHealthStaleVersionDays = days,
+              labelFor: updateHealthDaysLabel,
+            ),
+            _IntOptionSlider(
+              key: const ValueKey<String>('update_health_failed_checks'),
+              title: tr('updateHealthFailedChecksCheck'),
+              options: updateHealthFailedChecksOptions,
+              read: (SettingsProvider s) => s.updateHealthFailedChecksCount,
+              write: (SettingsProvider s, int count) =>
+                  s.updateHealthFailedChecksCount = count,
+              labelFor: updateHealthFailedChecksLabel,
+            ),
+            _IntOptionSlider(
+              key: const ValueKey<String>('update_health_filtered_releases'),
+              title: tr('updateHealthFilteredReleasesCheck'),
+              options: updateHealthFilteredReleasesOptions,
+              read: (SettingsProvider s) => s.updateHealthFilteredReleasesCount,
+              write: (SettingsProvider s, int count) =>
+                  s.updateHealthFilteredReleasesCount = count,
+              labelFor: updateHealthFilteredReleasesLabel,
+            ),
+            AppSwitchListTile(
+              key: const ValueKey<String>('update_health_archived'),
+              title: Text(tr('updateHealthArchivedCheck')),
+              value: archivedEnabled,
+              onChanged: (bool value) => sp.updateHealthArchivedEnabled = value,
+            ),
+            AppSwitchListTile(
+              key: const ValueKey<String>('show_update_health_indicator'),
+              title: Text(tr('showUpdateHealthIndicator')),
+              value: showIndicator,
+              onChanged: (bool value) => sp.showUpdateHealthIndicator = value,
+            ),
+            ListTile(
+              key: const ValueKey<String>('update_health_detected_issues'),
+              title: Text(tr('updateHealthDetectedIssues')),
+              subtitle: flaggedCount > 0
+                  ? Text(plural('apps', flaggedCount))
+                  : null,
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.push(
+                context,
+                slideUpPageRoute((_) => const UpdateHealthPage()),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// A settings slider over a fixed list of int [options], shaped like
+/// [_MinimumUpdateAgeSlider]: a drag stays local and [write] runs when the
+/// finger lifts. [read] must return one of [options] (the getters snap).
+class _IntOptionSlider extends StatefulWidget {
+  const _IntOptionSlider({
+    super.key,
+    required this.title,
+    required this.options,
+    required this.read,
+    required this.write,
+    required this.labelFor,
+  });
+
+  final String title;
+  final List<int> options;
+  final int Function(SettingsProvider settings) read;
+  final void Function(SettingsProvider settings, int value) write;
+  final String Function(int value) labelFor;
+
+  @override
+  State<_IntOptionSlider> createState() => _IntOptionSliderState();
+}
+
+class _IntOptionSliderState extends State<_IntOptionSlider> {
+  double? _dragValue;
+  late final FocusNode _sliderFocusNode;
+
+  @override
+  void initState() {
+    super.initState();
+    _sliderFocusNode = FocusNode(canRequestFocus: false, skipTraversal: true);
+  }
+
+  @override
+  void dispose() {
+    _sliderFocusNode.dispose();
+    super.dispose();
+  }
+
+  int _valueForVal(double val) =>
+      widget.options[val.round().clamp(0, widget.options.length - 1)];
+
+  double _valForValue(int value) {
+    final int index = widget.options.indexOf(value);
+    return (index < 0 ? 0 : index).toDouble();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double sliderVal =
+        _dragValue ??
+        _valForValue(context.select<SettingsProvider, int>(widget.read));
+    final String label = widget.labelFor(_valueForVal(sliderVal));
+    final bool isTV = context.read<SettingsProvider>().isTV;
+    final double max = (widget.options.length - 1).toDouble();
+    void save(double value) {
+      widget.write(context.read<SettingsProvider>(), _valueForVal(value));
+      setState(() => _dragValue = null);
+    }
+
+    // No leading icon (the section title has one). The outer inset is 8 less
+    // than the card's, and the title row adds those 8 back, so the title
+    // lines up with the card's other rows and with the slider track.
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        kM3eSettingsCardHorizontalInset - 8,
+        8,
+        kM3eSettingsCardHorizontalInset - 8,
+        8,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: DefaultTextStyle.merge(
+                    style: m3eSliderTitleStyle(context),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(widget.title)),
+                        const SizedBox(width: 8),
+                        Text(label),
+                      ],
+                    ),
+                  ),
+                ),
+                TVSliderWrapper(
+                  value: sliderVal,
+                  min: 0,
+                  max: max,
+                  divisions: widget.options.length - 1,
+                  onChanged: (double value) {
+                    setState(() => _dragValue = value);
+                  },
+                  onChangeEnd: save,
+                  child: SliderTheme(
+                    data: m3eSliderTheme(context),
+                    child: Slider(
+                      focusNode: isTV ? _sliderFocusNode : null,
+                      value: sliderVal.clamp(0, max),
+                      max: max,
+                      divisions: widget.options.length - 1,
+                      label: label,
+                      onChanged: (double value) {
+                        setState(() => _dragValue = value);
+                      },
+                      onChangeEnd: save,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Source-specific settings section — reads/writes generic source config.
 class _SourceSpecificSection extends StatefulWidget {
-  const _SourceSpecificSection({super.key});
+  const _SourceSpecificSection({super.key, required this.highlightSignal});
+
+  final ValueListenable<AppFixHighlightSignal?> highlightSignal;
 
   @override
   State<_SourceSpecificSection> createState() => _SourceSpecificSectionState();
 }
 
 class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
-  late final TextEditingController _githubPatController;
+  final GlobalKey _accessTokensRowKey = GlobalKey();
   late final TextEditingController _hubProxyController;
-  late final TextEditingController _gitlabPatController;
-  // Stored pref values as of the last sync, so [didChangeDependencies] can tell
-  // an external write (a backup import rewrites these keys with no user
-  // involvement) apart from the user's own unsaved typing.
-  String _storedGithubPat = '';
+
+  BuildContext? get accessTokensRowContext =>
+      _accessTokensRowKey.currentContext;
+  // Stored pref value as of the last sync, so [didChangeDependencies] can tell
+  // an external write (a backup import rewrites this key with no user
+  // involvement) apart from the user's own typing.
   String _storedHubProxy = '';
-  String _storedGitlabPat = '';
-  bool _githubChecking = false;
-  bool _gitlabChecking = false;
-
-  bool get isGithubDirty {
-    final String currentText = _githubPatController.text.trim();
-    final SettingsProvider sp = context.read<SettingsProvider>();
-    final String savedText = sp.getSettingString(GitHub.githubCredsKey) ?? '';
-    return currentText != savedText;
-  }
-
-  bool get isGitlabDirty {
-    final String currentText = _gitlabPatController.text.trim();
-    final SettingsProvider sp = context.read<SettingsProvider>();
-    final String savedText = sp.getSettingString('gitlab-creds') ?? '';
-    return currentText != savedText;
-  }
-
-  void discardChanges() {
-    final SettingsProvider sp = context.read<SettingsProvider>();
-    _storedGithubPat = sp.getSettingString(GitHub.githubCredsKey) ?? '';
-    _storedGitlabPat = sp.getSettingString('gitlab-creds') ?? '';
-    _githubPatController.text = _storedGithubPat;
-    _gitlabPatController.text = _storedGitlabPat;
-    setState(() {});
-  }
 
   @override
   void initState() {
     super.initState();
     final SettingsProvider sp = context.read<SettingsProvider>();
-    _storedGithubPat = sp.getSettingString(GitHub.githubCredsKey) ?? '';
     _storedHubProxy = sp.getSettingString(GitHub.githubReqPrefixKey) ?? '';
-    _storedGitlabPat = sp.getSettingString('gitlab-creds') ?? '';
-    _githubPatController = TextEditingController(text: _storedGithubPat);
     _hubProxyController = TextEditingController(text: _storedHubProxy);
-    _gitlabPatController = TextEditingController(text: _storedGitlabPat);
   }
 
-  // Home keeps every tab mounted, so this section - and the controllers seeded
-  // once in initState - survives an import run on the Import/Export tab.
-  // Nothing else re-reads the prefs, so the fields kept showing the pre-import
-  // text and the dirty getters above read that stale text as unsaved user
-  // input, raising the discard-changes dialog over an edit nobody made.
-  //
-  // Both guards matter: the stored-value comparison limits re-seeding to
-  // external writes so genuine unsaved typing isn't wiped by an unrelated
-  // settings notification, and the text comparison skips a write the field
-  // already reflects (the hub proxy saves on every keystroke, and assigning
-  // `text` would drop the cursor to the end mid-edit).
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final SettingsProvider sp = context.read<SettingsProvider>();
-    final String storedGithubPat =
-        sp.getSettingString(GitHub.githubCredsKey) ?? '';
-    if (storedGithubPat != _storedGithubPat) {
-      _storedGithubPat = storedGithubPat;
-      if (_githubPatController.text != storedGithubPat) {
-        _githubPatController.text = storedGithubPat;
-      }
-    }
     final String storedHubProxy =
         sp.getSettingString(GitHub.githubReqPrefixKey) ?? '';
     if (storedHubProxy != _storedHubProxy) {
@@ -1524,20 +2288,11 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
         _hubProxyController.text = storedHubProxy;
       }
     }
-    final String storedGitlabPat = sp.getSettingString('gitlab-creds') ?? '';
-    if (storedGitlabPat != _storedGitlabPat) {
-      _storedGitlabPat = storedGitlabPat;
-      if (_gitlabPatController.text != storedGitlabPat) {
-        _gitlabPatController.text = storedGitlabPat;
-      }
-    }
   }
 
   @override
   void dispose() {
-    _githubPatController.dispose();
     _hubProxyController.dispose();
-    _gitlabPatController.dispose();
     super.dispose();
   }
 
@@ -1545,184 +2300,71 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
   Widget build(BuildContext context) {
     final SettingsProvider sp = context.watch<SettingsProvider>();
     final ColorScheme cs = Theme.of(context).colorScheme;
+    final List<String> configuredTokenLabels = loadSavedAccessTokens(sp)
+        .map((SavedAccessTokenEntry entry) => entry.label)
+        .toList();
 
     return M3eExpressiveSettingsCard(
       colorScheme: cs,
       items: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            kM3eSettingsCardHorizontalInset,
-            12,
-            kM3eSettingsCardTrailingInset,
-            12,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+        // Opt-in pinning for GitHub, Codeberg, GitLab and RuStore requests
+        // (upstream #3065, requested in #2916).
+        ListTile(
+          title: Text(tr('enableCertificatePinning')),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                children: [
-                  Text(
-                    tr('personalAccessTokenPAT'),
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  HelpHintIcon(
-                    message: tr('patExplanationTooltip'),
-                    size: 18,
-                    padding: const EdgeInsets.only(left: 8),
-                  ),
-                ],
+              HelpHintIcon(
+                message: tr('enableCertificatePinningHelp'),
+                size: 20,
+                padding: EdgeInsets.zero,
               ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _githubPatController,
-                      obscureText: true,
-                      decoration:
-                          appPageOutlinedInputDecoration(
-                            context,
-                            labelText: tr('githubPATLabel'),
-                            isDense: true,
-                          ).copyWith(
-                            suffixIcon: IconButton(
-                              icon: const Icon(Icons.open_in_new_rounded),
-                              onPressed: () => launchUrlString(
-                                'https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens',
-                                mode: LaunchMode.externalApplication,
-                              ),
-                              tooltip: tr('about'),
-                            ),
-                          ),
-                      onChanged: (val) {
-                        setState(() {});
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Builder(
-                    builder: (context) {
-                      final String enteredText = _githubPatController.text
-                          .trim();
-                      final String savedText =
-                          sp.getSettingString(GitHub.githubCredsKey) ?? '';
-                      final bool isDirty = enteredText != savedText;
-                      final bool isValidated = GitHub.hasValidatedPAT(
-                        enteredText,
-                        sp,
-                      );
-                      final bool buttonIsEnabled =
-                          isDirty || (enteredText.isNotEmpty && !isValidated);
-
-                      return SizedBox(
-                        width: 48,
-                        height: 56,
-                        child: Center(
-                          child: _githubChecking
-                              ? SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: ExpressiveLoadingIndicator(
-                                    color: cs.primary,
-                                    constraints: const BoxConstraints.tightFor(
-                                      width: 20,
-                                      height: 20,
-                                    ),
-                                  ),
-                                )
-                              // Show the validated shield only when the PAT is
-                              // BOTH validated AND actually saved (!isDirty).
-                              // Keying the shield on the stored fingerprint
-                              // alone hid the save button when a matching
-                              // fingerprint existed without saved creds (e.g.
-                              // validated via the add-app form), stranding the
-                              // field dirty with no way to persist it.
-                              : (GitHub.hasValidatedPAT(enteredText, sp) &&
-                                        !isDirty
-                                    ? Tooltip(
-                                        message: tr('githubPATValidated'),
-                                        child: Icon(
-                                          Icons.verified_user,
-                                          color: cs.primary,
-                                        ),
-                                      )
-                                    : IconButton.filledTonal(
-                                        icon: const Icon(Icons.save_rounded),
-                                        onPressed: buttonIsEnabled
-                                            ? () async {
-                                                FocusManager
-                                                    .instance
-                                                    .primaryFocus
-                                                    ?.unfocus();
-                                                if (enteredText.isEmpty) {
-                                                  sp.setSettingString(
-                                                    GitHub.githubCredsKey,
-                                                    '',
-                                                  );
-                                                  GitHub.clearPATValidation(sp);
-                                                  ScaffoldMessenger.of(
-                                                    context,
-                                                  ).showSnackBar(
-                                                    buildAppSnackBar(
-                                                      context,
-                                                      tr('dismiss'),
-                                                    ),
-                                                  );
-                                                  setState(() {});
-                                                  return;
-                                                }
-                                                setState(() {
-                                                  _githubChecking = true;
-                                                });
-                                                final String? error =
-                                                    await GitHub.validatePAT(
-                                                      enteredText,
-                                                    );
-                                                if (!context.mounted) return;
-                                                setState(() {
-                                                  _githubChecking = false;
-                                                });
-                                                if (error == null) {
-                                                  sp.setSettingString(
-                                                    GitHub.githubCredsKey,
-                                                    enteredText,
-                                                  );
-                                                  GitHub.storePATValidation(
-                                                    enteredText,
-                                                    sp,
-                                                  );
-                                                  ScaffoldMessenger.of(
-                                                    context,
-                                                  ).showSnackBar(
-                                                    buildAppSnackBar(
-                                                      context,
-                                                      tr('githubPATValidated'),
-                                                      type: ToastType.success,
-                                                    ),
-                                                  );
-                                                } else {
-                                                  ScaffoldMessenger.of(
-                                                    context,
-                                                  ).showSnackBar(
-                                                    buildAppSnackBar(
-                                                      context,
-                                                      error,
-                                                      type: ToastType.error,
-                                                    ),
-                                                  );
-                                                }
-                                              }
-                                            : null,
-                                      )),
-                        ),
-                      );
-                    },
-                  ),
-                ],
+              AppSwitch(
+                semanticLabel: tr('enableCertificatePinning'),
+                value: sp.enableCertificatePinning,
+                onChanged: (bool value) => sp.enableCertificatePinning = value,
               ),
             ],
+          ),
+          onTap: () =>
+              sp.enableCertificatePinning = !sp.enableCertificatePinning,
+        ),
+        ListTile(
+          title: Text(tr('useAndroidCertStore')),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              HelpHintIcon(
+                message: tr('useAndroidCertStoreHelp'),
+                size: 20,
+                padding: EdgeInsets.zero,
+              ),
+              AppSwitch(
+                semanticLabel: tr('useAndroidCertStore'),
+                value: sp.useAndroidCertStore,
+                onChanged: (bool value) => sp.useAndroidCertStore = value,
+              ),
+            ],
+          ),
+          onTap: () => sp.useAndroidCertStore = !sp.useAndroidCertStore,
+        ),
+        AppFixHighlight(
+          targets: const {AppFixTarget.settingsAccessTokens},
+          signal: widget.highlightSignal,
+          child: KeyedSubtree(
+            key: _accessTokensRowKey,
+            child: ListTile(
+              title: Text(tr('accessTokens')),
+              subtitle: Text(
+                configuredTokenLabels.isEmpty
+                    ? tr('accessTokensNoTokensConfigured')
+                    : configuredTokenLabels.join(', '),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => showAccessTokensSheet(context),
+            ),
           ),
         ),
         Padding(
@@ -1743,9 +2385,8 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
                 ).copyWith(
                   suffixIcon: IconButton(
                     icon: const Icon(Icons.open_in_new_rounded),
-                    onPressed: () => launchUrlString(
+                    onPressed: () => _openExternalUrl(
                       'https://github.com/sky22333/hubproxy',
-                      mode: LaunchMode.externalApplication,
                     ),
                     tooltip: tr('about'),
                   ),
@@ -1768,152 +2409,6 @@ class _SourceSpecificSectionState extends State<_SourceSpecificSection> {
           onChanged: (val) {
             sp.setSettingBool('checkRepoRename', val);
           },
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            kM3eSettingsCardHorizontalInset,
-            12,
-            kM3eSettingsCardTrailingInset,
-            12,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _gitlabPatController,
-                  obscureText: true,
-                  decoration:
-                      appPageOutlinedInputDecoration(
-                        context,
-                        labelText: tr('gitlabPATLabel'),
-                        isDense: true,
-                      ).copyWith(
-                        suffixIcon: IconButton(
-                          icon: const Icon(Icons.open_in_new_rounded),
-                          onPressed: () => launchUrlString(
-                            'https://docs.gitlab.com/ee/user/profile/personal_access_tokens.html#create-a-personal-access-token',
-                            mode: LaunchMode.externalApplication,
-                          ),
-                          tooltip: tr('about'),
-                        ),
-                      ),
-                  onChanged: (val) {
-                    setState(() {});
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              Builder(
-                builder: (context) {
-                  final String enteredText = _gitlabPatController.text.trim();
-                  final String savedText =
-                      sp.getSettingString('gitlab-creds') ?? '';
-                  final bool isDirty = enteredText != savedText;
-                  final bool isValidated = GitLab.hasValidatedPAT(
-                    enteredText,
-                    sp,
-                  );
-                  final bool buttonIsEnabled =
-                      isDirty || (enteredText.isNotEmpty && !isValidated);
-
-                  return SizedBox(
-                    width: 48,
-                    height: 56,
-                    child: Center(
-                      child: _gitlabChecking
-                          ? SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: ExpressiveLoadingIndicator(
-                                color: cs.primary,
-                                constraints: const BoxConstraints.tightFor(
-                                  width: 20,
-                                  height: 20,
-                                ),
-                              ),
-                            )
-                          // Shield only when validated AND saved (see the GitHub
-                          // field above for why fingerprint-alone is wrong).
-                          : (GitLab.hasValidatedPAT(enteredText, sp) && !isDirty
-                                ? Tooltip(
-                                    message: tr('gitlabPATValidated'),
-                                    child: Icon(
-                                      Icons.verified_user,
-                                      color: cs.primary,
-                                    ),
-                                  )
-                                : IconButton.filledTonal(
-                                    icon: const Icon(Icons.save_rounded),
-                                    onPressed: buttonIsEnabled
-                                        ? () async {
-                                            FocusManager.instance.primaryFocus
-                                                ?.unfocus();
-                                            if (enteredText.isEmpty) {
-                                              sp.setSettingString(
-                                                'gitlab-creds',
-                                                '',
-                                              );
-                                              GitLab.clearPATValidation(sp);
-                                              ScaffoldMessenger.of(
-                                                context,
-                                              ).showSnackBar(
-                                                buildAppSnackBar(
-                                                  context,
-                                                  tr('dismiss'),
-                                                ),
-                                              );
-                                              setState(() {});
-                                              return;
-                                            }
-                                            setState(() {
-                                              _gitlabChecking = true;
-                                            });
-                                            final String? error =
-                                                await GitLab.validatePAT(
-                                                  enteredText,
-                                                );
-                                            if (!context.mounted) return;
-                                            setState(() {
-                                              _gitlabChecking = false;
-                                            });
-                                            if (error == null) {
-                                              sp.setSettingString(
-                                                'gitlab-creds',
-                                                enteredText,
-                                              );
-                                              GitLab.storePATValidation(
-                                                enteredText,
-                                                sp,
-                                              );
-                                              ScaffoldMessenger.of(
-                                                context,
-                                              ).showSnackBar(
-                                                buildAppSnackBar(
-                                                  context,
-                                                  tr('gitlabPATValidated'),
-                                                  type: ToastType.success,
-                                                ),
-                                              );
-                                            } else {
-                                              ScaffoldMessenger.of(
-                                                context,
-                                              ).showSnackBar(
-                                                buildAppSnackBar(
-                                                  context,
-                                                  error,
-                                                  type: ToastType.error,
-                                                ),
-                                              );
-                                            }
-                                          }
-                                        : null,
-                                  )),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
         ),
       ],
     );
@@ -1961,15 +2456,18 @@ class _AppearanceSection extends StatelessWidget {
     return M3eExpressiveSettingsCard(
       colorScheme: cs,
       items: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            kM3eSettingsCardHorizontalInset,
-            12,
-            kM3eSettingsCardHorizontalInset,
-            4,
+        if (AppLanguage.usesSystemSetting)
+          const _SystemLanguageTile()
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              kM3eSettingsCardHorizontalInset,
+              12,
+              kM3eSettingsCardHorizontalInset,
+              4,
+            ),
+            child: _LocaleMenu(sp: sp),
           ),
-          child: _LocaleMenu(sp: sp),
-        ),
         _CustomFontTile(sp: sp),
         const _UiScaleSlider(),
         const _CardCornerScaleSlider(),
@@ -2086,10 +2584,10 @@ class _CustomFontTile extends StatelessWidget {
 
   Future<void> _pickFont(BuildContext context) async {
     try {
-      final bool? proceed = await showDialog<bool>(
+      final bool? proceed = await showAppDialog<bool>(
         context: context,
         builder: (BuildContext dialogContext) {
-          return AlertDialog(
+          return AppAlertDialog(
             title: Text(tr('settingsCustomFontChoose')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('settingsCustomFontChooseExplanation')),
@@ -2108,26 +2606,34 @@ class _CustomFontTile extends StatelessWidget {
       );
       if (proceed != true) return;
 
-      final PlatformFile? picked = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['ttf', 'otf'],
-      );
-      if (picked == null || picked.path == null) return;
-      final String pickedPath = picked.path!;
+      // Any file: fonts have no MIME type every phone agrees on. What isn't a
+      // TTF or OTF font is turned down below.
+      final PickedDocument? picked = await pickFile();
+      if (picked == null) return;
+      final Uint8List bytes = picked.bytes;
+      final String? pickedName = picked.name;
+      final String? nameExt = pickedName != null && pickedName.contains('.')
+          ? pickedName.split('.').last.toLowerCase()
+          : null;
+      if (nameExt != null && nameExt != 'ttf' && nameExt != 'otf') {
+        throw FormatException('Not a TTF or OTF font: $pickedName');
+      }
+      // With no name to go by, an OpenType font with CFF outlines starts with
+      // `OTTO`; the others are TrueType.
+      final String ext =
+          nameExt ??
+          (bytes.length >= 4 && ascii.decode(bytes.sublist(0, 4)) == 'OTTO'
+              ? 'otf'
+              : 'ttf');
 
       final Directory appDocDir = await getApplicationDocumentsDirectory();
       final Directory fontsDir = Directory('${appDocDir.path}/fonts');
       await fontsDir.create(recursive: true);
-      final String ext = pickedPath.split('.').last.toLowerCase();
       final String targetPath = '${fontsDir.path}/custom_font.$ext';
-
-      final File sourceFile = File(pickedPath);
-      final Uint8List bytes = await sourceFile.readAsBytes();
 
       // Read font name from metadata
       final String? parsedName = _readFontName(bytes);
-      final String displayName =
-          parsedName ?? pickedPath.split(Platform.pathSeparator).last;
+      final String displayName = parsedName ?? pickedName ?? 'custom_font.$ext';
 
       // Verify the font by temporarily loading it
       final FontLoader fontLoader = FontLoader('TempCustomFontTest');
@@ -2253,6 +2759,30 @@ class _LocaleMenu extends StatelessWidget {
   }
 }
 
+/// Where Android's per-app language screen replaces the in-app list
+/// ([AppLanguage]): the language ObtainX shows, opening that screen.
+class _SystemLanguageTile extends StatelessWidget {
+  const _SystemLanguageTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final Locale shown = context.locale;
+    final String name =
+        supportedLocales
+            .where((MapEntry<Locale, String> e) => e.key == shown)
+            .firstOrNull
+            ?.value ??
+        shown.toLanguageTag();
+    return ListTile(
+      leading: const Icon(Icons.language_rounded),
+      title: Text(tr('language')),
+      subtitle: Text(name),
+      trailing: const Icon(Icons.open_in_new_rounded),
+      onTap: () => unawaited(AppLanguage.openSystemSettings()),
+    );
+  }
+}
+
 class _UiScaleSlider extends StatefulWidget {
   const _UiScaleSlider();
 
@@ -2301,11 +2831,14 @@ class _UiScaleSliderState extends State<_UiScaleSlider> {
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text(tr('uiScale'))),
-                      Text('${(value * 100).round()}%'),
-                    ],
+                  child: DefaultTextStyle.merge(
+                    style: m3eSliderTitleStyle(context),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(tr('uiScale'))),
+                        Text('${(value * 100).round()}%'),
+                      ],
+                    ),
                   ),
                 ),
                 TVSliderWrapper(
@@ -2325,14 +2858,7 @@ class _UiScaleSliderState extends State<_UiScaleSlider> {
                     setState(() => _dragValue = null);
                   },
                   child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 16,
-                      trackShape: const _GappedTrackShape(),
-                      thumbShape: const _VerticalBarThumbShape(),
-                      activeTickMarkColor: cs.onPrimary,
-                      inactiveTickMarkColor: cs.primary,
-                      overlayShape: SliderComponentShape.noOverlay,
-                    ),
+                    data: m3eSliderTheme(context),
                     child: Slider(
                       focusNode: isTV ? _sliderFocusNode : null,
                       min: SettingsProvider.appUiScaleMin,
@@ -2414,11 +2940,14 @@ class _CardCornerScaleSliderState extends State<_CardCornerScaleSlider> {
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text(tr('cardCorners'))),
-                      Text('${(value * 100).round()}%'),
-                    ],
+                  child: DefaultTextStyle.merge(
+                    style: m3eSliderTitleStyle(context),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(tr('cardCorners'))),
+                        Text('${(value * 100).round()}%'),
+                      ],
+                    ),
                   ),
                 ),
                 TVSliderWrapper(
@@ -2438,14 +2967,7 @@ class _CardCornerScaleSliderState extends State<_CardCornerScaleSlider> {
                     setState(() => _dragValue = null);
                   },
                   child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 16,
-                      trackShape: const _GappedTrackShape(),
-                      thumbShape: const _VerticalBarThumbShape(),
-                      activeTickMarkColor: cs.onPrimary,
-                      inactiveTickMarkColor: cs.primary,
-                      overlayShape: SliderComponentShape.noOverlay,
-                    ),
+                    data: m3eSliderTheme(context),
                     child: Slider(
                       focusNode: isTV ? _sliderFocusNode : null,
                       min: SettingsProvider.cardCornerScaleMin,
@@ -2490,6 +3012,7 @@ class _WarningsSection extends StatelessWidget {
     sp.hideBatteryOptimizationWarning,
     sp.hideTrackOnlyWarning,
     sp.hideAPKOriginWarning,
+    sp.verifySigningCertHashes,
     sp.showAppDowngradeError,
   );
 
@@ -2517,6 +3040,28 @@ class _WarningsSection extends StatelessWidget {
           title: Text(tr('showAPKOriginWarnings')),
           value: !sp.hideAPKOriginWarning,
           onChanged: (value) => sp.hideAPKOriginWarning = !value,
+        ),
+        // Upstream #2922. A warning, so it lives here, not in Integrations
+        // (no third-party tool involved). An app's own expected hashes block
+        // regardless of this toggle.
+        ListTile(
+          title: Text(tr('verifySigningCertHashes')),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              HelpHintIcon(
+                message: tr('verifySigningCertHashesHelp'),
+                size: 20,
+                padding: EdgeInsets.zero,
+              ),
+              AppSwitch(
+                semanticLabel: tr('verifySigningCertHashes'),
+                value: sp.verifySigningCertHashes,
+                onChanged: (bool value) => sp.verifySigningCertHashes = value,
+              ),
+            ],
+          ),
+          onTap: () => sp.verifySigningCertHashes = !sp.verifySigningCertHashes,
         ),
         AppSwitchListTile(
           title: Text(tr('showAppDowngradeError')),
@@ -2619,7 +3164,9 @@ class _InteractionSection extends StatelessWidget {
 }
 
 class _IntegrationsSection extends StatefulWidget {
-  const _IntegrationsSection({super.key});
+  const _IntegrationsSection({super.key, required this.highlightSignal});
+
+  final ValueListenable<AppFixHighlightSignal?> highlightSignal;
 
   @override
   State<_IntegrationsSection> createState() => _IntegrationsSectionState();
@@ -2627,8 +3174,11 @@ class _IntegrationsSection extends StatefulWidget {
 
 class _IntegrationsSectionState extends State<_IntegrationsSection>
     with WidgetsBindingObserver {
+  final GlobalKey _installerRowKey = GlobalKey();
   bool _appManagerInstalled = false;
-  bool _letMeDowngradeInstalled = false;
+  bool _downgradeModuleInstalled = false;
+
+  BuildContext? get installerRowContext => _installerRowKey.currentContext;
   bool _loading = true;
   late final TextEditingController _virusTotalApiKeyController;
   // Stored pref value as of the last sync - see [didChangeDependencies].
@@ -2700,14 +3250,14 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
   }
 
   Future<void> _checkInstalledApps() async {
-    final results = await Future.wait([
+    final (appManagerInfo, downgradeModuleInstalled) = await (
       getInstalledInfo('io.github.muntashirakon.AppManager'),
-      getInstalledInfo('com.berdik.letmedowngrade'),
-    ]);
+      isDowngradeModuleInstalled(),
+    ).wait;
     if (mounted) {
       setState(() {
-        _appManagerInstalled = results[0] != null;
-        _letMeDowngradeInstalled = results[1] != null;
+        _appManagerInstalled = appManagerInfo != null;
+        _downgradeModuleInstalled = downgradeModuleInstalled;
         _loading = false;
       });
     }
@@ -2717,7 +3267,7 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
     sp.openAppInfoInAppManager,
     sp.beforeNewInstallsShareToAppVerifier,
     sp.enableVirusTotalScanning,
-    sp.enableLetMeDowngrade,
+    sp.enableDowngradeModules,
     sp.installerMode,
     sp.shizukuPretendToBeGooglePlay,
     // The API key drives the field text and, with its validation fingerprint,
@@ -2737,57 +3287,51 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
     return M3eExpressiveSettingsCard(
       colorScheme: cs,
       items: [
-        ListTile(
-          title: Text(
-            tr('openAppInfoInAppManager'),
-            style: TextStyle(
-              color: _loading
-                  ? cs.onSurface.withValues(alpha: 0.38)
-                  : _appManagerInstalled
-                  ? null
-                  : cs.onSurface.withValues(alpha: 0.38),
-            ),
-          ),
-          onTap: !_loading && !_appManagerInstalled
-              ? () => ScaffoldMessenger.of(context).showSnackBar(
-                  buildAppSnackBar(
-                    context,
-                    tr('appManagerNotInstalledSnackbar'),
-                    type: ToastType.warning,
-                  ),
-                )
+        ExplainedWhenOff(
+          reason: !_loading && !_appManagerInstalled
+              ? tr('appManagerNotInstalledSnackbar')
               : null,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: tr('about'),
-                onPressed: () {
-                  launchUrlString(
-                    tr('aboutAppManagerUrl'),
-                    mode: LaunchMode.externalApplication,
-                  );
-                },
-                style: IconButton.styleFrom(
-                  foregroundColor: cs.onSurfaceVariant,
-                  iconSize: 20,
-                  padding: const EdgeInsets.all(4),
-                  minimumSize: const Size(32, 32),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  visualDensity: VisualDensity.compact,
+          child: ListTile(
+            title: Text(
+              tr('openAppInfoInAppManager'),
+              style: TextStyle(
+                color: _loading
+                    ? cs.onSurface.withValues(alpha: 0.38)
+                    : _appManagerInstalled
+                    ? null
+                    : cs.onSurface.withValues(alpha: 0.38),
+              ),
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: tr('about'),
+                  onPressed: () {
+                    _openExternalUrl(tr('aboutAppManagerUrl'));
+                  },
+                  style: IconButton.styleFrom(
+                    foregroundColor: cs.onSurfaceVariant,
+                    iconSize: 20,
+                    padding: const EdgeInsets.all(4),
+                    minimumSize: const Size(32, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  icon: const Icon(Icons.open_in_new_rounded),
                 ),
-                icon: const Icon(Icons.open_in_new_rounded),
-              ),
-              AppSwitch(
-                value:
-                    !_loading &&
-                    _appManagerInstalled &&
-                    sp.openAppInfoInAppManager,
-                onChanged: !_loading && _appManagerInstalled
-                    ? (bool value) => sp.openAppInfoInAppManager = value
-                    : null,
-              ),
-            ],
+                AppSwitch(
+                  semanticLabel: tr('openAppInfoInAppManager'),
+                  value:
+                      !_loading &&
+                      _appManagerInstalled &&
+                      sp.openAppInfoInAppManager,
+                  onChanged: !_loading && _appManagerInstalled
+                      ? (bool value) => sp.openAppInfoInAppManager = value
+                      : null,
+                ),
+              ],
+            ),
           ),
         ),
         ListTile(
@@ -2806,6 +3350,7 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
                 padding: EdgeInsets.zero,
               ),
               AppSwitch(
+                semanticLabel: tr('beforeNewInstallsShareToAppVerifier'),
                 value: !_loading && sp.beforeNewInstallsShareToAppVerifier,
                 onChanged: !_loading
                     ? (bool value) =>
@@ -2815,57 +3360,41 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
             ],
           ),
         ),
-        ListTile(
-          title: Text(
-            tr('enableLetMeDowngrade'),
-            style: TextStyle(
-              color: _loading
-                  ? cs.onSurface.withValues(alpha: 0.38)
-                  : _letMeDowngradeInstalled
-                  ? null
-                  : cs.onSurface.withValues(alpha: 0.38),
-            ),
-          ),
-          onTap: !_loading && !_letMeDowngradeInstalled
-              ? () => ScaffoldMessenger.of(context).showSnackBar(
-                  buildAppSnackBar(
-                    context,
-                    tr('letMeDowngradeNotInstalledSnackbar'),
-                    type: ToastType.warning,
-                  ),
-                )
+        ExplainedWhenOff(
+          reason: !_loading && !_downgradeModuleInstalled
+              ? tr('downgradeModuleNotInstalledSnackbar')
               : null,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: tr('about'),
-                onPressed: () {
-                  launchUrlString(
-                    tr('aboutLetMeDowngradeUrl'),
-                    mode: LaunchMode.externalApplication,
-                  );
-                },
-                style: IconButton.styleFrom(
-                  foregroundColor: cs.onSurfaceVariant,
-                  iconSize: 20,
-                  padding: const EdgeInsets.all(4),
-                  minimumSize: const Size(32, 32),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  visualDensity: VisualDensity.compact,
+          child: ListTile(
+            title: Text(
+              tr('enableDowngradeModules'),
+              style: TextStyle(
+                color: _loading
+                    ? cs.onSurface.withValues(alpha: 0.38)
+                    : _downgradeModuleInstalled
+                    ? null
+                    : cs.onSurface.withValues(alpha: 0.38),
+              ),
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                HelpHintIcon(
+                  message: tr('downgradeModulesTooltip'),
+                  size: 20,
+                  padding: EdgeInsets.zero,
                 ),
-                icon: const Icon(Icons.open_in_new_rounded),
-              ),
-              AppSwitch(
-                value:
-                    !_loading &&
-                    _letMeDowngradeInstalled &&
-                    sp.enableLetMeDowngrade,
-                onChanged: !_loading && _letMeDowngradeInstalled
-                    ? (bool value) => sp.enableLetMeDowngrade = value
-                    : null,
-              ),
-            ],
+                AppSwitch(
+                  semanticLabel: tr('enableDowngradeModules'),
+                  value:
+                      !_loading &&
+                      _downgradeModuleInstalled &&
+                      sp.enableDowngradeModules,
+                  onChanged: !_loading && _downgradeModuleInstalled
+                      ? (bool value) => sp.enableDowngradeModules = value
+                      : null,
+                ),
+              ],
+            ),
           ),
         ),
         Builder(
@@ -2874,32 +3403,36 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
                 sp.getSettingString(virusTotalApiKeyKey) ?? '';
             final bool hasValidatedKey =
                 savedApiKey.isNotEmpty && hasValidatedApiKey(savedApiKey, sp);
-            return ListTile(
-              title: Text(tr('enableVirusTotalScanning')),
-              onTap: !hasValidatedKey
-                  ? () => ScaffoldMessenger.of(context).showSnackBar(
-                      buildAppSnackBar(
-                        context,
-                        tr('virusTotalNotValidatedSnackbar'),
-                        type: ToastType.warning,
-                      ),
-                    )
-                  : null,
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  HelpHintIcon(
-                    message: tr('virusTotalScanningTooltip'),
-                    size: 20,
-                    padding: EdgeInsets.zero,
+            return ExplainedWhenOff(
+              reason: hasValidatedKey
+                  ? null
+                  : tr('virusTotalNotValidatedSnackbar'),
+              child: ListTile(
+                title: Text(
+                  tr('enableVirusTotalScanning'),
+                  style: TextStyle(
+                    color: hasValidatedKey
+                        ? null
+                        : cs.onSurface.withValues(alpha: 0.38),
                   ),
-                  AppSwitch(
-                    value: hasValidatedKey && sp.enableVirusTotalScanning,
-                    onChanged: hasValidatedKey
-                        ? (bool value) => sp.enableVirusTotalScanning = value
-                        : null,
-                  ),
-                ],
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    HelpHintIcon(
+                      message: tr('virusTotalScanningTooltip'),
+                      size: 20,
+                      padding: EdgeInsets.zero,
+                    ),
+                    AppSwitch(
+                      semanticLabel: tr('enableVirusTotalScanning'),
+                      value: hasValidatedKey && sp.enableVirusTotalScanning,
+                      onChanged: hasValidatedKey
+                          ? (bool value) => sp.enableVirusTotalScanning = value
+                          : null,
+                    ),
+                  ],
+                ),
               ),
             );
           },
@@ -2925,9 +3458,8 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
                       ).copyWith(
                         suffixIcon: IconButton(
                           icon: const Icon(Icons.open_in_new_rounded),
-                          onPressed: () => launchUrlString(
+                          onPressed: () => _openExternalUrl(
                             'https://www.virustotal.com/gui/my-apikey',
-                            mode: LaunchMode.externalApplication,
                           ),
                           tooltip: tr('about'),
                         ),
@@ -2977,8 +3509,7 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
                                     icon: const Icon(Icons.save_rounded),
                                     onPressed: buttonIsEnabled
                                         ? () async {
-                                            FocusManager.instance.primaryFocus
-                                                ?.unfocus();
+                                            unfocusTextInput();
                                             if (enteredText.isEmpty) {
                                               sp.setSettingString(
                                                 virusTotalApiKeyKey,
@@ -3023,15 +3554,14 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
                                               setState(() {});
                                             } else {
                                               clearApiKeyValidation(sp);
-                                              ScaffoldMessenger.of(
-                                                context,
-                                              ).showSnackBar(
-                                                buildAppSnackBar(
-                                                  context,
-                                                  error,
-                                                  type: ToastType.error,
-                                                ),
-                                              );
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                    buildAppSnackBar(
+                                                      context,
+                                                      error,
+                                                      type: ToastType.error,
+                                                    ),
+                                                  );
                                             }
                                           }
                                         : null,
@@ -3043,94 +3573,126 @@ class _IntegrationsSectionState extends State<_IntegrationsSection>
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            kM3eSettingsCardHorizontalInset,
-            12,
-            kM3eSettingsCardHorizontalInset,
-            12,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              appDropdownField<String>(
-                key: ValueKey('installerMode_${sp.installerMode}'),
-                context: context,
-                value: sp.installerMode,
-                labelText: tr('installerMode'),
-                updateInternalValueOnChange: false,
-                items: [
-                  DropdownMenuItem<String>(
-                    value: 'system',
-                    child: Text(tr('installerModeStock')),
-                  ),
-                  DropdownMenuItem<String>(
-                    value: 'shizuku',
-                    child: Text(tr('installerModeShizuku')),
-                  ),
-                  DropdownMenuItem<String>(
-                    value: 'dhizuku',
-                    child: Text(tr('installerModeDhizuku')),
-                  ),
-                  DropdownMenuItem<String>(
-                    value: 'external',
-                    child: Text(tr('installerModeThirdParty')),
-                  ),
-                ],
-                onChanged: (String? mode) async {
-                  if (mode == null) return;
-                  if (mode == 'shizuku' || mode == 'dhizuku') {
-                    final String binderNotFoundKey = mode == 'dhizuku'
-                        ? 'dhizukuBinderNotFound'
-                        : 'shizukuBinderNotFound';
-                    final shizuku.InstallerMode pluginMode = mode == 'dhizuku'
-                        ? shizuku.InstallerMode.dhizuku
-                        : shizuku.InstallerMode.shizuku;
-                    String? resCode;
-                    try {
-                      resCode = await checkShizukuPluginPermission(pluginMode);
-                    } on Exception {
-                      if (!context.mounted) return;
-                      showError(ObtainiumError(tr(binderNotFoundKey)));
-                      return;
-                    }
-                    if (!context.mounted) return;
-                    if (isShizukuPluginPermissionGranted(pluginMode, resCode)) {
-                      sp.installerMode = mode;
-                    } else {
-                      switch (resCode) {
-                        case 'services_not_found':
-                          showError(ObtainiumError(tr(binderNotFoundKey)));
-                        case 'old_shizuku':
-                          showError(ObtainiumError(tr('shizukuOld')));
-                        case 'old_android_with_adb':
-                          showError(
-                            ObtainiumError(tr('shizukuOldAndroidWithADB')),
-                          );
-                        default:
-                          showError(ObtainiumError(tr('cancelled')));
-                      }
-                    }
-                  } else {
-                    sp.installerMode = mode;
-                  }
-                },
+        AppFixHighlight(
+          targets: const {
+            AppFixTarget.settingsInstallerFix,
+            AppFixTarget.settingsInstallerSetup,
+          },
+          signal: widget.highlightSignal,
+          child: KeyedSubtree(
+            key: _installerRowKey,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                kM3eSettingsCardHorizontalInset,
+                12,
+                kM3eSettingsCardHorizontalInset,
+                12,
               ),
-              if (sp.installerMode == 'shizuku')
-                AppSwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(tr('shizukuPretendToBeGooglePlay')),
-                  value: sp.shizukuPretendToBeGooglePlay,
-                  onChanged: (bool value) =>
-                      sp.shizukuPretendToBeGooglePlay = value,
-                ),
-              if (sp.installerMode == 'external')
-                const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: _ExternalInstallerTile(),
-                ),
-            ],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  appDropdownField<String>(
+                    key: ValueKey('installerMode_${sp.installerMode}'),
+                    context: context,
+                    value: sp.installerMode,
+                    labelText: tr('installerMode'),
+                    updateInternalValueOnChange: false,
+                    items: [
+                      DropdownMenuItem<String>(
+                        value: 'system',
+                        child: Text(tr('installerModeStock')),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'shizuku',
+                        child: Text(tr('installerModeShizuku')),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'dhizuku',
+                        child: Text(tr('installerModeDhizuku')),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'external',
+                        child: Text(tr('installerModeThirdParty')),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'root',
+                        child: Text(tr('installMethodRoot')),
+                      ),
+                    ],
+                    onChanged: (String? mode) async {
+                      if (mode == null) return;
+                      if (mode == 'shizuku' || mode == 'dhizuku') {
+                        final String binderNotFoundKey = mode == 'dhizuku'
+                            ? 'dhizukuBinderNotFound'
+                            : 'shizukuBinderNotFound';
+                        final shizuku.InstallerMode pluginMode =
+                            mode == 'dhizuku'
+                            ? shizuku.InstallerMode.dhizuku
+                            : shizuku.InstallerMode.shizuku;
+                        String? resCode;
+                        try {
+                          resCode = await checkShizukuPluginPermission(
+                            pluginMode,
+                          );
+                        } on Exception {
+                          if (!context.mounted) return;
+                          showError(ObtainiumError(tr(binderNotFoundKey)));
+                          return;
+                        }
+                        if (!context.mounted) return;
+                        if (isShizukuPluginPermissionGranted(
+                          pluginMode,
+                          resCode,
+                        )) {
+                          sp.installerMode = mode;
+                        } else {
+                          switch (resCode) {
+                            case 'services_not_found':
+                              showError(ObtainiumError(tr(binderNotFoundKey)));
+                            case 'old_shizuku':
+                              showError(ObtainiumError(tr('shizukuOld')));
+                            case 'old_android_with_adb':
+                              showError(
+                                ObtainiumError(tr('shizukuOldAndroidWithADB')),
+                              );
+                            default:
+                              showError(ObtainiumError(tr('cancelled')));
+                          }
+                        }
+                      } else if (mode == 'root') {
+                        // Switches only once su grants it; a denial keeps the
+                        // current installer (upstream #3277 fell back to stock).
+                        final bool granted = await RootInstaller(sp)
+                            .checkPermission();
+                        if (!context.mounted) return;
+                        if (granted) {
+                          sp.installerMode = mode;
+                        } else {
+                          showError(ObtainiumError(tr('rootNotGranted')));
+                        }
+                      } else {
+                        sp.installerMode = mode;
+                      }
+                    },
+                  ),
+                  if (sp.installerMode == 'shizuku' ||
+                      sp.installerMode == 'root')
+                    AppSwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(tr('shizukuPretendToBeGooglePlay')),
+                      value: sp.shizukuPretendToBeGooglePlay,
+                      onChanged: (bool value) =>
+                          sp.shizukuPretendToBeGooglePlay = value,
+                    ),
+                  if (sp.installerMode == 'external')
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: _ExternalInstallerTile(),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ],
@@ -3246,17 +3808,33 @@ class AboutSectionContent extends StatelessWidget {
                             color: colorScheme.onSurface,
                           );
                   return LayoutBuilder(
-                    builder: (context, constraints) => Text(
-                      headline,
-                      textAlign: TextAlign.center,
-                      maxLines: aboutHeadlineMaxLines,
-                      overflow: TextOverflow.ellipsis,
-                      style: headlineStyle.copyWith(
-                        fontSize: aboutHeadlineFontSize(
-                          context: context,
-                          text: headline,
-                          style: headlineStyle,
-                          maxWidth: constraints.maxWidth,
+                    builder: (context, constraints) => InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onLongPress: () {
+                        hapticSelection();
+                        unawaited(copyToClipboard(context, headline));
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          headline,
+                          textAlign: TextAlign.center,
+                          maxLines: aboutHeadlineMaxLines,
+                          overflow: TextOverflow.ellipsis,
+                          style: headlineStyle.copyWith(
+                            fontSize: aboutHeadlineFontSize(
+                              context: context,
+                              text: headline,
+                              style: headlineStyle,
+                              maxWidth: (constraints.maxWidth - 16).clamp(
+                                0.0,
+                                double.infinity,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -3287,7 +3865,7 @@ class AboutSectionContent extends StatelessWidget {
                     assetPath: 'assets/graphics/me_600.webp',
                     borderRadius: 18,
                     semanticLabel: tr('aboutAuthorProfile'),
-                    onTap: () => _openAboutUrl(_aboutAuthorUrl),
+                    onTap: () => _openExternalUrl(_aboutAuthorUrl),
                     onLongPress: () => _copyAboutUrl(_aboutAuthorUrl),
                   ),
                 ],
@@ -3307,7 +3885,7 @@ class AboutSectionContent extends StatelessWidget {
                 child: SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
-                    onPressed: () => _openAboutUrl(sp.sourceUrl),
+                    onPressed: () => _openExternalUrl(sp.sourceUrl),
                     onLongPress: () => _copyAboutUrl(sp.sourceUrl),
                     icon: _GitHubMarkIcon(color: colorScheme.onPrimary),
                     label: Text(tr('aboutStarOnGithub')),
@@ -3322,7 +3900,7 @@ class AboutSectionContent extends StatelessWidget {
                     Expanded(
                       child: FilledButton.tonalIcon(
                         style: _aboutSecondaryButtonStyle(colorScheme),
-                        onPressed: () => _openAboutUrl(_aboutWikiUrl),
+                        onPressed: () => _openExternalUrl(_aboutWikiUrl),
                         onLongPress: () => _copyAboutUrl(_aboutWikiUrl),
                         icon: const Icon(Icons.open_in_new_rounded),
                         label: Text(tr('aboutOpenWiki')),
@@ -3378,6 +3956,15 @@ class AboutSectionContent extends StatelessWidget {
                       tagline: tr('aboutFilePipeTagline'),
                       url: _aboutFilePipeUrl,
                       appId: tr('aboutFilePipePackageId'),
+                    ),
+                    const SizedBox(height: 10),
+                    _AboutAppPromo(
+                      colorScheme: colorScheme,
+                      assetPath: 'assets/graphics/logo_tagshelf.png',
+                      accentColor: const Color(0xFF00898F),
+                      name: tr('aboutTagShelfName'),
+                      tagline: tr('aboutTagShelfTagline'),
+                      url: _aboutTagShelfUrl,
                     ),
                     const SizedBox(height: 8),
                     _AboutLegalLinks(colorScheme: colorScheme),
@@ -3567,7 +4154,7 @@ class _AboutAppPromo extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () =>
-            appId != null ? _openPromoApp(appId!, url) : _openAboutUrl(url),
+            appId != null ? _openPromoApp(appId!, url) : _openExternalUrl(url),
         onLongPress: () => _copyAboutUrl(url),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -3673,7 +4260,7 @@ class _AboutTextLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return TextButton(
-      onPressed: () => _openAboutUrl(url),
+      onPressed: () => _openExternalUrl(url),
       onLongPress: () => _copyAboutUrl(url),
       style: TextButton.styleFrom(
         foregroundColor: colorScheme.primary,
@@ -3696,8 +4283,14 @@ class _AboutLinkSeparator extends StatelessWidget {
   }
 }
 
-Future<void> _openAboutUrl(String url) async {
-  await launchUrlString(url, mode: LaunchMode.externalApplication);
+/// Opens [url] in another app. A failure (a bad link, nothing to open it)
+/// shows an error instead of vanishing (upstream 553f49b6).
+Future<void> _openExternalUrl(String url) async {
+  try {
+    await launchUrlString(url, mode: LaunchMode.externalApplication);
+  } catch (e) {
+    showError(e);
+  }
 }
 
 Future<void> _openPromoApp(String appId, String webUrl) async {
@@ -3709,13 +4302,13 @@ Future<void> _openPromoApp(String appId, String webUrl) async {
         mode: LaunchMode.externalNonBrowserApplication,
       );
       if (!launched) {
-        await launchUrlString(webUrl, mode: LaunchMode.externalApplication);
+        await _openExternalUrl(webUrl);
       }
     } catch (_) {
-      await launchUrlString(webUrl, mode: LaunchMode.externalApplication);
+      await _openExternalUrl(webUrl);
     }
   } else {
-    await launchUrlString(webUrl, mode: LaunchMode.externalApplication);
+    await _openExternalUrl(webUrl);
   }
 }
 
@@ -3836,6 +4429,17 @@ class _LogsSheetState extends State<LogsSheet> {
       );
     }
 
+    // Copies the logs with their diagnostics header: the TV action (TV has no
+    // share sheet), and the fallback when sharing fails (upstream 696551ed).
+    Future<void> copyLogs() async {
+      final String logs = logString ?? '';
+      final String diagnostics = await getDiagnosticsText(logs);
+      if (!context.mounted) return;
+      await copyToClipboard(context, '$diagnostics$logs');
+    }
+
+    final bool isTV = context.read<SettingsProvider>().isTV;
+
     return AppSheetScaffold(
       expand: true,
       header: Row(
@@ -3843,9 +4447,8 @@ class _LogsSheetState extends State<LogsSheet> {
           Expanded(
             child: Text(
               tr('appLogs'),
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
           HelpHintIcon(
@@ -3909,7 +4512,9 @@ class _LogsSheetState extends State<LogsSheet> {
         if (isLoading)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 32),
-            child: Center(child: ExpressiveLoadingIndicator()),
+            child: Center(
+              child: LegacyMaterialBridge(child: ExpressiveLoadingIndicator()),
+            ),
           )
         else
           SelectableText(logString ?? ''),
@@ -3922,17 +4527,17 @@ class _LogsSheetState extends State<LogsSheet> {
           TextButton(
             onPressed: () async {
               final bool confirmed =
-                  (await showDialog<Map<String, dynamic>?>(
+                  (await showAppDialog<Map<String, dynamic>?>(
                     context: context,
                     builder: (BuildContext modalContext) {
                       return GeneratedFormModal(
-                        title: tr('appLogs'),
+                        title: tr('clearLogs'),
                         items: const [],
                         initValid: true,
-                        message: tr('removeFromObtainX'),
-                        primaryActionColour: Theme.of(
-                          modalContext,
-                        ).colorScheme.error,
+                        message: tr('clearLogsWarning'),
+                        primaryActionColour: Theme.of(modalContext)
+                            .colorScheme
+                            .error,
                       );
                     },
                   )) !=
@@ -3942,6 +4547,7 @@ class _LogsSheetState extends State<LogsSheet> {
                 unawaited(logsProvider.clear());
                 if (!context.mounted) return;
                 Navigator.of(context).pop();
+                showMessage(tr('logsCleared'));
               }
             },
             style: TextButton.styleFrom(
@@ -3953,49 +4559,71 @@ class _LogsSheetState extends State<LogsSheet> {
             onPressed: () => Navigator.of(context).pop(),
             child: Text(tr('close')),
           ),
-          TextButton(
-            onPressed: () async {
-              final String logs = logString ?? '';
-              const int maxLogChars = 100000;
-              final String safeLogs = logs.length > maxLogChars
-                  ? '[... Truncated ${logs.length - maxLogChars} characters. Use "Share as file" for full logs ...]\n\n${logs.substring(logs.length - maxLogChars)}'
-                  : logs;
-              final String diagnostics = await getDiagnosticsText(safeLogs);
-              unawaited(
-                SharePlus.instance.share(
-                  ShareParams(
-                    text: '$diagnostics$safeLogs',
-                    subject: tr('appLogs'),
-                  ),
-                ),
-              );
-            },
-            child: Text(tr('share')),
-          ),
-          TextButton(
-            onPressed: () async {
-              final String logs = logString ?? '';
-              final String diagnostics = await getDiagnosticsText(logs);
-              final String timestampForFilename = DateTime.now()
-                  .toIso8601String()
-                  .replaceAll(':', '-');
-              final String logFileName =
-                  'obtainx-logs-$timestampForFilename.txt';
-              final XFile logFile = XFile.fromData(
-                Uint8List.fromList(utf8.encode('$diagnostics$logs')),
-                mimeType: 'text/plain',
-                name: logFileName,
-              );
-              await SharePlus.instance.share(
-                ShareParams(
-                  files: [logFile],
-                  fileNameOverrides: [logFileName],
-                  subject: tr('appLogs'),
-                ),
-              );
-            },
-            child: Text(tr('shareAsFile')),
-          ),
+          if (isTV)
+            TextButton(onPressed: copyLogs, child: Text(tr('copyToClipboard')))
+          else ...[
+            TextButton(
+              onPressed: () async {
+                final String logs = logString ?? '';
+                const int maxLogChars = 100000;
+                final String safeLogs = logs.length > maxLogChars
+                    ? '[... Truncated ${logs.length - maxLogChars} characters. Use "Share as file" for full logs ...]\n\n${logs.substring(logs.length - maxLogChars)}'
+                    : logs;
+                final String diagnostics = await getDiagnosticsText(safeLogs);
+                try {
+                  await SharePlus.instance.share(
+                    ShareParams(
+                      text: '$diagnostics$safeLogs',
+                      subject: tr('appLogs'),
+                    ),
+                  );
+                } catch (e) {
+                  unawaited(
+                    logsProvider.add(
+                      'Failed to share logs: $e',
+                      level: LogLevel.error,
+                    ),
+                  );
+                  await copyLogs();
+                }
+              },
+              child: Text(tr('share')),
+            ),
+            TextButton(
+              onPressed: () async {
+                final String logs = logString ?? '';
+                final String diagnostics = await getDiagnosticsText(logs);
+                final String timestampForFilename = DateTime.now()
+                    .toIso8601String()
+                    .replaceAll(':', '-');
+                final String logFileName =
+                    'obtainx-logs-$timestampForFilename.txt';
+                final XFile logFile = XFile.fromData(
+                  Uint8List.fromList(utf8.encode('$diagnostics$logs')),
+                  mimeType: 'text/plain',
+                  name: logFileName,
+                );
+                try {
+                  await SharePlus.instance.share(
+                    ShareParams(
+                      files: [logFile],
+                      fileNameOverrides: [logFileName],
+                      subject: tr('appLogs'),
+                    ),
+                  );
+                } catch (e) {
+                  unawaited(
+                    logsProvider.add(
+                      'Failed to share logs: $e',
+                      level: LogLevel.error,
+                    ),
+                  );
+                  await copyLogs();
+                }
+              },
+              child: Text(tr('shareAsFile')),
+            ),
+          ],
         ],
       ),
     );
@@ -4251,9 +4879,8 @@ class _ExternalInstallerTileState extends State<_ExternalInstallerTile> {
                             onTap: () {
                               final entry = entries[index];
                               if (entry.value.length == 1) {
-                                Navigator.of(
-                                  sheetContext,
-                                ).pop(entry.value.first);
+                                Navigator.of(sheetContext)
+                                    .pop(entry.value.first);
                               } else {
                                 setSheetState(() {
                                   expandedIndex = expandedIndex == index
@@ -4268,15 +4895,15 @@ class _ExternalInstallerTileState extends State<_ExternalInstallerTile> {
                             ),
                             title: Text(
                               entries[index].value.first.label,
-                              style: Theme.of(
-                                builderContext,
-                              ).textTheme.titleSmall,
+                              style: Theme.of(builderContext)
+                                  .textTheme
+                                  .titleSmall,
                             ),
                             subtitle: Text(
                               entries[index].key,
-                              style: Theme.of(
-                                builderContext,
-                              ).textTheme.bodySmall,
+                              style: Theme.of(builderContext)
+                                  .textTheme
+                                  .bodySmall,
                             ),
                             trailing: entries[index].value.length > 1
                                 ? AnimatedRotation(
@@ -4300,9 +4927,9 @@ class _ExternalInstallerTileState extends State<_ExternalInstallerTile> {
                                                 context: builderContext,
                                                 target: target,
                                                 siblings: entries[index].value,
-                                                onTap: () => Navigator.of(
-                                                  sheetContext,
-                                                ).pop(target),
+                                                onTap: () =>
+                                                    Navigator.of(sheetContext)
+                                                        .pop(target),
                                               ),
                                         )
                                         .toList(),
@@ -4416,7 +5043,9 @@ class _ExternalInstallerTileState extends State<_ExternalInstallerTile> {
                 contentPadding: EdgeInsets.symmetric(horizontal: 8),
                 leading: SizedBox.square(
                   dimension: 24,
-                  child: ExpressiveLoadingIndicator(),
+                  child: LegacyMaterialBridge(
+                    child: ExpressiveLoadingIndicator(),
+                  ),
                 ),
               );
             }
@@ -4452,161 +5081,6 @@ class _ExternalInstallerTileState extends State<_ExternalInstallerTile> {
               onTap: () => _choose(targets, settingsProvider),
             );
           },
-    );
-  }
-}
-
-class _VerticalBarThumbShape extends SliderComponentShape {
-  const _VerticalBarThumbShape();
-
-  static const double _width = 4;
-  static const double _height = 28;
-  static const double _radius = 2;
-
-  @override
-  Size getPreferredSize(bool isEnabled, bool isDiscrete) =>
-      const Size(_width, _height);
-
-  @override
-  void paint(
-    PaintingContext context,
-    Offset center, {
-    required Animation<double> activationAnimation,
-    required Animation<double> enableAnimation,
-    required bool isDiscrete,
-    required TextPainter labelPainter,
-    required RenderBox parentBox,
-    required SliderThemeData sliderTheme,
-    required TextDirection textDirection,
-    required double value,
-    required double textScaleFactor,
-    required Size sizeWithOverflow,
-  }) {
-    // Flutter's slider computes the framework-provided [center.dx] using
-    // the FULL trackRect width:
-    //   thumbX = trackRect.left + value * trackRect.width
-    // ...but tick marks are inset on each side by trackHeight/2:
-    //   tickX  = trackRect.left + value * (trackRect.width - trackHeight)
-    //                           + trackHeight/2
-    // The two only coincide at value == 0.5. Everywhere else the thumb
-    // drifts off the tick proportionally to (value - 0.5) * trackHeight.
-    // For a default 4dp track this drift is sub-pixel and unnoticeable;
-    // for our M3E 16dp track it's a visible 8dp at the endpoints.
-    //
-    // Re-project the framework-provided center onto the tick-aligned
-    // x-axis so the vertical bar thumb lands exactly on each dot.
-    final Rect trackRect = sliderTheme.trackShape!.getPreferredRect(
-      parentBox: parentBox,
-      offset: Offset.zero,
-      sliderTheme: sliderTheme,
-      isEnabled: enableAnimation.value > 0,
-      isDiscrete: isDiscrete,
-    );
-    final double trackHeight = trackRect.height;
-    final double trackWidth = trackRect.width;
-    Offset alignedCenter = center;
-    if (trackWidth > trackHeight) {
-      final double valueRatio = textDirection == TextDirection.rtl
-          ? 1.0 - value
-          : value;
-      final double alignedX =
-          trackRect.left +
-          valueRatio * (trackWidth - trackHeight) +
-          trackHeight / 2;
-      alignedCenter = Offset(alignedX, center.dy);
-    }
-    final canvas = context.canvas;
-    final paint = Paint()
-      ..color = sliderTheme.thumbColor ?? Colors.white
-      ..style = PaintingStyle.fill;
-    final rrect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: alignedCenter, width: _width, height: _height),
-      const Radius.circular(_radius),
-    );
-    canvas.drawRRect(rrect, paint);
-  }
-}
-
-class _GappedTrackShape extends SliderTrackShape with BaseSliderTrackShape {
-  const _GappedTrackShape();
-
-  static const double _gap = 4;
-  static const double _radius = 8;
-
-  @override
-  void paint(
-    PaintingContext context,
-    Offset offset, {
-    required RenderBox parentBox,
-    required SliderThemeData sliderTheme,
-    required Animation<double> enableAnimation,
-    required TextDirection textDirection,
-    required Offset thumbCenter,
-    Offset? secondaryOffset,
-    bool isDiscrete = false,
-    bool isEnabled = false,
-    double additionalActiveTrackHeight = 0,
-  }) {
-    final canvas = context.canvas;
-    final trackRect = getPreferredRect(
-      parentBox: parentBox,
-      offset: offset,
-      sliderTheme: sliderTheme,
-      isEnabled: isEnabled,
-      isDiscrete: isDiscrete,
-    );
-
-    // Re-project thumbCenter.dx onto the tick-aligned axis so the split
-    // between active and inactive lanes coincides with the rendered
-    // thumb position. See the long comment in [_VerticalBarThumbShape]
-    // for why this re-projection is needed (Flutter's tick range is
-    // inset by trackHeight/2 on each side; the framework-provided
-    // thumbCenter is on the un-inset full-track axis).
-    double thumbX = thumbCenter.dx;
-    final double trackHeight = trackRect.height;
-    final double trackWidth = trackRect.width;
-    if (trackWidth > trackHeight) {
-      final double valueRatio = ((thumbCenter.dx - trackRect.left) / trackWidth)
-          .clamp(0.0, 1.0);
-      thumbX =
-          trackRect.left +
-          valueRatio * (trackWidth - trackHeight) +
-          trackHeight / 2;
-    }
-
-    final activePaint = Paint()
-      ..color = (sliderTheme.activeTrackColor ?? Colors.blue);
-    final inactivePaint = Paint()
-      ..color = (sliderTheme.inactiveTrackColor ?? Colors.grey);
-
-    // Active (left) track — up to thumb minus gap
-    canvas.drawRRect(
-      RRect.fromRectAndCorners(
-        Rect.fromLTRB(
-          trackRect.left,
-          trackRect.top,
-          thumbX - _gap,
-          trackRect.bottom,
-        ),
-        topLeft: const Radius.circular(_radius),
-        bottomLeft: const Radius.circular(_radius),
-      ),
-      activePaint,
-    );
-
-    // Inactive (right) track — from thumb plus gap
-    canvas.drawRRect(
-      RRect.fromRectAndCorners(
-        Rect.fromLTRB(
-          thumbX + _gap,
-          trackRect.top,
-          trackRect.right,
-          trackRect.bottom,
-        ),
-        topRight: const Radius.circular(_radius),
-        bottomRight: const Radius.circular(_radius),
-      ),
-      inactivePaint,
     );
   }
 }

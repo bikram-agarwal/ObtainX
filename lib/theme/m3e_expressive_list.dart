@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
 import 'package:provider/provider.dart';
@@ -169,55 +169,62 @@ class M3eCollapsibleGroupHeader extends StatelessWidget {
             )
           : m3eCollapsedGroupHeaderFill(colorScheme),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: SizedBox(
-          height: SettingsProvider.collapsedHeaderHeight,
-          child: Center(
-            child: ListTile(
-              dense: true,
-              onTap: null,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-              leading: AnimatedContainer(
-                duration: kM3eGroupHeaderTransitionDuration,
-                curve: kM3eGroupTransitionCurve,
-                width: isExpanded ? 20 : 32,
-                height: isExpanded ? 20 : 32,
-                decoration: BoxDecoration(
-                  color: isExpanded
-                      ? Colors.transparent
-                      : colorScheme.surfaceContainerHighest,
-                  shape: BoxShape.circle,
-                ),
-                child: AnimatedRotation(
-                  turns: isExpanded ? 0.25 : 0,
+      // Announced as an expandable button (upstream 6ccf3c07). The visible
+      // title is its label; upstream's extra `label: title` would read the
+      // title twice.
+      child: Semantics(
+        button: true,
+        expanded: isExpanded,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: SettingsProvider.collapsedHeaderHeight,
+            child: Center(
+              child: ListTile(
+                dense: true,
+                onTap: null,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                leading: AnimatedContainer(
                   duration: kM3eGroupHeaderTransitionDuration,
                   curve: kM3eGroupTransitionCurve,
-                  child: Icon(
-                    Icons.chevron_right_rounded,
+                  width: isExpanded ? 20 : 32,
+                  height: isExpanded ? 20 : 32,
+                  decoration: BoxDecoration(
                     color: isExpanded
-                        ? colorScheme.primary
-                        : colorScheme.onSurfaceVariant,
-                    size: isExpanded ? 18 : 20,
+                        ? Colors.transparent
+                        : colorScheme.surfaceContainerHighest,
+                    shape: BoxShape.circle,
+                  ),
+                  child: AnimatedRotation(
+                    turns: isExpanded ? 0.25 : 0,
+                    duration: kM3eGroupHeaderTransitionDuration,
+                    curve: kM3eGroupTransitionCurve,
+                    child: Icon(
+                      Icons.chevron_right_rounded,
+                      color: isExpanded
+                          ? colorScheme.primary
+                          : colorScheme.onSurfaceVariant,
+                      size: isExpanded ? 18 : 20,
+                    ),
                   ),
                 ),
+                title: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                trailing: trailingAction == null
+                    ? countLabel
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          countLabel,
+                          const SizedBox(width: 8),
+                          trailingAction!,
+                        ],
+                      ),
               ),
-              title: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              trailing: trailingAction == null
-                  ? countLabel
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        countLabel,
-                        const SizedBox(width: 8),
-                        trailingAction!,
-                      ],
-                    ),
             ),
           ),
         ),
@@ -245,6 +252,12 @@ Widget m3eCompactDropdownScope({
   return Theme(data: m3eCompactDropdownTheme(Theme.of(context)), child: child);
 }
 
+typedef M3eSettingsCardItemBuilder = Widget Function(
+  int index,
+  RoundedRectangleBorder shape,
+  Color color,
+);
+
 /// Central Material 3 expressive row stack for settings-style grouped lists.
 class M3eExpressiveSettingsCard extends StatelessWidget {
   const M3eExpressiveSettingsCard({
@@ -252,11 +265,23 @@ class M3eExpressiveSettingsCard extends StatelessWidget {
     required this.items,
     this.colorScheme,
     this.itemGap = kM3eItemGap,
-  });
+  }) : _itemCount = null,
+       _itemBuilder = null;
+
+  /// Lets each item own its surface, using the stack's shape and fill color.
+  const M3eExpressiveSettingsCard.builder({
+    super.key,
+    required int this._itemCount,
+    required M3eSettingsCardItemBuilder this._itemBuilder,
+    this.colorScheme,
+    this.itemGap = kM3eItemGap,
+  }) : items = const [];
 
   final List<Widget> items;
   final ColorScheme? colorScheme;
   final double itemGap;
+  final int? _itemCount;
+  final M3eSettingsCardItemBuilder? _itemBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -277,29 +302,41 @@ class M3eExpressiveSettingsCard extends StatelessWidget {
       effectiveColorScheme,
       alpha: 0.22,
     );
+    final Color itemColor = m3eGroupedListRowFill(effectiveColorScheme);
+    final int itemCount = _itemCount ?? items.length;
+
+    Widget buildItem(int index) {
+      final RoundedRectangleBorder shape = RoundedRectangleBorder(
+        borderRadius: m3eListGroupItemRadius(
+          m3eFlatStackSlotPosition(index, itemCount),
+          flatListBody: true,
+          outerRadius: itemOuterRadius,
+          innerRadius: itemInnerRadius,
+        ),
+        side: blackThemeOutlineSide,
+      );
+      final itemBuilder = _itemBuilder;
+      if (itemBuilder != null) return itemBuilder(index, shape, itemColor);
+
+      final Widget item = items[index];
+      return Material(
+        key: item.key,
+        color: itemColor,
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: item,
+      );
+    }
+
     return Theme(
       data: theme.copyWith(dividerColor: Colors.transparent),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (int itemIndex = 0; itemIndex < items.length; itemIndex++) ...[
+          for (int itemIndex = 0; itemIndex < itemCount; itemIndex++) ...[
             if (itemIndex > 0) SizedBox(height: itemGap),
-            Material(
-              key: items[itemIndex].key,
-              color: m3eGroupedListRowFill(effectiveColorScheme),
-              shape: RoundedRectangleBorder(
-                borderRadius: m3eListGroupItemRadius(
-                  m3eFlatStackSlotPosition(itemIndex, items.length),
-                  flatListBody: true,
-                  outerRadius: itemOuterRadius,
-                  innerRadius: itemInnerRadius,
-                ),
-                side: blackThemeOutlineSide,
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: items[itemIndex],
-            ),
+            buildItem(itemIndex),
           ],
         ],
       ),

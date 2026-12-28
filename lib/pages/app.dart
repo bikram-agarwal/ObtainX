@@ -4,40 +4,54 @@ import 'dart:math' as math;
 
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
-import 'package:file_picker/file_picker.dart';
+import 'package:expressive_refresh/expressive_refresh.dart';
 import 'package:flutter/foundation.dart'
     show Factory, Listenable, listEquals, visibleForTesting;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:obtainium/app_sources/apkmirror.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
+import 'package:obtainium/components/app_page_section_surface.dart';
 import 'package:obtainium/components/app_page_section_title.dart';
 import 'package:obtainium/components/app_smooth_surface.dart';
 import 'package:obtainium/components/category_action_chip.dart';
-import 'package:obtainium/components/generated_form_model.dart';
+import 'package:obtainium/components/liquid_glass_surface.dart'
+    show
+        AppAlertDialog,
+        LiquidGlassFab,
+        LiquidGlassSurface,
+        liquidGlassNavPillTint,
+        showAppDialog;
+import 'package:obtainium/components/ui_widgets.dart' show ExplainedWhenOff;
 import 'package:obtainium/pages/additional_options_page.dart';
 import 'package:obtainium/pages/page_route_slide_up.dart';
+import 'package:obtainium/pages/update_history.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
 import 'package:obtainium/theme/app_form_field_styles.dart';
 import 'package:obtainium/theme/app_page_icon_colors.dart';
 import 'package:obtainium/theme/app_theme_accent.dart';
+import 'package:obtainium/utils/format_utils.dart';
+import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:obtainium/widgets/app_toast.dart';
+import 'package:obtainium/widgets/help_hint_icon.dart';
 import 'package:obtainium/custom_errors.dart';
 import 'package:obtainium/date_time_format.dart';
 import 'package:obtainium/main.dart';
 import 'package:obtainium/pages/apps.dart';
 import 'package:obtainium/pages/settings.dart';
+import 'package:obtainium/pages/update_health.dart';
 import 'package:obtainium/providers/apps_provider.dart';
 import 'package:obtainium/providers/logs_provider.dart';
 import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
+import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/store_source_icons.dart';
 import 'package:obtainium/services/bulk_import_service.dart';
 import 'package:obtainium/services/bulk_scan_cache.dart';
+import 'package:obtainium/services/pick_file.dart';
 import 'package:obtainium/services/store_icon_resolver.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -53,6 +67,29 @@ enum AppVersionDisplayVerdict {
   uncertain,
   updateAvailable,
 }
+
+/// Settings that narrow which releases or files count, across sources. Only
+/// ones the user types: the automatic by-architecture filter is on for most
+/// apps, and flagging it would put the chip on nearly every page.
+const List<String> _releaseFilterSettingKeys = [
+  'apkFilterRegEx',
+  'filterReleaseTitlesByRegEx',
+  'filterReleaseNotesByRegEx',
+  'filterVersionsByRegEx',
+  'customLinkFilterRegex',
+  'zippedApkFilterRegEx',
+  'tarballedApkFilterRegEx',
+];
+
+/// Whether the Latest row shows a filtered view of the source, including by
+/// the global APK filter standing in for an unset app filter.
+bool appHasActiveReleaseFilter(App app) =>
+    _releaseFilterSettingKeys.any(
+      (String key) =>
+          app.additionalSettings[key]?.toString().trim().isNotEmpty ?? false,
+    ) ||
+    (!appApkFilterRegExIsSet(app.additionalSettings) &&
+        activeGlobalApkFilterRegEx != null);
 
 /// Version meaning shown by the details stripe, independent of Skip or whether
 /// the user has enabled background installation.
@@ -90,8 +127,42 @@ String versionDecisionDetailKey(VersionDecision decision) {
   return switch (decision.reason) {
     'differentVariants' => 'version_variant_differs_detail',
     'sourceCommitAncestry' => 'version_commit_ancestry_detail',
+    'rebuiltAsset' => 'version_rebuilt_asset_detail',
+    'selectedApkCode' =>
+      decision.relation == VersionRelation.newer
+          ? 'version_selected_apk_code_newer_detail'
+          : 'version_selected_apk_code_older_detail',
     _ => 'versionOrderUnclearSubtitle',
   };
+}
+
+/// Returns the installed and latest Android versionCodes when the version
+/// verdict was decided by differing versionCodes under an equal or unorderable
+/// versionName (`selectedApkCode`), so the Versions card can disambiguate
+/// displays like `1.94 (140)` vs `1.94 (144)`.
+@visibleForTesting
+({int installedCode, int latestCode})? versionCodesForDisplay(App? app) {
+  if (app == null || app.usesVersionCodeAsOsVersion) return null;
+  final VersionDecision decision = versionDecisionForApp(app);
+  if (decision.reason != 'selectedApkCode' ||
+      decision.relation == VersionRelation.same) {
+    return null;
+  }
+  final int? installedCode = observedDeviceVersionCode(app);
+  final int? latestCode = selectedSourceVersionCode(app);
+  if (installedCode == null ||
+      latestCode == null ||
+      installedCode == latestCode) {
+    return null;
+  }
+  return (installedCode: installedCode, latestCode: latestCode);
+}
+
+String _formatVersionWithCode(String version, int? code) {
+  if (code == null || version.isEmpty || version == '-') return version;
+  final String codeSuffix = '($code)';
+  if (version.contains(codeSuffix)) return version;
+  return '$version $codeSuffix';
 }
 
 @visibleForTesting
@@ -232,19 +303,18 @@ String? _storeSlotNameForUrl(String url) {
 /// Resolves the URL to display for a store chip, consulting the bulk-scan cache.
 /// Returns null when the chip should be hidden.
 ///
-/// Logic:
+/// A store only shows once something has confirmed the package is on it:
 /// - [alreadyTracked] → hide (user already tracks this store)
 /// - [siblingListingUrl] != null → another listing of this same package tracks
 ///   this store → show its URL (known-good, outranks any scan result)
-/// - [storeData] == null → app never scanned → show [fallbackUrl] (unverified)
+/// - no cache entry for this store (never scanned, or its check couldn't
+///   answer) → hide. Guessed URLs used to show here as if confirmed, listing
+///   F-Droid and APKMirror for packages on neither.
 /// - cache entry == `""` → confirmed absent → hide
 /// - cache entry is a non-empty URL → show with that URL
-/// - cache entry missing for this store (but app was scanned for others) → hide
-///   (we have scan data for this app; don't surface unconfirmed stores)
 String? _resolveStoreUrl({
   required Map<String, String>? storeData,
   required String storeName,
-  required String? fallbackUrl,
   required bool alreadyTracked,
   String? siblingListingUrl,
 }) {
@@ -256,12 +326,7 @@ String? _resolveStoreUrl({
   if (siblingListingUrl != null && siblingListingUrl.isNotEmpty) {
     return siblingListingUrl;
   }
-  // Key absent means this store was never explicitly checked for this app
-  // (either no scan at all, or a different store's check ran first).
-  // In both cases show the fallback URL — don't suppress unverified stores.
-  if (storeData == null || !storeData.containsKey(storeName)) {
-    return fallbackUrl;
-  }
+  if (storeData == null || !storeData.containsKey(storeName)) return null;
   final entry = storeData[storeName]!;
   if (entry.isEmpty) return null; // confirmed absent (empty string sentinel)
   if (storeName == 'APKPure' && !isWellFormedApkPureUrl(entry)) {
@@ -277,13 +342,14 @@ String? _resolveStoreUrl({
 /// 302 (redirect to search) for non-existent packages.
 ///
 /// Returns the Play Store URL if the app is present, or null if absent.
-/// Returns null also on network error — caller should not cache the result.
+/// Throws when the package's own ID can't be checked (network error or
+/// timeout): that is "couldn't ask", which the caller must not cache as absent.
 Future<String?> _checkPlayStoreAvailability(String packageId) async {
   final candidates = BulkImportService.getPackageIdCandidates(packageId);
   for (final candidate in candidates) {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
     try {
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 10);
       final uri = Uri.parse(
         'https://play.google.com/store/apps/details?id=$candidate&hl=en&gl=US',
       );
@@ -297,17 +363,266 @@ Future<String?> _checkPlayStoreAvailability(String packageId) async {
         const Duration(seconds: 10),
       );
       await response.drain<void>();
-      client.close();
       if (response.statusCode == 200) {
         return 'https://play.google.com/store/apps/details?id=$candidate';
       }
     } catch (_) {
-      if (candidate == packageId) {
-        return null; // network error on primary -> skip caching
-      }
+      if (candidate == packageId) rethrow;
+    } finally {
+      client.close();
     }
   }
   return null;
+}
+
+/// The GitHub listing an F-Droid "Source Code" link names, or null when the
+/// link points anywhere else (GitLab, Codeberg, a project site, ...).
+String? gitHubRepoUrlFromSourceCodeLink(String? href) =>
+    href != null && isSwappableGitHubRepoUrl(href)
+    ? GitHub().standardizeUrl(href)
+    : null;
+
+/// The F-Droid page to read the package's source repo from, for an app
+/// tracked from [trackedUrl] with the store entries [stores]: its tracked
+/// listing, or the one a scan found. Null while the package isn't known to be
+/// on F-Droid.
+String? fdroidPageUrlFor(String trackedUrl, Map<String, String> stores) {
+  if (_trackedUrlIsFromHost(trackedUrl, 'f-droid.org')) return trackedUrl;
+  final String? found = stores['F-Droid'];
+  return found == null || found.isEmpty ? null : found;
+}
+
+/// Whether the store scan should read the package's F-Droid page for its
+/// GitHub listing: it's on F-Droid, isn't tracked from GitHub, has no GitHub
+/// listing yet, and that page hasn't been read before. A page that named no
+/// GitHub repo is remembered ([BulkScanCache.fdroidSourceCodeReadFromKey]),
+/// so it isn't downloaded again on every scan.
+bool needsGitHubFromFDroid(String trackedUrl, Map<String, String> stores) {
+  final String? fdroidPage = fdroidPageUrlFor(trackedUrl, stores);
+  return fdroidPage != null &&
+      !_trackedUrlIsFromHost(trackedUrl, 'github.com') &&
+      (stores['GitHub'] ?? '').isEmpty &&
+      stores[BulkScanCache.fdroidSourceCodeReadFromKey] != fdroidPage;
+}
+
+/// Checks all 4 stores (APKMirror, F-Droid, APKPure, Play Store) for
+/// [listingKey]'s package concurrently and caches the answers. Returns the
+/// package's store entries as they now stand, or null when there was nothing
+/// to check.
+///
+/// Runs after every update check on the app's page, whether or not it
+/// succeeded; on page open when the app has no icon or its package has never
+/// been scanned; and after a link import. Each store's answer stands on its
+/// own (see [settleStoreLookups]): one that couldn't answer is left uncached,
+/// not recorded as absent. GitHub, which no package-ID lookup can find, comes
+/// from the F-Droid page's "Source Code" link whenever the package is on
+/// F-Droid. Cached stores are skipped, except that APKMirror is
+/// rechecked when its existing availability response can also fill a missing
+/// app icon. Icon resolution is separate: APKMirror API icon first, then
+/// listing-page icons APKMirror -> F-Droid -> APKPure -> Play Store, stopping at
+/// the first hit - and skipped entirely for installed apps or when an icon was
+/// already extracted from a downloaded APK.
+///
+/// For apps added together, whose pages don't open, what an app's page does
+/// when it first opens: load each one's icon, then scan the stores for it (see
+/// [checkAndCacheStoresForListing]), which finds an icon for an app whose own
+/// source has none. One app at a time. Meant for the background.
+Future<void> loadIconsAndScanStoresFor(
+  AppsProvider appsProvider,
+  List<String> listingKeys,
+) async {
+  for (final String listingKey in listingKeys) {
+    try {
+      await appsProvider.updateAppIcon(listingKey);
+    } catch (error) {
+      unawaited(
+        appsProvider.logs.add(
+          'Icon load failed for $listingKey: $error',
+          level: LogLevel.warning,
+        ),
+      );
+    }
+  }
+  for (final String listingKey in listingKeys) {
+    await checkAndCacheStoresForListing(appsProvider, listingKey);
+  }
+}
+
+/// Never throws. Callers run it in the background, so a failure is logged, and
+/// whatever settled before it is still returned.
+Future<Map<String, String>?> checkAndCacheStoresForListing(
+  AppsProvider appsProvider,
+  String listingKey,
+) async {
+  if (listingKey.isEmpty) return null;
+  final AppInMemory? appBeforeStoreCheck = appsProvider.apps[listingKey];
+  if (appBeforeStoreCheck == null) return null;
+  // Store availability and icons belong to the Android package, so they are
+  // shared by every listing of it - only the library lookups above are keyed
+  // by listing.
+  final String appId = appBeforeStoreCheck.app.id;
+  final trackedUrl = appBeforeStoreCheck.app.url;
+  // No icon to hunt for when the device already supplies one (app is
+  // installed), or when one was deduced from a downloaded APK and stored
+  // permanently - that one is authoritative and needs no improving on.
+  final shouldResolveMissingIcon =
+      appBeforeStoreCheck.icon == null &&
+      appBeforeStoreCheck.installedInfo == null &&
+      appBeforeStoreCheck.app.iconUrl?.isNotEmpty != true &&
+      !appsProvider.hasDeducedAppIcon(appId);
+
+  final storeData = await BulkScanCache.loadForApp(appId) ?? {};
+  // Resolve cheapest-first: the library, then the scan cache, and only then
+  // the network. Another listing of this same package is the most
+  // authoritative answer available and costs nothing, so fold those URLs in
+  // before deciding what still needs looking up - every store a sibling
+  // already tracks then falls out of the checks below instead of being
+  // fetched again. Persisting them also means the answer outlives that
+  // sibling being deleted, which for GitHub is the difference between
+  // knowing the repo URL and never being able to derive it again.
+  final Map<String, String> siblingStoreUrls = <String, String>{};
+  for (final AppInMemory sibling in appsProvider.apps.listingsForPackage(
+    appId,
+  )) {
+    if (sibling.listingKey == listingKey || sibling.app.url.isEmpty) continue;
+    final String? slotName = _storeSlotNameForUrl(sibling.app.url);
+    if (slotName == null || storeData[slotName] == sibling.app.url) continue;
+    if (slotName == 'GitHub' && !isSwappableGitHubRepoUrl(sibling.app.url)) {
+      continue;
+    }
+    siblingStoreUrls[slotName] = sibling.app.url;
+    storeData[slotName] = sibling.app.url;
+  }
+  if (siblingStoreUrls.isNotEmpty) {
+    await BulkScanCache.save(<String, Map<String, String>>{
+      appId: siblingStoreUrls,
+    });
+  }
+  final apkMirrorIconUrls = <String, String>{};
+
+  final lookups = <String, Future<Map<String, String?>>>{};
+
+  if (!_trackedUrlIsFromHost(trackedUrl, 'apkmirror.com') &&
+      ((storeData['APKMirror'] ?? '').isEmpty || shouldResolveMissingIcon)) {
+    lookups['APKMirror'] = BulkImportService.checkApkMirror([
+      appId,
+    ], resolvedIconUrls: apkMirrorIconUrls);
+  }
+  if (!_trackedUrlIsFromHost(trackedUrl, 'f-droid.org') &&
+      (storeData['F-Droid'] ?? '').isEmpty) {
+    lookups['F-Droid'] = BulkImportService.checkFDroid([appId]);
+  }
+  final String cachedApkPureUrl = storeData['APKPure'] ?? '';
+  if (!_trackedUrlIsFromHost(trackedUrl, 'apkpure.') &&
+      (cachedApkPureUrl.isEmpty || !isWellFormedApkPureUrl(cachedApkPureUrl))) {
+    // Its own-ID failures re-throw by design; settleStoreLookups is what
+    // keeps one of those from costing the other stores their answers.
+    lookups['APKPure'] = BulkImportService.checkApkPure([appId]);
+  }
+  if (!_trackedUrlIsFromHost(trackedUrl, 'play.google.com') &&
+      (storeData['PlayStore'] ?? '').isEmpty) {
+    lookups['PlayStore'] = _checkPlayStoreAvailability(appId)
+        .then((url) => <String, String?>{appId: url});
+  }
+
+  void logStoreError(String store, Object error) => unawaited(
+    appsProvider.logs.add(
+      'Store check failed for $appId on $store: $error',
+      level: LogLevel.warning,
+    ),
+  );
+
+  if (lookups.isEmpty &&
+      !shouldResolveMissingIcon &&
+      !needsGitHubFromFDroid(trackedUrl, storeData)) {
+    return null;
+  }
+  final entry = Map<String, String>.from(storeData);
+  try {
+    if (lookups.isNotEmpty) {
+      final Map<String, String?> answers = await settleStoreLookups(
+        appId,
+        lookups,
+        onError: logStoreError,
+      );
+      final changedStores = <String, String>{};
+      for (final MapEntry<String, String?> result in answers.entries) {
+        final String existing = entry[result.key] ?? '';
+        // A malformed cached APKPure entry is never usable - a fresh "not
+        // found" (null) result must be allowed to overwrite it with the
+        // empty-string sentinel, not just a fresh URL. Every other store's
+        // cached value is trusted as-is once non-empty.
+        final bool existingIsUsable = result.key == 'APKPure'
+            ? existing.isNotEmpty && isWellFormedApkPureUrl(existing)
+            : existing.isNotEmpty;
+        if (result.value != null || !existingIsUsable) {
+          entry[result.key] = result.value ?? '';
+          changedStores[result.key] = result.value ?? '';
+        }
+      }
+      if (changedStores.isNotEmpty) {
+        await BulkScanCache.save({appId: changedStores});
+      }
+    }
+
+    // After the F-Droid lookup above, which may just have found the package.
+    if (needsGitHubFromFDroid(trackedUrl, entry)) {
+      final String fdroidPage = fdroidPageUrlFor(trackedUrl, entry)!;
+      final Map<String, String?>
+      gitHubAnswer = await settleStoreLookups(appId, {
+        'GitHub': BulkImportService.checkFDroidSourceCodeLink(appId, fdroidPage)
+            .then(
+              (Map<String, String?> links) => links.map(
+                (String packageId, String? href) =>
+                    MapEntry(packageId, gitHubRepoUrlFromSourceCodeLink(href)),
+              ),
+            ),
+      }, onError: logStoreError);
+      // Only once the page was read: one that couldn't be fetched is asked
+      // again next time.
+      if (gitHubAnswer.containsKey('GitHub')) {
+        final String gitHubUrl = gitHubAnswer['GitHub'] ?? '';
+        entry['GitHub'] = gitHubUrl;
+        entry[BulkScanCache.fdroidSourceCodeReadFromKey] = fdroidPage;
+        await BulkScanCache.save({
+          appId: {
+            'GitHub': gitHubUrl,
+            BulkScanCache.fdroidSourceCodeReadFromKey: fdroidPage,
+          },
+        });
+      }
+    }
+
+    String? resolvedIconUrl;
+    if (shouldResolveMissingIcon) {
+      resolvedIconUrl = await resolveIconUrlFromOtherStores(
+        apkMirrorIconUrl: apkMirrorIconUrls[appId],
+        apkMirrorListingUrl: entry['APKMirror'],
+        fdroidListingUrl: entry['F-Droid'],
+        apkPureListingUrl: entry['APKPure'],
+        playStoreListingUrl: entry['PlayStore'],
+      );
+    }
+    final AppInMemory? currentApp = appsProvider.apps[listingKey];
+    if (resolvedIconUrl != null &&
+        currentApp != null &&
+        currentApp.icon == null &&
+        currentApp.app.iconUrl?.isNotEmpty != true &&
+        currentApp.app.url == trackedUrl) {
+      await appsProvider.saveApps([
+        currentApp.app.copyWith(iconUrl: resolvedIconUrl),
+      ], updateInstalledInfo: false);
+      await appsProvider.updateAppIcon(listingKey);
+    }
+  } catch (error) {
+    unawaited(
+      appsProvider.logs.add(
+        'Store scan failed for $appId: $error',
+        level: LogLevel.warning,
+      ),
+    );
+  }
+  return entry;
 }
 
 void _toastUrl(BuildContext context, String url) {
@@ -342,14 +657,16 @@ int _apkUrlEntriesRebuildToken(List<MapEntry<String, String>> entries) {
 /// state changes, not on every [AppsProvider.notifyListeners].
 int appPageAppsRebuildToken(AppsProvider provider, String appId) {
   final bool downloadsRunning = provider.areDownloadsRunning();
+  final bool appUpdateInProgress = provider.isAppUpdateInProgress(appId);
   final AppInMemory? inMemory = provider.apps[appId];
   if (inMemory == null) {
-    return Object.hash(appId, downloadsRunning, 0);
+    return Object.hash(appId, downloadsRunning, appUpdateInProgress, 0);
   }
   final App model = inMemory.app;
   final dynamic packageInfo = inMemory.installedInfo;
   return Object.hashAll([
     downloadsRunning,
+    appUpdateInProgress,
     appId,
     // Only whether a download is active (start/stop) — NOT the live fraction.
     // The fraction ticks ~4 Hz during a download; including it here forced the
@@ -386,11 +703,20 @@ int appPageAppsRebuildToken(AppsProvider provider, String appId) {
     packageInfo?.packageName,
     model.iconUrl,
     model.apkSizeBytes,
+    // The update health marker beside the latest version (D8).
+    model.latestVersionChangedAt,
+    model.consecutiveFailedChecks,
+    model.isArchived,
+    model.newerReleasesFilteredOut,
+    model.updateHealthEnabled,
+    model.updateHealthDismissedVersion,
   ]);
 }
 
 int appPageSettingsRebuildToken(SettingsProvider settings) {
   return Object.hash(
+    // The update health marker's thresholds (D8).
+    updateHealthSettingsToken(settings),
     settings.matchAppPageToIconColors,
     settings.blackThemeActive,
     settings.showAppWebpage,
@@ -398,7 +724,13 @@ int appPageSettingsRebuildToken(SettingsProvider settings) {
     settings.highlightTouchTargets,
     settings.cardCornerScale,
     settings.reduceVisualEffects,
+    settings.liquidGlassEnabled,
     settings.updateButtonsAtTopOfAppPage,
+    // Whether the Downgrade action can run.
+    settings.installerMode,
+    settings.enableDowngradeModules,
+    settings.treatNewAssetSameVersionAsUpdate,
+    settings.parallelDownloads,
     Object.hashAll(
       settings.categories.entries.map((e) => '${e.key}=${e.value}'),
     ),
@@ -418,11 +750,15 @@ class _DownloadProgressAction extends StatelessWidget {
     required this.appId,
     required this.actionTheme,
     required this.expressiveRadius,
+    this.focusNode,
   });
 
   final String appId;
   final ThemeData actionTheme;
   final double expressiveRadius;
+
+  /// Keeps focus on the bar on TV; null elsewhere.
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -561,7 +897,14 @@ class _DownloadProgressAction extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        progressBar,
+        if (focusNode == null)
+          progressBar
+        else
+          Focus(
+            focusNode: focusNode,
+            canRequestFocus: true,
+            child: progressBar,
+          ),
         if (!isBusy)
           Center(
             child: TextButton(
@@ -585,6 +928,43 @@ class _DownloadProgressAction extends StatelessWidget {
 }
 
 enum _UnsavedAction { keepEditing, discard, saveAndExit }
+
+({String title, String message})? needsAttentionPageNotice(App? app) {
+  if (app == null || !appHasBlockingAttention(app)) return null;
+  final String code =
+      app.additionalSettings[needsAttentionCodeKey]?.toString() ?? '';
+  final String detail =
+      app.additionalSettings[needsAttentionDetailKey]?.toString() ?? '';
+  final String message = switch (code) {
+    needsAttentionVersionFilter => tr('needsAttentionVersionFilter'),
+    needsAttentionIdChanged => tr('needsAttentionIdChanged', args: [detail]),
+    needsAttentionInstallIncompatible => tr(
+      'needsAttentionInstallIncompatible',
+    ),
+    needsAttentionInstallConflict => tr('needsAttentionInstallConflict'),
+    needsAttentionMalwareFlagged => tr('needsAttentionMalwareFlagged'),
+    needsAttentionNotReproducible => reproducibleBuildEnforcedBlockedMessage(),
+    needsAttentionNoAttestation => githubAttestationEnforcedBlockedMessage(
+      githubAttestationStatusUnsupported,
+    ),
+    _ => '',
+  };
+  if (message.isEmpty) return null;
+  return (title: tr('needsAttention'), message: message);
+}
+
+/// Whether [error], from a failed install of [app], is the failure that
+/// install recorded as Needs attention, so [needsAttentionPageNotice] already
+/// says in plain words what went wrong.
+bool installFailureHasPageNotice(Object error, App app) {
+  final Object appError = error is MultiAppMultiError
+      ? error.rawErrors[app.listingKey] ?? error
+      : error;
+  final String? code = needsAttentionCodeOfInstallError(appError);
+  return code != null &&
+      app.additionalSettings[needsAttentionCodeKey] == code &&
+      needsAttentionPageNotice(app) != null;
+}
 
 class AppPage extends StatefulWidget {
   const AppPage({
@@ -670,6 +1050,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
   bool _webViewCanGoBack = false;
   bool _scheduledDetailPageRefresh = false;
   bool _requestedMissingIconLoad = false;
+  // One-shot per page mount (reset in [didUpdateWidget]): whether the page has
+  // looked for a package that has never been store-scanned.
+  bool _checkedForUnscannedPackage = false;
   // Once true, the lazy APKMirror size resolver has fired for this AppPage
   // mount and won't run again until the user navigates to a different app.
   // Re-resets in [didUpdateWidget] when [widget.appId] changes.
@@ -688,8 +1071,14 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
   bool? _swapSecurityHasMultipleSignersSnapshot;
   int _updateCheckRunToken = 0;
   double _bottomActionBarHeight = 0;
+  final ValueNotifier<bool> _contentBehindActionBar = ValueNotifier(false);
+  bool? _pendingActionBarOverlap;
   double _editModeFloatingActionButtonsHeight = 0;
   Timer? _detailPageAutoCheckDelayTimer;
+
+  /// Shared by the main button and the progress bar that takes its place, so
+  /// on TV focus stays put while an update runs.
+  final FocusNode _primaryActionFocusNode = FocusNode();
   String? _pendingDetailPageAutoCheckAppId;
   AppsProvider? _pendingDetailPageAutoCheckAppsProvider;
   bool _detailPageAutoCheckRunning = false;
@@ -713,6 +1102,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
   String? _signingCertificateLoadKey;
   Future<SigningCertificateInfo?>? _signingCertificateInfoFuture;
   bool? _uses24HourFormat;
+  // Package presence only: whether a module may be used is a setting read at
+  // build time, so toggling it needs no refresh here.
+  bool _downgradeModuleInstalled = false;
 
   // Cache for the per-page ThemeData derived from the icon color scheme.
   // Recomputed only when the icon scheme key or parent brightness changes.
@@ -804,6 +1196,21 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     });
   }
 
+  void _reportActionBarOverlap(bool overlaps) {
+    final bool? pending = _pendingActionBarOverlap;
+    if ((pending ?? _contentBehindActionBar.value) == overlaps) return;
+    _pendingActionBarOverlap = overlaps;
+    if (pending != null) return;
+
+    // The sliver reports from layout, so update only the bar after the frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final bool hasOverlap = _pendingActionBarOverlap!;
+      _pendingActionBarOverlap = null;
+      _contentBehindActionBar.value = hasOverlap;
+    });
+  }
+
   void _handleEditModeFloatingActionButtonsSizeChanged(Size size) {
     if (!mounted || _editModeFloatingActionButtonsHeight == size.height) return;
     setState(() {
@@ -823,10 +1230,19 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _refreshDowngradeModuleInstalled() async {
+    final bool installed = await isDowngradeModuleInstalled();
+    if (!mounted || installed == _downgradeModuleInstalled) return;
+    setState(() {
+      _downgradeModuleInstalled = installed;
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_refreshUses24HourFormat());
+      unawaited(_refreshDowngradeModuleInstalled());
     }
   }
 
@@ -848,6 +1264,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       _webViewCanGoBack = false;
       _scheduledDetailPageRefresh = false;
       _requestedMissingIconLoad = false;
+      _checkedForUnscannedPackage = false;
       _attemptedApkMirrorSizeResolution = false;
       _lastWebViewSurfaceColorApplied = null;
       _scheduledOpenInEditMode = false;
@@ -882,12 +1299,14 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _cancelPendingDetailPageAutoCheck();
+    _primaryActionFocusNode.dispose();
     _nameController.dispose();
     _authorController.dispose();
     _urlController.dispose();
     _packageController.dispose();
     _notesController.dispose();
     _appPageScrollController.dispose();
+    _contentBehindActionBar.dispose();
     _notesEditFocusNode.dispose();
     super.dispose();
   }
@@ -963,12 +1382,12 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     ThemeData dialogTheme, {
     required bool canSave,
   }) {
-    return showDialog<_UnsavedAction>(
+    return showAppDialog<_UnsavedAction>(
       context: context,
       builder: (BuildContext dialogContext) {
         return Theme(
           data: dialogTheme,
-          child: AlertDialog(
+          child: AppAlertDialog(
             title: Text(tr('appEditsUnsavedTitle')),
             contentPadding: appDialogContentPadding,
             content: Text(tr('appEditsUnsavedBody')),
@@ -1061,17 +1480,25 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          FloatingActionButton.small(
-            heroTag: 'app_page_edit_cancel',
-            tooltip: widget.isEmbedded ? null : tr('cancel'),
-            onPressed: updating
-                ? null
-                : () => _onCancelEditPressed(
-                    themeContext,
-                    appData,
-                    pageThemeForDialogs,
-                  ),
-            child: const Icon(Icons.close),
+          LiquidGlassFab(
+            builder: (BuildContext context, bool liquidGlass) =>
+                FloatingActionButton.small(
+                  heroTag: 'app_page_edit_cancel',
+                  tooltip: widget.isEmbedded ? null : tr('cancel'),
+                  backgroundColor: liquidGlass ? Colors.transparent : null,
+                  elevation: liquidGlass ? 0 : null,
+                  focusElevation: liquidGlass ? 0 : null,
+                  hoverElevation: liquidGlass ? 0 : null,
+                  highlightElevation: liquidGlass ? 0 : null,
+                  onPressed: updating
+                      ? null
+                      : () => _onCancelEditPressed(
+                          themeContext,
+                          appData,
+                          pageThemeForDialogs,
+                        ),
+                  child: const Icon(Icons.close),
+                ),
           ),
           const SizedBox(height: 12),
           ListenableBuilder(
@@ -1087,18 +1514,28 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                   appData.downloadProgress == null &&
                   !updating &&
                   _isEditDirty(appData);
-              return FloatingActionButton(
-                heroTag: 'app_page_edit_save',
-                tooltip: widget.isEmbedded ? null : tr('save'),
-                backgroundColor: canSave ? null : disabledSaveFabColor,
-                foregroundColor: canSave
-                    ? null
-                    : colorScheme.onSurface.withValues(alpha: 0.48),
-                elevation: canSave ? null : 0,
-                onPressed: canSave
-                    ? () => _saveEdit(appData, appsProvider)
-                    : null,
-                child: const Icon(Icons.check),
+              return LiquidGlassFab(
+                tintBaseColor: canSave ? null : disabledSaveFabColor,
+                showShadow: canSave,
+                builder: (BuildContext context, bool liquidGlass) =>
+                    FloatingActionButton(
+                      heroTag: 'app_page_edit_save',
+                      tooltip: widget.isEmbedded ? null : tr('save'),
+                      backgroundColor: liquidGlass
+                          ? Colors.transparent
+                          : (canSave ? null : disabledSaveFabColor),
+                      foregroundColor: canSave
+                          ? null
+                          : colorScheme.onSurface.withValues(alpha: 0.48),
+                      elevation: liquidGlass || !canSave ? 0 : null,
+                      focusElevation: liquidGlass || !canSave ? 0 : null,
+                      hoverElevation: liquidGlass || !canSave ? 0 : null,
+                      highlightElevation: liquidGlass || !canSave ? 0 : null,
+                      onPressed: canSave
+                          ? () => _saveEdit(appData, appsProvider)
+                          : null,
+                      child: const Icon(Icons.check),
+                    ),
               );
             },
           ),
@@ -1167,13 +1604,13 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       updatedApp = updatedApp.copyWith(allowIdChange: true, id: newId);
       // The same package from a different store is allowed, so only a listing
       // of the new package on *this* listing's store is a conflict.
-      if (sameStoreListingIn(
-            appsProvider.apps,
-            updatedApp,
-            ignoreKey: widget.appId,
-          ) !=
-          null) {
-        _showPageError(ObtainiumError(tr('appAlreadyAdded')));
+      final AppInMemory? sameStoreListing = sameStoreListingIn(
+        appsProvider.apps,
+        updatedApp,
+        ignoreKey: widget.appId,
+      );
+      if (sameStoreListing != null) {
+        _showPageError(appAlreadyAddedError(sameStoreListing));
         return;
       }
     }
@@ -1263,25 +1700,16 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
   }
 
   Future<void> _pickEditIcon(AppsProvider appsProvider) async {
-    final PlatformFile? picked;
+    final PickedDocument? picked;
     try {
-      picked = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: const ['png'],
-      );
+      picked = await pickFile(type: 'image/png');
     } catch (e) {
-      if (mounted) {
-        _showPageError(
-          ObtainiumError(tr('noFilePickerAvailable')),
-          title: tr('errorChangingIcon'),
-        );
-      }
+      if (mounted) _showPageError(e, title: tr('errorChangingIcon'));
       return;
     }
     if (!mounted) return;
     if (picked == null) return;
-    final Uint8List? bytes = await _readPickedFileBytes(picked);
-    if (bytes == null) return;
+    final Uint8List bytes = picked.bytes;
     if (!appsProvider.validateUserAppIconPngBytes(bytes)) {
       if (mounted) {
         _showPageError(
@@ -1296,20 +1724,6 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       _editStagedClearOverride = false;
       _editNonUserIconPreview = null;
     });
-  }
-
-  Future<Uint8List?> _readPickedFileBytes(PlatformFile picked) async {
-    try {
-      return await picked.readAsBytes();
-    } catch (_) {
-      final String? path = picked.path;
-      if (path == null) return null;
-      try {
-        return await File(path).readAsBytes();
-      } catch (_) {
-        return null;
-      }
-    }
   }
 
   Future<void> _onResetEditIconPressed(AppsProvider appsProvider) async {
@@ -1356,7 +1770,11 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
   }
 
   void _showPageMessage(dynamic message) {
-    showMessage(message, theme: _cachedPageTheme);
+    showMessage(
+      message,
+      theme: _cachedPageTheme,
+      scaffoldHasBottomBar: !widget.isEmbedded,
+    );
   }
 
   Widget _buildPersistentPageError(
@@ -1364,6 +1782,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     ThemeData pageTheme,
     String? error, {
     String? title,
+    AppFixTarget? fixTarget,
   }) {
     if ((title == null || title.isEmpty) && (error == null || error.isEmpty)) {
       return const SizedBox.shrink();
@@ -1440,18 +1859,35 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 ],
               ),
             ),
+            if (fixTarget != null)
+              TextButton(
+                onPressed: () => triggerAppFixTarget(fixTarget),
+                style: TextButton.styleFrom(
+                  foregroundColor: colorScheme.error,
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: Text(fixTarget.actionLabel),
+              ),
           ],
         ),
       ),
     );
   }
 
+  /// Shows a dialog on the root navigator, themed as the page.
+  ///
+  /// `showDialog` pushes the dialog on the root navigator, but an embedded
+  /// page (the tablet split layout) lives in its own nested navigator. A
+  /// button that pops through the page's context therefore pops the page,
+  /// not the dialog: the dialog stays on screen and, once the page is gone,
+  /// tapping it again throws `Navigator.of(context)`'s null check. Actions
+  /// must pop through the [builder]'s context (the dialog's own).
   Future<T?> _showPageDialog<T>({
     required BuildContext hostContext,
     required WidgetBuilder builder,
   }) {
     final ThemeData? pageTheme = _cachedPageTheme;
-    return showDialog<T>(
+    return showAppDialog<T>(
       context: hostContext,
       builder: (BuildContext dialogContext) {
         final Widget dialog = builder(dialogContext);
@@ -1472,15 +1908,6 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     Widget? headerStripe,
     Widget? cardWatermark,
   }) {
-    final BoxDecoration baseDecoration = appPageSectionCardDecoration(ctx);
-    final BoxDecoration decoration = sectionBackgroundColor != null
-        ? baseDecoration.copyWith(color: sectionBackgroundColor)
-        : baseDecoration;
-    final BorderRadius cardBorderRadius =
-        decoration.borderRadius?.resolve(Directionality.of(ctx)) ??
-        BorderRadius.zero;
-    final BorderSide cardBorderSide = (decoration.border! as Border).top;
-
     final Widget bodyColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -1531,32 +1958,18 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           : bodyColumn,
     );
 
-    // These cards share one scroll sliver. Retain each card's painting so a
-    // scroll only moves its layer instead of repainting shadows, rounded clips
-    // and text, including cards beyond the visible viewport.
-    return RepaintBoundary(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: AppSmoothRoundedSurface(
-          backgroundColor: decoration.color ?? Colors.transparent,
-          borderColor: cardBorderSide.color,
-          borderWidth: cardBorderSide.width,
-          borderRadius: cardBorderRadius.topLeft.x,
-          boxShadow: decoration.boxShadow ?? const [],
-          // In reduced-effects mode, the stripe's own painted top corners and
-          // the inset watermark preserve the shape without a full-card layer.
-          // Keep the existing compositing in normal mode.
-          clipContent:
-              !ctx.read<SettingsProvider>().reduceVisualEffects &&
-              (headerStripe != null || cardWatermark != null),
-          child: headerStripe != null
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [headerStripe, body],
-                )
-              : body,
-        ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: AppPageSectionSurface(
+        backgroundColor: sectionBackgroundColor,
+        clipContent: headerStripe != null || cardWatermark != null,
+        child: headerStripe != null
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [headerStripe, body],
+              )
+            : body,
       ),
     );
   }
@@ -1795,76 +2208,25 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 // Min tap target has a height of 48dp
                 vertical: 10 - 4,
               ),
-              child: Row(
-                spacing: 12,
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      style: ButtonStyle(
-                        backgroundColor: WidgetStateProperty.fromMap({
-                          WidgetState.disabled: colorScheme.onSurface
-                              .withValues(alpha: 0.10),
-                          WidgetState.any: Colors.transparent,
-                        }),
-                        side: WidgetStatePropertyAll(
-                          BorderSide(
-                            width: 1,
-                            strokeAlign: BorderSide.strokeAlignInside,
-                            color: colorScheme.outlineVariant,
-                          ),
-                        ),
-                        elevation: const WidgetStatePropertyAll(0),
-                        overlayColor: WidgetStateProperty.fromMap({
-                          WidgetState.disabled: colorScheme.onSurfaceVariant
-                              .withAlpha(0),
-                          WidgetState.pressed: colorScheme.onSurfaceVariant
-                              .withValues(alpha: 0.10),
-                          WidgetState.focused: colorScheme.onSurfaceVariant
-                              .withValues(alpha: 0.10),
-                          WidgetState.hovered: colorScheme.onSurfaceVariant
-                              .withValues(alpha: 0.08),
-                          WidgetState.any: colorScheme.onSurfaceVariant
-                              .withAlpha(0),
-                        }),
-                        foregroundColor: WidgetStateProperty.fromMap({
-                          WidgetState.disabled: colorScheme.onSurface
-                              .withValues(alpha: 0.38),
-                          WidgetState.any: colorScheme.onSurfaceVariant,
-                        }),
-                        textStyle: WidgetStatePropertyAll(textTheme.labelLarge),
-                      ),
-                      onPressed: () async {
-                        await appsProvider.updatePendingRepoRename(
-                          appValue.listingKey,
-                          null,
-                        );
-                      },
-                      child: Text(tr('dismiss')),
-                    ),
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  elevation: 0,
+                  backgroundColor: colorScheme.primary,
+                  foregroundColor: colorScheme.onPrimary,
+                  textStyle: textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
                   ),
-                  Expanded(
-                    child: FilledButton.tonal(
-                      style: ButtonStyle(
-                        elevation: const WidgetStatePropertyAll(0),
-                        textStyle: WidgetStatePropertyAll(
-                          textTheme.labelLarge?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      onPressed: () async {
-                        await appsProvider.acceptRepoRename(
-                          appValue.listingKey,
-                          pendingUrl,
-                        );
-                        if (mounted) {
-                          unawaited(onUpdate(appValue.listingKey));
-                        }
-                      },
-                      child: Text(tr('updateUrl')),
-                    ),
-                  ),
-                ],
+                ),
+                onPressed: () async {
+                  await appsProvider.acceptRepoRename(
+                    appValue.listingKey,
+                    pendingUrl,
+                  );
+                  if (mounted) {
+                    unawaited(onUpdate(appValue.listingKey));
+                  }
+                },
+                child: Text(tr('updateUrl')),
               ),
             ),
           ),
@@ -1917,6 +2279,18 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       );
     } else {
       iconChild = GestureDetector(onTap: onTap, child: emptyPlaceholder);
+    }
+    if (onTap != null) {
+      // One TalkBack button that says what a tap does (upstream #3398,
+      // 1002b143), instead of an unlabelled tap target.
+      iconChild = Semantics(
+        container: true,
+        button: true,
+        label: tr('openApp', args: [appInMemory?.name ?? '']),
+        excludeSemantics: true,
+        onTap: onTap,
+        child: iconChild,
+      );
     }
     if (heroTag != null) {
       return Hero(
@@ -1995,11 +2369,31 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     }
   }
 
+  bool _hasUpdateHistory = false;
+  int _lastUpdateHistoryRevision = -1;
+  String? _lastUpdateHistoryAppKey;
+
+  Future<void> _refreshUpdateHistoryAvailability(
+    UpdateHistoryProvider historyProvider,
+    String listingKey,
+    String packageId,
+  ) async {
+    final bool hasAny = await historyProvider.hasEntries(
+      listingKey: listingKey,
+      packageId: packageId,
+    );
+    if (!mounted || _lastUpdateHistoryAppKey != listingKey) return;
+    if (_hasUpdateHistory != hasAny) {
+      setState(() => _hasUpdateHistory = hasAny);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_refreshUses24HourFormat());
+    unawaited(_refreshDowngradeModuleInstalled());
     // Cached per Android package, which is not the listing key once a package
     // is tracked from two stores.
     _storeAvailabilityCacheFuture = BulkScanCache.loadForApp(
@@ -2217,6 +2611,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     required AppInMemory? app,
     required String? persistentPageError,
     required String? persistentPageErrorTitle,
+    required AppFixTarget? persistentPageErrorFixTarget,
   }) {
     return PopScope(
       // Back walks the embedded page's own history first, like a browser, and
@@ -2237,26 +2632,36 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
             // claims long presses when it has a handler of its own - so this
             // ancestor wins the gesture without costing the FAB its tap.
             onLongPress: () => unawaited(_reloadSourceWebpage()),
-            child: FloatingActionButton(
-              heroTag: 'app_page_webview_details_${widget.appId}',
-              tooltip: widget.isEmbedded ? null : tr('detailsLongPressReload'),
-              onPressed: () {
-                // MaterialPageRoute (not the hero-friendly fade route the apps
-                // list uses) so this push gets the theme's
-                // FadeForwardsPageTransitions slide. There is no icon Hero on
-                // the webpage screen to preserve.
-                Navigator.of(themedPageContext).push(
-                  MaterialPageRoute<void>(
-                    builder: (BuildContext _) => AppPage(
-                      appId: widget.appId,
-                      showOppositeOfPreferredView:
-                          settingsProvider.showAppWebpage,
-                      appsListHeroFolderId: widget.appsListHeroFolderId,
-                    ),
+            child: LiquidGlassFab(
+              builder: (BuildContext context, bool liquidGlass) =>
+                  FloatingActionButton(
+                    heroTag: 'app_page_webview_details_${widget.appId}',
+                    tooltip: widget.isEmbedded
+                        ? null
+                        : tr('detailsLongPressReload'),
+                    backgroundColor: liquidGlass ? Colors.transparent : null,
+                    elevation: liquidGlass ? 0 : null,
+                    focusElevation: liquidGlass ? 0 : null,
+                    hoverElevation: liquidGlass ? 0 : null,
+                    highlightElevation: liquidGlass ? 0 : null,
+                    onPressed: () {
+                      // MaterialPageRoute (not the hero-friendly fade route the apps
+                      // list uses) so this push gets the theme's
+                      // FadeForwardsPageTransitions slide. There is no icon Hero on
+                      // the webpage screen to preserve.
+                      Navigator.of(themedPageContext).push(
+                        MaterialPageRoute<void>(
+                          builder: (BuildContext _) => AppPage(
+                            appId: widget.appId,
+                            showOppositeOfPreferredView:
+                                settingsProvider.showAppWebpage,
+                            appsListHeroFolderId: widget.appsListHeroFolderId,
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Icon(Icons.info_outline_rounded),
                   ),
-                );
-              },
-              child: const Icon(Icons.info_outline_rounded),
             ),
           ),
           floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
@@ -2282,6 +2687,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                   pageTheme,
                   persistentPageError,
                   title: persistentPageErrorTitle,
+                  fixTarget: persistentPageErrorFixTarget,
                 ),
               ),
             ],
@@ -2291,155 +2697,36 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     );
   }
 
-  /// After a pull-to-refresh, checks all 4 stores (APKMirror, F-Droid, APKPure,
-  /// Play Store) for this single app concurrently. Cached stores are skipped,
-  /// except that APKMirror is rechecked when its existing availability response
-  /// can also fill a missing app icon. Presence always runs for every store
-  /// that is still uncached. Icon resolution is separate: APKMirror API icon
-  /// first, then listing-page icons APKMirror -> F-Droid -> APKPure -> Play
-  /// Store, stopping at the first hit - and skipped entirely for installed apps
-  /// or when an icon was already extracted from a downloaded APK. Caches results
-  /// and triggers a FutureBuilder rebuild so the Other Sources row updates in
-  /// place.
+  /// Runs [checkAndCacheStoresForListing] and refreshes the Sources row with
+  /// its answer - including a partial one, since the scan returns whatever
+  /// settled before a failure.
   Future<void> _maybeCheckAndCacheAllStores(String listingKey) async {
-    if (listingKey.isEmpty || !mounted) return;
-
-    final appsProvider = Provider.of<AppsProvider>(context, listen: false);
-    final AppInMemory? appBeforeStoreCheck = appsProvider.apps[listingKey];
-    if (appBeforeStoreCheck == null) return;
-    // Store availability and icons belong to the Android package, so they are
-    // shared by every listing of it - only the library lookups above are keyed
-    // by listing.
-    final String appId = appBeforeStoreCheck.app.id;
-    final trackedUrl = appBeforeStoreCheck.app.url;
-    // No icon to hunt for when the device already supplies one (app is
-    // installed), or when one was deduced from a downloaded APK and stored
-    // permanently - that one is authoritative and needs no improving on.
-    final shouldResolveMissingIcon =
-        appBeforeStoreCheck.icon == null &&
-        appBeforeStoreCheck.installedInfo == null &&
-        appBeforeStoreCheck.app.iconUrl?.isNotEmpty != true &&
-        !appsProvider.hasDeducedAppIcon(appId);
-
-    final storeData = await BulkScanCache.loadForApp(appId) ?? {};
-    // Resolve cheapest-first: the library, then the scan cache, and only then
-    // the network. Another listing of this same package is the most
-    // authoritative answer available and costs nothing, so fold those URLs in
-    // before deciding what still needs looking up - every store a sibling
-    // already tracks then falls out of the checks below instead of being
-    // fetched again. Persisting them also means the answer outlives that
-    // sibling being deleted, which for GitHub is the difference between
-    // knowing the repo URL and never being able to derive it again.
-    final Map<String, String> siblingStoreUrls = <String, String>{};
-    for (final AppInMemory sibling in appsProvider.apps.listingsForPackage(
-      appId,
-    )) {
-      if (sibling.listingKey == listingKey || sibling.app.url.isEmpty) continue;
-      final String? slotName = _storeSlotNameForUrl(sibling.app.url);
-      if (slotName == null || storeData[slotName] == sibling.app.url) continue;
-      if (slotName == 'GitHub' && !isSwappableGitHubRepoUrl(sibling.app.url)) {
-        continue;
-      }
-      siblingStoreUrls[slotName] = sibling.app.url;
-      storeData[slotName] = sibling.app.url;
-    }
-    if (siblingStoreUrls.isNotEmpty) {
-      await BulkScanCache.save(<String, Map<String, String>>{
-        appId: siblingStoreUrls,
-      });
-    }
-    final apkMirrorIconUrls = <String, String>{};
-
-    final futures = <Future<MapEntry<String, String?>>>[];
-
-    if (!_trackedUrlIsFromHost(trackedUrl, 'apkmirror.com') &&
-        ((storeData['APKMirror'] ?? '').isEmpty || shouldResolveMissingIcon)) {
-      futures.add(
-        BulkImportService.checkApkMirror(
-          [appId],
-          resolvedIconUrls: apkMirrorIconUrls,
-        ).then((result) => MapEntry('APKMirror', result[appId])),
-      );
-    }
-    if (!_trackedUrlIsFromHost(trackedUrl, 'f-droid.org') &&
-        (storeData['F-Droid'] ?? '').isEmpty) {
-      futures.add(
-        BulkImportService.checkFDroid([
-          appId,
-        ]).then((result) => MapEntry('F-Droid', result[appId])),
-      );
-    }
-    final String cachedApkPureUrl = storeData['APKPure'] ?? '';
-    if (!_trackedUrlIsFromHost(trackedUrl, 'apkpure.') &&
-        (cachedApkPureUrl.isEmpty ||
-            !isWellFormedApkPureUrl(cachedApkPureUrl))) {
-      futures.add(
-        BulkImportService.checkApkPure([
-          appId,
-        ]).then((result) => MapEntry('APKPure', result[appId])),
-      );
-    }
-    if (!_trackedUrlIsFromHost(trackedUrl, 'play.google.com') &&
-        (storeData['PlayStore'] ?? '').isEmpty) {
-      futures.add(
-        _checkPlayStoreAvailability(
-          appId,
-        ).then((url) => MapEntry('PlayStore', url)),
-      );
-    }
-
-    final entry = Map<String, String>.from(storeData);
-    if (futures.isNotEmpty) {
-      final results = await Future.wait(futures);
-      final changedStores = <String, String>{};
-      for (final result in results) {
-        final String existing = entry[result.key] ?? '';
-        // A malformed cached APKPure entry is never usable - a fresh "not
-        // found" (null) result must be allowed to overwrite it with the
-        // empty-string sentinel, not just a fresh URL. Every other store's
-        // cached value is trusted as-is once non-empty.
-        final bool existingIsUsable = result.key == 'APKPure'
-            ? existing.isNotEmpty && isWellFormedApkPureUrl(existing)
-            : existing.isNotEmpty;
-        if (result.value != null || !existingIsUsable) {
-          entry[result.key] = result.value ?? '';
-          changedStores[result.key] = result.value ?? '';
-        }
-      }
-      if (changedStores.isNotEmpty) {
-        await BulkScanCache.save({appId: changedStores});
-      }
-    } else if (!shouldResolveMissingIcon) {
-      return;
-    }
-
-    String? resolvedIconUrl;
-    if (shouldResolveMissingIcon) {
-      resolvedIconUrl = await resolveIconUrlFromOtherStores(
-        apkMirrorIconUrl: apkMirrorIconUrls[appId],
-        apkMirrorListingUrl: entry['APKMirror'],
-        fdroidListingUrl: entry['F-Droid'],
-        apkPureListingUrl: entry['APKPure'],
-        playStoreListingUrl: entry['PlayStore'],
-      );
-    }
-    final AppInMemory? currentApp = appsProvider.apps[listingKey];
-    if (resolvedIconUrl != null &&
-        currentApp != null &&
-        currentApp.icon == null &&
-        currentApp.app.iconUrl?.isNotEmpty != true &&
-        currentApp.app.url == trackedUrl) {
-      await appsProvider.saveApps([
-        currentApp.app.copyWith(iconUrl: resolvedIconUrl),
-      ], updateInstalledInfo: false);
-      await appsProvider.updateAppIcon(listingKey);
-    }
-
-    if (mounted && widget.appId == listingKey) {
+    if (!mounted) return;
+    final Map<String, String>? entry = await checkAndCacheStoresForListing(
+      Provider.of<AppsProvider>(context, listen: false),
+      listingKey,
+    );
+    if (entry != null && mounted && widget.appId == listingKey) {
       setState(() {
         _storeAvailabilityCacheFuture = Future.value(entry);
       });
     }
+  }
+
+  /// Scans the stores for a package that has never had a scan, so its Sources
+  /// row answers on first open instead of after a pull-to-refresh. The
+  /// missing-icon trigger alone never fired for installed apps, whose icon
+  /// comes from the device.
+  Future<void> _scanStoresIfNeverScanned(
+    String listingKey,
+    String packageId,
+  ) async {
+    if (await BulkScanCache.loadForApp(packageId) != null) return;
+    if (!mounted || widget.appId != listingKey) return;
+    // An automatic update check on open scans once it finishes (see
+    // _runCheckUpdate), so a second scan racing it would only duplicate work.
+    if (_scheduledDetailPageRefresh) return;
+    await _maybeCheckAndCacheAllStores(listingKey);
   }
 
   /// Lazily fills in [App.apkSizeBytes] for APKMirror apps the first time
@@ -2457,6 +2744,17 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
   /// [SourceProvider.getApp] preserves it across refreshes that don't
   /// change [App.latestVersion] and clears it when the version changes,
   /// so the cache key is effectively `(appId, latestVersion)`.
+  ///
+  /// At most once per release and listing for the whole process (#339, D2):
+  /// [APKMirror.resolveLatestApkSizeBytes] keeps each walk's result, failures
+  /// included, so a reopened page or a refresh that found the same release
+  /// sends nothing. The one exception is a walk the request gate refused
+  /// before sending anything (a page challenge still blocking), which may run
+  /// again once the block is over.
+  ///
+  /// Deliberately not gated on "check for updates on opening an app detail
+  /// page" (upstream #2988, v1.7.4 sync ledger): APKMirror apps have no other
+  /// size source, and no APKMirror feature is paused while #339 is open.
   Future<void> _maybeLazyResolveApkMirrorSize() async {
     if (!mounted) return;
     if (_attemptedApkMirrorSizeResolution) return;
@@ -2481,6 +2779,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       final int? resolvedSize = await source.resolveLatestApkSizeBytes(
         releasePageUrl: currentApp.changeLog,
         additionalSettings: currentApp.additionalSettings,
+        listingKey: currentApp.listingKey,
       );
       if (!mounted || resolvedSize == null) return;
       final App? freshApp = appsProvider.apps[widget.appId]?.app;
@@ -2503,6 +2802,21 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     } catch (error) {
       _logApkMirrorSizeDebugFromAppPage(
         'lazy resolve error id=${widget.appId} error=${error.toString()}',
+      );
+    }
+  }
+
+  /// Opens this app's options, and checks again when the version settings
+  /// changed.
+  Future<void> _openAdditionalOptions() async {
+    final bool? versionDetectionJustEnabled = await Navigator.push<bool>(
+      context,
+      slideUpPageRoute((_) => AdditionalOptionsPage(appId: widget.appId)),
+    );
+    if (versionDetectionJustEnabled != null && mounted) {
+      await _runCheckUpdate(
+        widget.appId,
+        resetVersion: versionDetectionJustEnabled,
       );
     }
   }
@@ -2535,10 +2849,6 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           appsProvider.apps[listingKey]?.app.id ?? listingKey,
         );
       });
-      // Independently check Play Store in the background so other store
-      // buttons (F-Droid, APKPure, APKMirror) appear immediately from cache
-      // without waiting for the Play Store network round-trip.
-      unawaited(_maybeCheckAndCacheAllStores(listingKey));
       // The version may have just bumped, in which case [SourceProvider.getApp]
       // cleared the cached size and we need to walk APKMirror again. The
       // resolver is a no-op when the size is still present.
@@ -2560,12 +2870,17 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         _showPageError(err, title: tr('errorCheckingUpdates'));
       }
     } finally {
-      if (mounted &&
-          widget.appId == listingKey &&
-          _updateCheckRunToken == updateCheckRunToken) {
-        setState(() {
-          updating = false;
-        });
+      if (mounted && widget.appId == listingKey) {
+        // Here rather than after checkUpdate: which stores carry the package
+        // doesn't depend on this source answering, and a failed check (no
+        // matching release yet, say) used to skip the scan altogether. It runs
+        // in the background, so the row fills in from cache first.
+        unawaited(_maybeCheckAndCacheAllStores(listingKey));
+        if (_updateCheckRunToken == updateCheckRunToken) {
+          setState(() {
+            updating = false;
+          });
+        }
       }
     }
   }
@@ -2700,6 +3015,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       context,
       listen: false,
     );
+    final bool includePrereleases = context
+        .read<SettingsProvider>()
+        .includePrereleasesByDefault;
     try {
       final AppInMemory? currentListing = appsProvider.apps[currentListingKey];
       if (currentListing == null) return;
@@ -2711,10 +3029,10 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       final AppSource destinationSource = _sourceProvider.getSource(
         candidateUrl,
       );
-      final Map<String, dynamic> destinationSettings =
-          getDefaultValuesFromFormItems(
-            destinationSource.combinedAppSpecificSettingFormItems,
-          );
+      final Map<String, dynamic> destinationSettings = newAppDefaultSettings(
+        destinationSource,
+        includePrereleases: includePrereleases,
+      );
       // This action starts from a listing whose package is already known.
       // Supplying it avoids downloading an APK merely to rediscover the same ID
       // and prevents a store page from being associated with the wrong package.
@@ -2728,8 +3046,12 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       if (additionalListing.id != currentListing.app.id) {
         throw ObtainiumError(tr('appIdMismatch'));
       }
-      if (sameStoreListingIn(appsProvider.apps, additionalListing) != null) {
-        throw ObtainiumError(tr('appAlreadyAdded'));
+      final AppInMemory? sameStoreListing = sameStoreListingIn(
+        appsProvider.apps,
+        additionalListing,
+      );
+      if (sameStoreListing != null) {
+        throw appAlreadyAddedError(sameStoreListing);
       }
 
       additionalListing = additionalListing.copyWith(
@@ -2849,9 +3171,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         swappableStoreName != null || trackedListingKey != null;
     return Builder(
       builder: (BuildContext iconBuilderContext) {
-        final ColorScheme colorScheme = Theme.of(
-          iconBuilderContext,
-        ).colorScheme;
+        final ColorScheme colorScheme = Theme.of(iconBuilderContext)
+            .colorScheme;
         final Widget picture = assetPath != null
             ? StoreSourceIconImage(
                 assetPath: assetPath,
@@ -2914,8 +3235,13 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       (AppsProvider provider) =>
           appPageAppsRebuildToken(provider, widget.appId),
     );
-    final ({String? title, String message})? persistentPageError = context
-        .select<AppsProvider, ({String? title, String message})?>(
+    final int historyRevision = context.select<UpdateHistoryProvider, int>(
+      (UpdateHistoryProvider provider) => provider.revision,
+    );
+    final UpdateHistoryProvider historyProvider =
+        Provider.of<UpdateHistoryProvider>(context, listen: false);
+    final AppPageError? persistentPageError = context
+        .select<AppsProvider, AppPageError?>(
           (AppsProvider provider) => provider.appPageErrors[widget.appId],
         );
 
@@ -2927,6 +3253,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       context,
       listen: false,
     );
+    final bool liquidGlass = settingsProvider.liquidGlassEnabled;
 
     final bool useIconPageColors = settingsProvider.matchAppPageToIconColors;
     // Webpage mode is a full-screen WebView plus an info FAB. Edit always uses
@@ -2956,6 +3283,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     }
     if (!_requestedMissingIconLoad && app != null && app.icon == null) {
       _requestedMissingIconLoad = true;
+      // The store scan below covers the never-scanned case too.
+      _checkedForUnscannedPackage = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         Provider.of<AppsProvider>(
@@ -2968,6 +3297,14 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         // pulls to refresh (which is what actually resolves iconUrl via the
         // other stores below).
         unawaited(_maybeCheckAndCacheAllStores(widget.appId));
+      });
+    }
+    if (!_checkedForUnscannedPackage && app != null) {
+      _checkedForUnscannedPackage = true;
+      final String listingKey = widget.appId;
+      final String packageId = app.app.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_scanStoresIfNeverScanned(listingKey, packageId));
       });
     }
     if (widget.openInEditMode &&
@@ -3013,10 +3350,24 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
             settingsProvider,
           )
         : null;
+    final ({String title, String message})? storedAttention =
+        needsAttentionPageNotice(app?.app);
+    final bool showingStoredAttention =
+        buildVerificationPersistentPageError == null &&
+        persistentPageError == null &&
+        storedAttention != null;
     final String? effectivePersistentPageError =
-        buildVerificationPersistentPageError ?? persistentPageError?.message;
+        buildVerificationPersistentPageError ??
+        persistentPageError?.message ??
+        storedAttention?.message;
     final String? effectivePersistentPageErrorTitle =
-        buildVerificationPersistentPageError ?? persistentPageError?.title;
+        buildVerificationPersistentPageError ??
+        persistentPageError?.title ??
+        (showingStoredAttention ? storedAttention.title : null);
+    final AppFixTarget? effectivePersistentPageErrorFixTarget =
+        buildVerificationPersistentPageError != null
+        ? null
+        : persistentPageError?.fixTarget;
 
     final Uint8List? iconBytes = app?.icon;
     final Brightness themeBrightness = Theme.of(context).brightness;
@@ -3140,26 +3491,21 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               app: app,
               persistentPageError: effectivePersistentPageError,
               persistentPageErrorTitle: effectivePersistentPageErrorTitle,
+              persistentPageErrorFixTarget:
+                  effectivePersistentPageErrorFixTarget,
             );
           },
         ),
       );
     }
 
-    String formatDateTimeToMinute(DateTime dateTime) {
-      final local = dateTime.toLocal();
-      final year = local.year.toString();
-      final month = local.month.toString().padLeft(2, '0');
-      final day = local.day.toString().padLeft(2, '0');
-      final hour = local.hour.toString().padLeft(2, '0');
-      final minute = local.minute.toString().padLeft(2, '0');
-      return '$year-$month-$day $hour:$minute';
-    }
-
-    String formatCheckedAtTimestamp(BuildContext ctx, DateTime dateTime) {
+    // Date in the phone's day/month/year order, time in its 12/24-hour
+    // setting (#355).
+    String formatDeviceDateTime(BuildContext ctx, DateTime dateTime) {
+      watchDeviceDateOrder(ctx);
       final local = dateTime.toLocal();
       final materialLocalizations = MaterialLocalizations.of(ctx);
-      final date = formatDeviceOrderedNumericDate(ctx, local);
+      final date = formatDeviceOrderedNumericDate(local);
       final time = materialLocalizations.formatTimeOfDay(
         TimeOfDay.fromDateTime(local),
         alwaysUse24HourFormat:
@@ -3200,6 +3546,28 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       );
     }
 
+    // The tag chip beside a version value (pseudo, version code, skipped,
+    // filtered), shared so every version row's chips look the same.
+    Widget versionChip(BuildContext ctx, String text) {
+      final ColorScheme scheme = Theme.of(ctx).colorScheme;
+      return AppSmoothRoundedSurface(
+        backgroundColor: Color.alphaBlend(
+          scheme.primary.withValues(alpha: 0.12),
+          scheme.surfaceContainerHighest,
+        ),
+        borderColor: null,
+        borderRadius: 999,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Text(
+          text,
+          style: Theme.of(ctx).textTheme.labelSmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      );
+    }
+
     Widget versionRow(
       BuildContext ctx,
       String label,
@@ -3207,27 +3575,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       bool pseudoVersion = false,
       bool versionCode = false,
       String? osInstalledVersion,
+      Widget? trailing,
     }) {
-      Widget versionChip(String text) {
-        final ColorScheme scheme = Theme.of(ctx).colorScheme;
-        return AppSmoothRoundedSurface(
-          backgroundColor: Color.alphaBlend(
-            scheme.primary.withValues(alpha: 0.12),
-            scheme.surfaceContainerHighest,
-          ),
-          borderColor: null,
-          borderRadius: 999,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          child: Text(
-            text,
-            style: Theme.of(ctx).textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        );
-      }
-
       return Padding(
         padding: const EdgeInsets.only(bottom: 6),
         child: Row(
@@ -3262,8 +3611,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                       fontStyle: pseudoVersion ? FontStyle.italic : null,
                     ),
                   ),
-                  if (pseudoVersion) versionChip(tr('pseudoVersion')),
-                  if (versionCode) versionChip(tr('versionCode')),
+                  if (pseudoVersion) versionChip(ctx, tr('pseudoVersion')),
+                  if (versionCode) versionChip(ctx, tr('versionCode')),
                   if (pseudoVersion &&
                       osInstalledVersion != null &&
                       osInstalledVersion.isNotEmpty)
@@ -3275,6 +3624,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                         fontWeight: FontWeight.w500,
                       ),
                     ),
+                  ?trailing,
                 ],
               ),
             ),
@@ -3287,6 +3637,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       BuildContext ctx,
       String value, {
       required bool skipActive,
+      bool filtered = false,
+      Widget? trailing,
     }) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 6),
@@ -3321,26 +3673,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                       fontSize: 14,
                     ),
                   ),
-                  if (skipActive)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Theme.of(
-                          ctx,
-                        ).colorScheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        tr('latestVersionSkipped'),
-                        style: Theme.of(ctx).textTheme.labelSmall?.copyWith(
-                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
+                  if (skipActive) versionChip(ctx, tr('latestVersionSkipped')),
+                  if (filtered) versionChip(ctx, tr('filtered')),
+                  ?trailing,
                 ],
               ),
             ),
@@ -3355,10 +3690,10 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       String value,
       VoidCallback? onTap,
     ) {
+      final colorScheme = Theme.of(ctx).colorScheme;
       final linkStyle = Theme.of(ctx).textTheme.bodySmall?.copyWith(
-        color: Theme.of(ctx).colorScheme.primary,
-        decoration: onTap != null ? TextDecoration.underline : null,
-        fontWeight: FontWeight.w500,
+        color: onTap != null ? colorScheme.primary : colorScheme.onSurface,
+        fontWeight: onTap != null ? FontWeight.w500 : FontWeight.normal,
         fontSize: 14,
       );
       return Padding(
@@ -3391,18 +3726,33 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       );
     }
 
+    // Update health (D8): advisory, so a warning icon after the latest
+    // version, never part of Needs attention, which covers blocking states
+    // only. A tap shows the reasons as a tooltip, which TalkBack reads with
+    // the icon, and then where the thresholds are set.
+    Widget? updateHealthMarker(BuildContext ctx, AppInMemory? listing) {
+      if (listing == null) return null;
+      final List<String> reasons = updateHealthReasonLabelsFor(
+        listing.app,
+        settingsProvider,
+      );
+      if (reasons.isEmpty) return null;
+      return HelpHintIcon(
+        message: [...reasons, tr('updateHealthChangeHint')].join('\n'),
+        icon: Icons.warning_amber_rounded,
+        size: 18,
+        padding: EdgeInsets.zero,
+        color: Theme.of(ctx).colorScheme.error,
+      );
+    }
+
     Widget buildAboutBlock(BuildContext themeContext) {
       if (app?.app.additionalSettings['about'] is! String ||
           (app?.app.additionalSettings['about'] as String).isEmpty) {
         return const SizedBox.shrink();
       }
       final String aboutRaw = app?.app.additionalSettings['about'] as String;
-      // GFM collapses single newlines; two spaces before newline = hard break so
-      // multi-line notes match what was typed in the editor.
-      final String aboutForMarkdown = aboutRaw
-          .replaceAll('\r\n', '\n')
-          .replaceAll('\r', '\n')
-          .replaceAll('\n', '  \n');
+      final ThemeData aboutTheme = Theme.of(themeContext);
       return GestureDetector(
         onLongPress: () {
           Clipboard.setData(ClipboardData(text: aboutRaw));
@@ -3417,13 +3767,14 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         child: Markdown(
           physics: const NeverScrollableScrollPhysics(),
           shrinkWrap: true,
-          styleSheet: MarkdownStyleSheet(
-            blockquoteDecoration: BoxDecoration(
-              color: Theme.of(themeContext).cardColor,
+          softLineBreak: true,
+          styleSheet: MarkdownStyleSheet.fromMaterialUiTheme(aboutTheme).merge(
+            MarkdownStyleSheet(
+              blockquoteDecoration: BoxDecoration(color: aboutTheme.cardColor),
+              textAlign: WrapAlignment.center,
             ),
-            textAlign: WrapAlignment.center,
           ),
-          data: aboutForMarkdown,
+          data: aboutRaw,
           onTapLink: (text, href, title) {
             if (href != null) {
               launchUrlString(href, mode: LaunchMode.externalApplication);
@@ -3443,13 +3794,15 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
     Future<dynamic> showMarkUpdatedDialog() {
       return _showPageDialog(
         hostContext: context,
-        builder: (BuildContext ctx) {
-          return AlertDialog(
+        // Pop through the dialog's own context, never the page's: see
+        // [_showPageDialog] for why the page's context pops the page instead.
+        builder: (BuildContext dialogContext) {
+          return AppAlertDialog(
             title: Text(tr('alreadyUpToDateQuestion')),
             actions: [
               TextButton(
                 onPressed: () {
-                  Navigator.of(context).pop();
+                  Navigator.of(dialogContext).pop();
                 },
                 child: Text(tr('no')),
               ),
@@ -3469,7 +3822,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                       updateInstalledInfo: false,
                     );
                   }
-                  Navigator.of(context).pop();
+                  Navigator.of(dialogContext).pop();
                 },
                 child: Text(tr('yesMarkUpdated')),
               ),
@@ -3531,9 +3884,14 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       }
 
       final String updateLabel = sizeAnnotated(tr('update'));
+      final String downgradeLabel = sizeAnnotated(tr('downgrade'));
       final String installLabel = sizeAnnotated(tr('install'));
       final String markInstalledLabel = sizeAnnotated(tr('markInstalled'));
       final String markUpdatedLabel = sizeAnnotated(tr('markUpdated'));
+
+      final FocusNode? primaryFocusNode = settingsProvider.isTV
+          ? _primaryActionFocusNode
+          : null;
 
       // #2 — inline progress button replaces the action button while
       // downloading/installing. The live bar is its own widget so the ~4 Hz
@@ -3544,6 +3902,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           appId: app!.listingKey,
           actionTheme: actionTheme,
           expressiveRadius: expressiveRadius,
+          focusNode: primaryFocusNode,
         );
       }
 
@@ -3566,10 +3925,21 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               settingsProvider,
             )
           : null;
+      // Added without a check (D10) and not checked successfully since: there
+      // is no APK to install yet.
+      final bool placeholderOnly =
+          !trackOnly && app != null && hasOnlyPlaceholderApks(app.app);
+      final bool updateBlockedByRunningDownloads = app != null
+          ? !appsProvider.canStartUpdateForApp(
+              app.listingKey,
+              parallelDownloads: settingsProvider.parallelDownloads,
+            )
+          : areDownloadsRunning;
       final bool installActionBlocked =
           actionBlocked ||
-          (!trackOnly && areDownloadsRunning) ||
-          buildVerificationBlocked;
+          (!trackOnly && updateBlockedByRunningDownloads) ||
+          buildVerificationBlocked ||
+          placeholderOnly;
       final installedVersion = app?.app.installedVersion;
       final bool installedVersionIsNull = installedVersion == null;
       final bool actionableUpdate =
@@ -3595,62 +3965,36 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           uncertainUpdate &&
           versionDecisionForApp(app.app).relation !=
               VersionRelation.sourceChanged;
+      // Newer on device: Downgrade replaces the dead Update button. It installs
+      // only where the chosen installer can put an older version on; a
+      // track-only app just opens the release page, and whatever installs the
+      // APK from there decides.
+      final bool offersDowngrade = app != null && appOffersDowngrade(app.app);
+      // The installer this app installs with: its own install method, else
+      // the global one (D13, upstream #3457).
+      final bool canDowngrade =
+          offersDowngrade &&
+          (trackOnly ||
+              installerCanDowngrade(
+                installerModeKey: appsProvider.getInstaller(app.app).modeKey,
+                downgradeModuleUsable:
+                    settingsProvider.enableDowngradeModules &&
+                    _downgradeModuleInstalled,
+              ));
       final bool primaryActionEnabled =
           !installActionBlocked &&
+          // The source's last answer had nothing matching: there is no
+          // release to install or mark, installed or not.
+          !appHasNoMatchingRelease(app.app) &&
           (installedVersionIsNull ||
-              ((actionableUpdate || uncertainUpdate) && !skipActive));
+              ((actionableUpdate || uncertainUpdate) && !skipActive) ||
+              canDowngrade);
       final bool trackedFromApkMirror =
           Uri.tryParse(app?.app.url ?? '')?.host.contains('apkmirror.com') ==
           true;
       if (trackedFromApkMirror) {
         _logApkMirrorSizeDebugFromAppPage(
           'button id=${app?.app.id ?? "<null>"} url=${app?.app.url ?? "<null>"} size=${knownApkSizeBytes?.toString() ?? "<null>"} trackOnly=$trackOnly installed=${installedVersion ?? "<null>"} latest=${app?.app.latestVersion ?? "<null>"} actionable=$actionableUpdate uncertain=$uncertainUpdate skip=$skipActive trackOnlyHasVersionUpdate=$trackOnlyHasVersionUpdate installedVersionIsNull=$installedVersionIsNull primaryActionEnabled=$primaryActionEnabled updateLabel="$updateLabel" markUpdatedLabel="$markUpdatedLabel"',
-        );
-      }
-
-      Widget wrapPrimaryBarWithSkip(Widget primaryBar) {
-        final App? appForSkip = app?.app;
-        if (appForSkip == null || appForSkip.installedVersion == null) {
-          return primaryBar;
-        }
-        final bool showSkipToggle =
-            appHasActionableUpdate(appForSkip) ||
-            versionOrderUncertainUpdate(appForSkip) ||
-            isSkipActiveForCurrentLatest(appForSkip);
-        if (!showSkipToggle) {
-          return primaryBar;
-        }
-        Future<void> toggleSkipVersion() async {
-          if (app == null) return;
-          final App copy = app.app.deepCopy();
-          if (isSkipActiveForCurrentLatest(copy)) {
-            copy.additionalSettings.remove('skippedLatestVersion');
-          } else {
-            copy.additionalSettings['skippedLatestVersion'] =
-                copy.latestVersion;
-          }
-          await appsProvider.saveApps([copy], updateInstalledInfo: false);
-          if (mounted) {
-            setState(() {});
-          }
-        }
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            primaryBar,
-            Center(
-              child: TextButton(
-                onPressed: actionBlocked ? null : () => toggleSkipVersion(),
-                child: Text(
-                  isSkipActiveForCurrentLatest(appForSkip)
-                      ? tr('unskipVersion')
-                      : tr('skipVersion'),
-                ),
-              ),
-            ),
-          ],
         );
       }
 
@@ -3665,6 +4009,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         try {
           final successMessage = installedVersionIsNull
               ? tr('installed')
+              : offersDowngrade
+              ? tr('downgraded')
               : tr('appsUpdated');
           hapticHeavyImpact();
           final res = await appsProvider.downloadAndInstallLatestApps(
@@ -3676,10 +4022,139 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
             _showPageMessage(successMessage);
           }
         } catch (e) {
-          if (themeContext.mounted) {
+          if (!themeContext.mounted) return;
+          final App? failed = appsProvider.apps[widget.appId]?.app;
+          if (failed != null && installFailureHasPageNotice(e, failed)) {
+            // The stored notice explains it; the raw error would otherwise
+            // cover it until the app restarts.
+            appsProvider.clearAppPageError(widget.appId);
+          } else {
             _showPageError(e, title: tr('errorInstallingUpdate'));
           }
         }
+      }
+
+      // Reinstall reuses the primary bar when it has nothing to do: the app is
+      // installed, up to date, has a release to install, and no other action
+      // owns the bar. Each of those cases has its own control, and offering
+      // Reinstall next to it would either duplicate it or bypass a guard:
+      // - a skipped version is cleared by Unskip version, not silently here;
+      // - an offered downgrade goes through Downgrade and its warning dialog
+      //   (only a capable installer can ever apply it);
+      // - an actionable or uncertain update is what Update is for;
+      // - with no matching release there is nothing to reinstall.
+      // The switch under Settings -> Update -> Installation turns it on at all;
+      // the switch ships off.
+      final bool showReinstall =
+          settingsProvider.showReinstall &&
+          app != null &&
+          !trackOnly &&
+          installedVersion != null &&
+          !actionableUpdate &&
+          !uncertainUpdate &&
+          !skipActive &&
+          !offersDowngrade &&
+          !appHasNoMatchingRelease(app.app) &&
+          !installActionBlocked;
+
+      // Same label treatment as Update: the button carries the APK size when
+      // the source reports it ("Reinstall · 40 MB").
+      final String reinstallLabel = sizeAnnotated(tr('reinstall'));
+
+      Widget wrapPrimaryBarWithSkip(Widget primaryBar) {
+        final Widget bar = primaryBar;
+        final App? appForSkip = app?.app;
+        if (appForSkip == null || appForSkip.installedVersion == null) {
+          return bar;
+        }
+        final bool showSkipToggle =
+            appHasActionableUpdate(appForSkip) ||
+            versionOrderUncertainUpdate(appForSkip) ||
+            isSkipActiveForCurrentLatest(appForSkip);
+        if (!showSkipToggle) {
+          return bar;
+        }
+        Future<void> toggleSkipVersion() async {
+          if (app == null) return;
+          final App copy = app.app.deepCopy();
+          if (isSkipActiveForCurrentLatest(copy)) {
+            copy.additionalSettings.remove('skippedLatestVersion');
+            copy.additionalSettings.remove(skippedLatestAssetKey);
+          } else {
+            copy.additionalSettings['skippedLatestVersion'] =
+                copy.latestVersion;
+            final String? assetIdentity = selectedPreferredAssetIdentity(copy);
+            if (assetIdentity != null) {
+              copy.additionalSettings[skippedLatestAssetKey] = assetIdentity;
+            } else {
+              copy.additionalSettings.remove(skippedLatestAssetKey);
+            }
+          }
+          await appsProvider.saveApps([copy], updateInstalledInfo: false);
+          if (mounted) {
+            setState(() {});
+          }
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            bar,
+            Center(
+              child: TextButton(
+                onPressed: actionBlocked ? null : () => toggleSkipVersion(),
+                child: Text(
+                  isSkipActiveForCurrentLatest(appForSkip)
+                      ? tr('unskipVersion')
+                      : tr('skipVersion'),
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+
+      Future<void> confirmAndDowngrade() async {
+        if (app == null) return;
+        final bool? confirmed = await _showPageDialog<bool>(
+          hostContext: context,
+          builder: (BuildContext dialogContext) => AppAlertDialog(
+            title: Text(
+              tr('downgradeToVersionQuestion', args: [app.app.latestVersion]),
+            ),
+            content: Text(tr('downgradeKeepsDataWarning')),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: Text(tr('cancel')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text(tr('downgrade')),
+              ),
+            ],
+          ),
+        );
+        if (confirmed == true) await runInstallOrMarkUpdated();
+      }
+
+      Future<void> markTrackOnlyDowngradedByHand() async {
+        if (app == null) return;
+        hapticSelection();
+        final App before = app.app;
+        final App after = markTrackOnlyDowngraded(before);
+        await appsProvider.saveApps(
+          [after],
+          attemptToCorrectInstallStatus: false,
+          updateInstalledInfo: false,
+        );
+        unawaited(
+          appsProvider.recordTrackOnlyHistoryEntry(
+            appBefore: before,
+            appAfter: after,
+          ),
+        );
       }
 
       void openTrackOnlyReleasePage() {
@@ -3703,6 +4178,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 Expanded(
                   child: FilledButton(
                     style: expressiveFilled,
+                    focusNode: primaryFocusNode,
+                    autofocus: settingsProvider.isTV,
                     onPressed: installActionBlocked
                         ? null
                         : runInstallOrMarkUpdated,
@@ -3755,6 +4232,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 Expanded(
                   child: FilledButton(
                     style: expressiveFilled,
+                    focusNode: primaryFocusNode,
+                    autofocus: settingsProvider.isTV,
                     onPressed: installActionBlocked || skipActive
                         ? null
                         : openTrackOnlyReleasePage,
@@ -3806,6 +4285,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 Expanded(
                   child: FilledButton(
                     style: expressiveFilled,
+                    focusNode: primaryFocusNode,
+                    autofocus: settingsProvider.isTV,
                     onPressed: installActionBlocked || skipActive
                         ? null
                         : runInstallOrMarkUpdated,
@@ -3848,6 +4329,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         return wrapPrimaryBarWithSkip(
           FilledButton(
             style: expressiveFilled,
+            focusNode: primaryFocusNode,
+            autofocus: settingsProvider.isTV,
             onPressed: installActionBlocked || skipActive
                 ? null
                 : runInstallOrMarkUpdated,
@@ -3864,33 +4347,123 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         );
       }
 
+      // Track-only with no readable package: the installed version is the
+      // user's own mark, so nothing notices a by-hand downgrade unless they
+      // record it. With a readable package the device version is picked up.
+      if (offersDowngrade && trackOnly && app.installedInfo == null) {
+        const double dualButtonBarHeight = 52;
+        return wrapPrimaryBarWithSkip(
+          SizedBox(
+            height: dualButtonBarHeight,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: FilledButton(
+                    style: expressiveFilled,
+                    focusNode: primaryFocusNode,
+                    autofocus: settingsProvider.isTV,
+                    onPressed: installActionBlocked
+                        ? null
+                        : openTrackOnlyReleasePage,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.center,
+                      child: Text(
+                        downgradeLabel,
+                        maxLines: 1,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    style: expressiveFilled,
+                    onPressed: installActionBlocked
+                        ? null
+                        : markTrackOnlyDowngradedByHand,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.center,
+                      child: Text(
+                        tr('markDowngraded'),
+                        maxLines: 1,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+
       final Widget singlePrimaryButton = FilledButton(
         style: expressiveFilled,
-        onPressed: primaryActionEnabled ? runInstallOrMarkUpdated : null,
+        focusNode: primaryFocusNode,
+        autofocus: settingsProvider.isTV,
+        onPressed: showReinstall
+            ? runInstallOrMarkUpdated
+            : primaryActionEnabled
+            ? (!offersDowngrade
+                  ? runInstallOrMarkUpdated
+                  : trackOnly
+                  ? openTrackOnlyReleasePage
+                  : confirmAndDowngrade)
+            : null,
         child: FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.center,
           child: Text(
-            installedVersionIsNull
+            showReinstall
+                ? reinstallLabel
+                : installedVersionIsNull
                 ? (!trackOnly ? installLabel : markInstalledLabel)
+                : offersDowngrade
+                ? downgradeLabel
                 : (!trackOnly ? updateLabel : markUpdatedLabel),
             maxLines: 1,
             textAlign: TextAlign.center,
           ),
         ),
       );
+      // A tap on the disabled button says why, as Settings' switches do; a
+      // tooltip only answered a long-press, so a tap looked like nothing.
+      // Only while it's disabled: ExplainedWhenOff relies on the button
+      // claiming no taps.
+      final String? disabledReason = primaryActionEnabled || showReinstall
+          ? null
+          : buildVerificationBlocked
+          ? buildVerificationBlockedMessage!
+          : placeholderOnly
+          // Added without a check (D10): the same reason the install
+          // paths give for it, not "no APK found".
+          ? tr('appNotCheckedYet')
+          : skipActive
+          ? tr('updateDisabledWhileVersionSkipped')
+          : offersDowngrade && !canDowngrade
+          ? tr('downgradeNeedsCapableInstaller')
+          : null;
+      final AppFixTarget? disabledFixTarget =
+          !(primaryActionEnabled || showReinstall) &&
+              !buildVerificationBlocked &&
+              !placeholderOnly &&
+              !skipActive &&
+              offersDowngrade &&
+              !canDowngrade
+          ? AppFixTarget.settingsInstallerSetup
+          : null;
       return wrapPrimaryBarWithSkip(
-        buildVerificationBlocked
-            ? Tooltip(
-                message: buildVerificationBlockedMessage!,
-                child: singlePrimaryButton,
-              )
-            : skipActive
-            ? Tooltip(
-                message: tr('updateDisabledWhileVersionSkipped'),
-                child: singlePrimaryButton,
-              )
-            : singlePrimaryButton,
+        ExplainedWhenOff(
+          reason: disabledReason,
+          fixTarget: disabledFixTarget,
+          // Positioned like this page's other snackbars.
+          scaffoldHasBottomBar: !widget.isEmbedded,
+          child: singlePrimaryButton,
+        ),
       );
     }
 
@@ -3935,10 +4508,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
 
       final lastUpdateCheckValue = app?.app.lastUpdateCheck == null
           ? tr('never')
-          : formatCheckedAtTimestamp(
-              pageThemeContext,
-              app!.app.lastUpdateCheck!,
-            );
+          : formatDeviceDateTime(pageThemeContext, app!.app.lastUpdateCheck!);
 
       Future<void> markTrackOnlyAsNotInstalledOnDevice() async {
         if (app == null) return;
@@ -4124,6 +4694,16 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           stripeLabel = tr('notInstalled');
           verdictIcon = Icons.install_mobile_rounded;
         }
+        final VersionDecision? versionDecision = app == null
+            ? null
+            : versionDecisionForApp(app.app);
+        final bool showVerdictDetail =
+            versionDecision != null &&
+            (versionVerdict == AppVersionDisplayVerdict.uncertain ||
+                versionDecision.reason == 'sourceCommitAncestry' ||
+                versionDecision.reason == 'rebuiltAsset' ||
+                (versionDecision.reason == 'selectedApkCode' &&
+                    versionDecision.relation != VersionRelation.same));
         if (stripeLabel != null && verdictIcon != null) {
           // A — trailing icon in the stripe.
           // Match the parent card's top corners so no card fill bleeds through.
@@ -4151,19 +4731,11 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      if (app != null &&
-                          (versionVerdict ==
-                                  AppVersionDisplayVerdict.uncertain ||
-                              versionDecisionForApp(app.app).reason ==
-                                  'sourceCommitAncestry'))
+                      if (showVerdictDetail)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
                           child: Text(
-                            tr(
-                              versionDecisionDetailKey(
-                                versionDecisionForApp(app.app),
-                              ),
-                            ),
+                            tr(versionDecisionDetailKey(versionDecision)),
                             style: pageTheme.textTheme.bodySmall?.copyWith(
                               color: stripeTextColor?.withAlpha(210),
                               fontWeight: FontWeight.w400,
@@ -4207,6 +4779,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
             pageThemeContext,
             tr('latest'),
             app?.app.latestVersion ?? '-',
+            trailing: updateHealthMarker(pageThemeContext, app),
           ),
         );
         if (changeLogFn != null || app?.app.releaseDate != null) {
@@ -4216,7 +4789,10 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               tr('changelog'),
               app?.app.releaseDate == null
                   ? tr('changes')
-                  : formatDateTimeToMinute(app!.app.releaseDate!),
+                  : formatDeviceDateTime(
+                      pageThemeContext,
+                      app!.app.releaseDate!,
+                    ),
               changeLogFn,
             ),
           );
@@ -4245,12 +4821,17 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           );
         }
       } else {
+        final ({int installedCode, int latestCode})? displayVersionCodes =
+            versionCodesForDisplay(app?.app);
         if (installed) {
           versionCardChildren.add(
             versionRow(
               pageThemeContext,
               tr('installed'),
-              app?.app.installedVersion ?? '',
+              _formatVersionWithCode(
+                app?.app.installedVersion ?? '',
+                displayVersionCodes?.installedCode,
+              ),
               pseudoVersion:
                   app != null && isInstalledVersionPseudoForDisplay(app),
               versionCode: app != null && app.app.usesVersionCodeAsOsVersion,
@@ -4267,8 +4848,17 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         versionCardChildren.add(
           versionLatestRow(
             pageThemeContext,
-            latestVerStr.isEmpty ? '-' : latestVerStr,
+            app != null && appHasNoMatchingRelease(app.app)
+                ? tr('none')
+                : latestVerStr.isEmpty
+                ? '-'
+                : _formatVersionWithCode(
+                    latestVerStr,
+                    displayVersionCodes?.latestCode,
+                  ),
             skipActive: app != null && isSkipActiveForCurrentLatest(app.app),
+            filtered: app != null && appHasActiveReleaseFilter(app.app),
+            trailing: updateHealthMarker(pageThemeContext, app),
           ),
         );
         if (changeLogFn != null || app?.app.releaseDate != null) {
@@ -4278,7 +4868,10 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               tr('changelog'),
               app?.app.releaseDate == null
                   ? tr('changes')
-                  : formatDateTimeToMinute(app!.app.releaseDate!),
+                  : formatDeviceDateTime(
+                      pageThemeContext,
+                      app!.app.releaseDate!,
+                    ),
               changeLogFn,
             ),
           );
@@ -4405,19 +4998,16 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
           reproducibleBuildUnknown
           ? Colors.orange.withValues(alpha: 0.16)
           : reproducibleBuildUsesErrorColors
-          ? Theme.of(
-              pageThemeContext,
-            ).colorScheme.errorContainer.withValues(alpha: 0.55)
-          : Theme.of(
-              pageThemeContext,
-            ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.75);
+          ? Theme.of(pageThemeContext).colorScheme.errorContainer
+                .withValues(alpha: 0.55)
+          : Theme.of(pageThemeContext).colorScheme.surfaceContainerHighest
+                .withValues(alpha: 0.75);
       final Color reproducibleBuildProblemBorderColor = reproducibleBuildUnknown
           ? Colors.orange.withValues(alpha: 0.55)
           : reproducibleBuildUsesErrorColors
           ? Theme.of(pageThemeContext).colorScheme.error.withValues(alpha: 0.55)
-          : Theme.of(
-              pageThemeContext,
-            ).colorScheme.outline.withValues(alpha: 0.45);
+          : Theme.of(pageThemeContext).colorScheme.outline
+                .withValues(alpha: 0.45);
       final Color reproducibleBuildProblemContentColor =
           reproducibleBuildUnknown
           ? Colors.orange.shade800
@@ -4525,9 +5115,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                   borderColor: githubAttestationCantCheck
                       ? Colors.orange.withValues(alpha: 0.55)
                       : githubAttestationUnsupported
-                      ? Theme.of(
-                          pageThemeContext,
-                        ).colorScheme.outline.withValues(alpha: 0.45)
+                      ? Theme.of(pageThemeContext).colorScheme.outline
+                            .withValues(alpha: 0.45)
                       : null,
                   contentColor: githubAttestationCantCheck
                       ? Colors.orange.shade800
@@ -4544,16 +5133,14 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               if (malwareScanHasStatus)
                 statusBadge(
                   backgroundColor: malwareScanFlagged
-                      ? Theme.of(
-                          pageThemeContext,
-                        ).colorScheme.errorContainer.withValues(alpha: 0.55)
+                      ? Theme.of(pageThemeContext).colorScheme.errorContainer
+                            .withValues(alpha: 0.55)
                       : malwareScanError
                       ? Colors.orange.withValues(alpha: 0.16)
                       : Colors.green.withValues(alpha: 0.15),
                   borderColor: malwareScanFlagged
-                      ? Theme.of(
-                          pageThemeContext,
-                        ).colorScheme.error.withValues(alpha: 0.55)
+                      ? Theme.of(pageThemeContext).colorScheme.error
+                            .withValues(alpha: 0.55)
                       : malwareScanError
                       ? Colors.orange.withValues(alpha: 0.55)
                       : Colors.green.withValues(alpha: 0.5),
@@ -4655,60 +5242,80 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               fontSize: 12,
             ) ??
             const TextStyle(fontFamily: 'monospace', fontSize: 12);
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            SizedBox(
-              width: 100,
-              child: Text(
-                certificateHashLabel,
-                style: pageTheme.textTheme.bodySmall?.copyWith(
-                  color: pageTheme.colorScheme.onSurfaceVariant,
-                  fontSize: 12,
+        final Widget labelWidget = SizedBox(
+          width: 100,
+          child: Text(
+            certificateHashLabel,
+            style: pageTheme.textTheme.bodySmall?.copyWith(
+              color: pageTheme.colorScheme.onSurfaceVariant,
+              fontSize: 12,
+            ),
+          ),
+        );
+
+        Widget buildTruncatedHashText(String hash) {
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              return Text(
+                truncateHashToWidth(hash, hashStyle, constraints.maxWidth),
+                maxLines: 1,
+                textDirection: TextDirection.ltr,
+                style: hashStyle,
+              );
+            },
+          );
+        }
+
+        Widget buildHashTapTarget({
+          required VoidCallback onTap,
+          required Widget child,
+        }) {
+          return Tooltip(
+            message: tr('copyToClipboard'),
+            excludeFromSemantics: true,
+            child: Semantics(
+              container: true,
+              button: true,
+              onTapHint: tr('copyToClipboard'),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: onTap,
+                  onLongPress: onTap,
+                  borderRadius: BorderRadius.circular(4),
+                  child: child,
                 ),
               ),
             ),
+          );
+        }
+
+        if (certificateHashes.length == 1) {
+          final String hash = certificateHashes.first;
+          return buildHashTapTarget(
+            onTap: () => unawaited(copyCertificateHash(hash)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                labelWidget,
+                Expanded(child: buildTruncatedHashText(hash)),
+              ],
+            ),
+          );
+        }
+
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            labelWidget,
             Expanded(
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 4,
                 children: certificateHashes.map((hash) {
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onLongPress: () =>
-                              unawaited(copyCertificateHash(hash)),
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              return Text(
-                                truncateHashToWidth(
-                                  hash,
-                                  hashStyle,
-                                  constraints.maxWidth,
-                                ),
-                                maxLines: 1,
-                                textDirection: TextDirection.ltr,
-                                style: hashStyle,
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Tooltip(
-                        message: tr('copyToClipboard'),
-                        child: SizedBox.square(
-                          dimension: 18,
-                          child: InkResponse(
-                            onTap: () => unawaited(copyCertificateHash(hash)),
-                            radius: 10,
-                            child: const Icon(Icons.copy_rounded, size: 14),
-                          ),
-                        ),
-                      ),
-                    ],
+                  return buildHashTapTarget(
+                    onTap: () => unawaited(copyCertificateHash(hash)),
+                    child: buildTruncatedHashText(hash),
                   );
                 }).toList(),
               ),
@@ -4907,9 +5514,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                       tr('appType'),
                       style: Theme.of(pageThemeContext).textTheme.bodySmall
                           ?.copyWith(
-                            color: Theme.of(
-                              pageThemeContext,
-                            ).colorScheme.onSurfaceVariant,
+                            color: Theme.of(pageThemeContext)
+                                .colorScheme
+                                .onSurfaceVariant,
                             fontSize: 12,
                           ),
                     ),
@@ -4938,12 +5545,11 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               final trackedUrl = alternateStoresTrackedUrl;
               final alternateSourceIcons = <Widget>[];
               if (pid != null && pid.isNotEmpty) {
-                // Play Store: only show when confirmed present in cache.
-                // Populated by _maybeCheckAndCachePlayStore on pull-to-refresh.
+                // Every store shows only once confirmed (see _resolveStoreUrl);
+                // _maybeCheckAndCacheAllStores fills the cache.
                 final playStoreUrl = _resolveStoreUrl(
                   storeData: storeData,
                   storeName: 'PlayStore',
-                  fallbackUrl: null,
                   alreadyTracked: _trackedUrlIsFromHost(
                     trackedUrl,
                     'play.google.com',
@@ -4952,7 +5558,6 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 final fdroidUrl = _resolveStoreUrl(
                   storeData: storeData,
                   storeName: 'F-Droid',
-                  fallbackUrl: 'https://f-droid.org/packages/$pid/',
                   alreadyTracked: _trackedUrlIsFromHost(
                     trackedUrl,
                     'f-droid.org',
@@ -4962,15 +5567,12 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 final apkpureUrl = _resolveStoreUrl(
                   storeData: storeData,
                   storeName: 'APKPure',
-                  fallbackUrl: null,
                   alreadyTracked: _trackedUrlIsFromHost(trackedUrl, 'apkpure.'),
                   siblingListingUrl: siblingListingUrlsByStore['APKPure'],
                 );
                 final apkmirrorUrl = _resolveStoreUrl(
                   storeData: storeData,
                   storeName: 'APKMirror',
-                  fallbackUrl:
-                      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=${Uri.encodeComponent(pid)}',
                   alreadyTracked: _trackedUrlIsFromHost(
                     trackedUrl,
                     'apkmirror.com',
@@ -4980,7 +5582,6 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 final githubUrl = _resolveStoreUrl(
                   storeData: storeData,
                   storeName: 'GitHub',
-                  fallbackUrl: null,
                   alreadyTracked: _trackedUrlIsFromHost(
                     trackedUrl,
                     'github.com',
@@ -5226,7 +5827,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         ),
       );
       return Padding(
-        padding: const EdgeInsets.only(right: 16, bottom: 8),
+        padding: const EdgeInsets.only(right: 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -5283,9 +5884,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                       Text(
                         tr('byX', args: [app?.author ?? tr('unknown')]),
                         style: bylineStyle?.copyWith(
-                          color: Theme.of(
-                            themeContext,
-                          ).colorScheme.onSurfaceVariant,
+                          color: Theme.of(themeContext)
+                              .colorScheme
+                              .onSurfaceVariant,
                           fontSize:
                               (bylineStyle.fontSize ?? 12) * heroScale * 1.08,
                         ),
@@ -5297,17 +5898,6 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                 ),
               ],
             ),
-            if (!_editMode && app?.app.hasPendingRepoRename == true)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: _buildRepoRenameWarning(
-                  app: app,
-                  appsProvider: appsProvider,
-                  onUpdate: (String listingKey) async {
-                    await _runCheckUpdate(listingKey);
-                  },
-                ),
-              ),
           ],
         ),
       );
@@ -5344,6 +5934,45 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                     ),
                   );
                 }
+                if (app != null && !_editMode) {
+                  if (historyRevision != _lastUpdateHistoryRevision ||
+                      app.listingKey != _lastUpdateHistoryAppKey) {
+                    _lastUpdateHistoryRevision = historyRevision;
+                    _lastUpdateHistoryAppKey = app.listingKey;
+                    unawaited(
+                      _refreshUpdateHistoryAvailability(
+                        historyProvider,
+                        app.listingKey,
+                        app.app.id,
+                      ),
+                    );
+                  }
+                }
+                if (app != null && !_editMode && _hasUpdateHistory) {
+                  bottomBarActions.add(
+                    IconButton(
+                      color: Theme.of(themeContext).colorScheme.primary,
+                      iconSize: 24,
+                      onPressed: () {
+                        Navigator.push(
+                          themeContext,
+                          slideUpPageRoute(
+                            (_) => UpdateHistoryPage(
+                              filterListingKey: app.listingKey,
+                              filterPackageId: app.app.id,
+                              filterAppName: app.name,
+                              appPageTheme: useIconPageColors
+                                  ? pageThemeForPage
+                                  : null,
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.history_rounded),
+                      tooltip: actionBarTooltip(tr('updateHistory')),
+                    ),
+                  );
+                }
                 if (app != null && !_editMode && app.downloadProgress == null) {
                   bottomBarActions.add(
                     IconButton(
@@ -5362,23 +5991,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                       iconSize: 24,
                       onPressed: app?.downloadProgress != null || updating
                           ? null
-                          : () async {
-                              final bool? versionDetectionJustEnabled =
-                                  await Navigator.push<bool>(
-                                    context,
-                                    slideUpPageRoute(
-                                      (_) => AdditionalOptionsPage(
-                                        appId: widget.appId,
-                                      ),
-                                    ),
-                                  );
-                              if (versionDetectionJustEnabled != null) {
-                                await _runCheckUpdate(
-                                  widget.appId,
-                                  resetVersion: versionDetectionJustEnabled,
-                                );
-                              }
-                            },
+                          : _openAdditionalOptions,
                       tooltip: actionBarTooltip(tr('appOptions')),
                       icon: const Icon(Icons.tune),
                     ),
@@ -5405,7 +6018,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                                   ),
                                 ], attemptToCorrectInstallStatus: false);
                               },
-                        icon: const Icon(Icons.restore_rounded),
+                        icon: const Icon(Icons.undo_rounded),
                         tooltip: actionBarTooltip(tr('resetInstallStatus')),
                       ),
                     );
@@ -5487,55 +6100,75 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
       if (gestureNavigationActive || widget.isEmbedded) {
         actionBarContent = SafeArea(top: false, child: actionBarContent);
       }
-      final Widget actionBarSurface = Container(
-        decoration: BoxDecoration(
-          color: Theme.of(themeContext).brightness == Brightness.dark
-              ? Theme.of(themeContext).colorScheme.surfaceContainerHigh
-              : Theme.of(themeContext).colorScheme.surfaceContainerHighest,
-          borderRadius: isLandscapeEmbedded
-              ? const BorderRadius.vertical(top: Radius.circular(16))
-              : const BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border(
-            top: BorderSide(
-              color: Theme.of(themeContext).brightness == Brightness.dark
-                  ? Theme.of(
-                      themeContext,
-                    ).colorScheme.outlineVariant.withAlpha(140)
-                  : Theme.of(
-                      themeContext,
-                    ).colorScheme.outlineVariant.withAlpha(70),
-            ),
-          ),
-          boxShadow: [
-            if (!settingsProvider.reduceVisualEffects)
-              BoxShadow(
-                color: Theme.of(themeContext).colorScheme.shadow.withAlpha(
-                  Theme.of(themeContext).brightness == Brightness.dark
-                      ? 130
-                      : 40,
+      final ColorScheme scheme = Theme.of(themeContext).colorScheme;
+      final bool isDark = scheme.brightness == Brightness.dark;
+      final BorderRadius borderRadius = isLandscapeEmbedded
+          ? const BorderRadius.vertical(top: Radius.circular(16))
+          : const BorderRadius.vertical(top: Radius.circular(24));
+      final Widget actionBarSurface = liquidGlass
+          ? ValueListenableBuilder<bool>(
+              valueListenable: _contentBehindActionBar,
+              child: actionBarContent,
+              builder: (_, overlaps, child) {
+                final Color tint = liquidGlassNavPillTint(scheme);
+                return LiquidGlassSurface(
+                  shape: RoundedRectangleBorder(borderRadius: borderRadius),
+                  tintColor: overlaps
+                      ? tint
+                      : Color.alphaBlend(tint, scheme.surface),
+                  blurBackdrop: overlaps,
+                  blurRadius: 3.0,
+                  child: child!,
+                );
+              },
+            )
+          : Container(
+              decoration: BoxDecoration(
+                color: isDark
+                    ? scheme.surfaceContainerHigh
+                    : scheme.surfaceContainerHighest,
+                borderRadius: borderRadius,
+                border: Border(
+                  top: BorderSide(
+                    color: scheme.outlineVariant.withAlpha(isDark ? 140 : 70),
+                  ),
                 ),
-                blurRadius: Theme.of(themeContext).brightness == Brightness.dark
-                    ? 18
-                    : 12,
-                offset: const Offset(0, -3),
+                boxShadow: [
+                  if (!settingsProvider.reduceVisualEffects)
+                    BoxShadow(
+                      color: scheme.shadow.withAlpha(isDark ? 130 : 40),
+                      blurRadius: isDark ? 18 : 12,
+                      offset: const Offset(0, -3),
+                    ),
+                ],
               ),
-          ],
-        ),
-        child: actionBarContent,
-      );
-      if (widget.isEmbedded) {
-        return actionBarSurface;
-      }
-      if (gestureNavigationActive) {
-        return actionBarSurface;
-      }
-      return SafeArea(top: false, child: actionBarSurface);
+              child: actionBarContent,
+            );
+      return widget.isEmbedded || gestureNavigationActive
+          ? actionBarSurface
+          : SafeArea(top: false, child: actionBarSurface);
     }
 
     return Theme(
       data: pageThemeForPage,
       child: Builder(
         builder: (BuildContext themedPageContext) {
+          final bool actionBarOverlaysBody =
+              widget.isEmbedded ||
+              (!settingsProvider.isTV &&
+                  MediaQuery.viewInsetsOf(themedPageContext).bottom <=
+                      _bottomActionBarHeight);
+          final Widget bottomSpacer = SliverToBoxAdapter(
+            child: SizedBox(
+              height: _editMode
+                  ? _editModeBottomSpacerHeight
+                  : settingsProvider.isTV && !widget.isEmbedded
+                  ? 12
+                  : _bottomActionBarHeight > 0
+                  ? _bottomActionBarHeight
+                  : 80,
+            ),
+          );
           return PopScope(
             canPop: !_editMode,
             onPopInvokedWithResult: (bool didPop, dynamic result) async {
@@ -5599,7 +6232,9 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               }
             },
             child: Scaffold(
-              extendBody: true,
+              // TV: scrolling to a focused control stops at the body's edge,
+              // which has to be above the bottom bar for it to be seen.
+              extendBody: !settingsProvider.isTV,
               resizeToAvoidBottomInset: true,
               backgroundColor: settingsProvider.useGradientBackground
                   ? Colors.transparent
@@ -5617,8 +6252,16 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
               body: Stack(
                 fit: StackFit.expand,
                 children: [
-                  RefreshIndicator(
-                    displacement: 20,
+                  // The same pull-to-refresh as the apps list (M3 Expressive
+                  // morphing shape, same default placement), so refreshing
+                  // looks the same on both pages.
+                  ExpressiveRefreshIndicator(
+                    // expressive_refresh is still on flutter/material, so it
+                    // can't see this page's material_ui theme: pass the
+                    // colours it would take from there.
+                    color: pageThemeForPage.colorScheme.primary,
+                    backgroundColor:
+                        pageThemeForPage.colorScheme.surfaceContainerHighest,
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -5684,6 +6327,27 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                                           ),
                                         ],
                                       ),
+                                      const SizedBox(height: 8),
+                                      if (!_editMode &&
+                                          app?.app.hasPendingRepoRename == true)
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            16,
+                                            0,
+                                            16,
+                                            8,
+                                          ),
+                                          child: _buildRepoRenameWarning(
+                                            app: app,
+                                            appsProvider: appsProvider,
+                                            onUpdate:
+                                                (String listingKey) async {
+                                                  await _runCheckUpdate(
+                                                    listingKey,
+                                                  );
+                                                },
+                                          ),
+                                        ),
                                       if (_editMode && app != null)
                                         _buildEditMetadataSection(
                                           themedPageContext,
@@ -5698,6 +6362,8 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                                           effectivePersistentPageError,
                                           title:
                                               effectivePersistentPageErrorTitle,
+                                          fixTarget:
+                                              effectivePersistentPageErrorFixTarget,
                                         ),
                                         getInfoColumn(
                                           themedPageContext,
@@ -5705,20 +6371,23 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
                                           small: false,
                                         ),
                                       ],
-                                      if (_editMode)
-                                        SizedBox(
-                                          height: _editModeBottomSpacerHeight,
-                                        )
-                                      else
-                                        SizedBox(
-                                          height: _bottomActionBarHeight > 0
-                                              ? _bottomActionBarHeight
-                                              : 80,
-                                        ),
                                     ],
                                   ),
                                 ),
                               ),
+                            ),
+                            SliverLayoutBuilder(
+                              builder: (_, constraints) {
+                                // At the spacer, the remaining paint extent is
+                                // the gap below the last item in the viewport.
+                                _reportActionBarOverlap(
+                                  liquidGlass &&
+                                      actionBarOverlaysBody &&
+                                      constraints.remainingPaintExtent + 0.5 <
+                                          _bottomActionBarHeight,
+                                );
+                                return bottomSpacer;
+                              },
                             ),
                           ],
                         ),
