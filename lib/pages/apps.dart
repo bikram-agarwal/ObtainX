@@ -2310,6 +2310,190 @@ String resolveChangeLogLink({
   return '$repoBlobBase${Uri(path: '/').resolveUri(link)}';
 }
 
+final RegExp _changeLogFenceOpenPattern = RegExp(r'^[ ]{0,3}(`{3,}|~{3,})');
+final RegExp _changeLogLayoutTagPattern = RegExp(
+  r'<(/?)(table|thead|tbody|tfoot|tr|td|th|picture|source|div|center|p)\b[^>]*>',
+  caseSensitive: false,
+);
+const Set<String> _changeLogContainerTags = <String>{
+  'table',
+  'tr',
+  'td',
+  'th',
+  'picture',
+  'div',
+  'center',
+};
+final RegExp _changeLogBrPattern = RegExp(r'<br\s*/?>', caseSensitive: false);
+final RegExp _changeLogHtmlImgPattern = RegExp(
+  r'<img\s+([^>]+)\/?>',
+  caseSensitive: false,
+);
+final RegExp _changeLogImgSrcPattern = RegExp(
+  "src=[\"']([^\"']+)[\"']",
+  caseSensitive: false,
+);
+final RegExp _changeLogImgAltPattern = RegExp(
+  "alt=[\"']([^\"']+)[\"']",
+  caseSensitive: false,
+);
+final RegExp _changeLogMdImgPattern = RegExp(r'!\[([^\]]*)\]\(([^)]+)\)');
+final RegExp _changeLogInlineCodeOrHtmlStylePattern = RegExp(
+  r'(`+)[\s\S]*?\1|<(strong|b|em|i)\b[^>]*>([\s\S]*?)</\2>',
+  caseSensitive: false,
+);
+final RegExp _changeLogExcessiveBlankLinesPattern = RegExp(r'\n{3,}');
+
+/// Preprocesses GitHub/GitLab/store release notes into clean Markdown for
+/// [ChangeLogMarkdown]: converts `<br>`, HTML `<img>`, and inline `<strong>`/
+/// `<b>`/`<em>`/`<i>` tags, strips HTML layout wrappers (`<table>`/`<tr>`/
+/// `<td>`/`<div>`/`<picture>`/…) along with their HTML indentation (preventing
+/// CommonMark from turning indented screenshots into 4-space code blocks),
+/// resolves relative image URLs, and normalizes `<sub>` blocks.
+String preprocessChangeLogMarkdown({
+  required String rawChangeLog,
+  required String appUrl,
+  required AppSource appSource,
+}) {
+  final String normalized = rawChangeLog
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n');
+
+  String resolveUrl(String src) => resolveChangeLogImageSrc(
+    src: src,
+    appUrl: appUrl,
+    appSource: appSource,
+  );
+
+  String transformProse(String prose) {
+    // Strip HTML layout wrapper tags and dedent lines that were inside an HTML
+    // layout container so 4+ leading spaces don't become indented code blocks.
+    final List<String> lines = prose.split('\n');
+    final StringBuffer strippedBuffer = StringBuffer();
+    int layoutDepth = 0;
+    for (int lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+      final String line = lines[lineIndex];
+      final bool wasInLayout = layoutDepth > 0;
+      bool hadLayoutTag = false;
+      final String strippedLine = line.replaceAllMapped(
+        _changeLogLayoutTagPattern,
+        (Match match) {
+          hadLayoutTag = true;
+          final bool isClosing = match.group(1) == '/';
+          final String tagName = match.group(2)!.toLowerCase();
+          if (_changeLogContainerTags.contains(tagName)) {
+            layoutDepth = isClosing
+                ? (layoutDepth > 0 ? layoutDepth - 1 : 0)
+                : layoutDepth + 1;
+          }
+          return '\n\n';
+        },
+      );
+      if (wasInLayout || hadLayoutTag) {
+        final String dedented = strippedLine
+            .split('\n')
+            .map((String subLine) => subLine.trimLeft())
+            .join('\n');
+        strippedBuffer.write(dedented);
+      } else {
+        strippedBuffer.write(strippedLine);
+      }
+      if (lineIndex < lines.length - 1) {
+        strippedBuffer.write('\n');
+      }
+    }
+
+    String processed = strippedBuffer.toString().replaceAll(
+      _changeLogBrPattern,
+      '  \n',
+    );
+    processed = processed.replaceAllMapped(_changeLogHtmlImgPattern, (
+      Match match,
+    ) {
+      final String attrs = match.group(1) ?? '';
+      final Match? srcMatch = _changeLogImgSrcPattern.firstMatch(attrs);
+      final Match? altMatch = _changeLogImgAltPattern.firstMatch(attrs);
+      if (srcMatch != null) {
+        final String src = resolveUrl(srcMatch.group(1)!);
+        final String alt = altMatch?.group(1) ?? '';
+        return '![$alt]($src)';
+      }
+      return match.group(0)!;
+    });
+    processed = processed.replaceAllMapped(_changeLogMdImgPattern, (
+      Match match,
+    ) {
+      final String alt = match.group(1) ?? '';
+      final String src = match.group(2)!;
+      return '![$alt](${resolveUrl(src)})';
+    });
+    processed = processed.replaceAllMapped(
+      _changeLogInlineCodeOrHtmlStylePattern,
+      (Match match) {
+        if (match.group(1) != null) return match.group(0)!;
+        final String tagName = match.group(2)!.toLowerCase();
+        final String inner = (match.group(3) ?? '').trim();
+        if (inner.isEmpty) return '';
+        final String delimiter = (tagName == 'strong' || tagName == 'b')
+            ? '**'
+            : '*';
+        return '$delimiter$inner$delimiter';
+      },
+    );
+    return processed.replaceAll(_changeLogExcessiveBlankLinesPattern, '\n\n');
+  }
+
+  // Split around fenced code blocks so HTML examples inside ``` / ~~~ remain
+  // completely untouched.
+  final List<String> lines = normalized.split('\n');
+  final StringBuffer resultBuffer = StringBuffer();
+  final StringBuffer proseBuffer = StringBuffer();
+  String? activeFenceChar;
+  int activeFenceLength = 0;
+
+  void flushProse() {
+    if (proseBuffer.isEmpty) return;
+    resultBuffer.write(transformProse(proseBuffer.toString()));
+    proseBuffer.clear();
+  }
+
+  for (int lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    final String line = lines[lineIndex];
+    final bool hasFollowingLine = lineIndex < lines.length - 1;
+    if (activeFenceChar == null) {
+      final Match? fenceMatch = _changeLogFenceOpenPattern.firstMatch(line);
+      if (fenceMatch != null) {
+        final String fenceMarker = fenceMatch.group(1)!;
+        final String fenceChar = fenceMarker[0];
+        final String infoString = line.substring(fenceMatch.end);
+        if (fenceChar != '`' || !infoString.contains('`')) {
+          flushProse();
+          activeFenceChar = fenceChar;
+          activeFenceLength = fenceMarker.length;
+          resultBuffer.write(line);
+          if (hasFollowingLine) resultBuffer.write('\n');
+          continue;
+        }
+      }
+      proseBuffer.write(line);
+      if (hasFollowingLine) proseBuffer.write('\n');
+    } else {
+      resultBuffer.write(line);
+      if (hasFollowingLine) resultBuffer.write('\n');
+      final RegExp closingFencePattern = RegExp(
+        '^[ ]{0,3}${RegExp.escape(activeFenceChar)}{$activeFenceLength,}[ \\t]*\$',
+      );
+      if (closingFencePattern.hasMatch(line)) {
+        activeFenceChar = null;
+        activeFenceLength = 0;
+      }
+    }
+  }
+  flushProse();
+
+  return normalizeChangeLogSubscriptBlocks(resultBuffer.toString());
+}
+
 void showChangeLogDialog(
   BuildContext context,
   App app,
@@ -2318,72 +2502,11 @@ void showChangeLogDialog(
   String? changeLog, {
   String? versionOverride,
 }) {
-  String preprocessMarkdown(String rawChangeLog) {
-    // Normalize CRLF/CR line endings before regex/line-based preprocessing.
-    // Release notes from some stores (APKMirror, Google apps) separate lines
-    // with literal <br> tags on a single line. flutter_markdown ignores raw
-    // HTML, so those render as visible "<br>" text — convert them to Markdown
-    // hard line breaks first.
-    String processed = rawChangeLog
-        .replaceAll('\r\n', '\n')
-        .replaceAll('\r', '\n')
-        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '  \n');
-    final RegExp htmlImgRegex = RegExp(
-      r'<img\s+([^>]+)\/?>',
-      caseSensitive: false,
-    );
-    final RegExp srcRegex = RegExp(
-      "src=[\"']([^\"']+)[\"']",
-      caseSensitive: false,
-    );
-    final RegExp altRegex = RegExp(
-      "alt=[\"']([^\"']+)[\"']",
-      caseSensitive: false,
-    );
-
-    String resolveUrl(String src) => resolveChangeLogImageSrc(
-      src: src,
-      appUrl: app.url,
-      appSource: appSource,
-    );
-
-    processed = processed.replaceAllMapped(htmlImgRegex, (Match match) {
-      final String attrs = match.group(1) ?? '';
-      final Match? srcMatch = srcRegex.firstMatch(attrs);
-      final Match? altMatch = altRegex.firstMatch(attrs);
-      if (srcMatch != null) {
-        final String src = resolveUrl(srcMatch.group(1)!);
-        final String alt = altMatch?.group(1) ?? '';
-        return '![$alt]($src)';
-      }
-      return match.group(0)!;
-    });
-
-    final RegExp mdImgRegex = RegExp(r'!\[([^\]]*)\]\(([^)]+)\)');
-    processed = processed.replaceAllMapped(mdImgRegex, (Match match) {
-      final String alt = match.group(1) ?? '';
-      final String src = match.group(2)!;
-      final String absoluteSrc = resolveUrl(src);
-      return '![$alt]($absoluteSrc)';
-    });
-
-    // GitHub/GitLab release notes routinely wrap screenshots in HTML layout
-    // tags (<table>/<tr>/<td>, <picture>, <div align="center">, …). CommonMark
-    // treats everything inside such an HTML block as raw HTML, so the images
-    // just converted to Markdown above would never be parsed or shown. Strip
-    // the structural wrapper tags (the images survive) so each screenshot
-    // renders — stacked vertically rather than in columns, since
-    // flutter_markdown can't lay out HTML tables.
-    processed = processed.replaceAll(
-      RegExp(
-        r'</?(?:table|thead|tbody|tfoot|tr|td|th|picture|source|div|center|p)\b[^>]*>',
-        caseSensitive: false,
-      ),
-      '\n\n',
-    );
-
-    return normalizeChangeLogSubscriptBlocks(processed);
-  }
+  String preprocessMarkdown(String rawChangeLog) => preprocessChangeLogMarkdown(
+    rawChangeLog: rawChangeLog,
+    appUrl: app.url,
+    appSource: appSource,
+  );
 
   final Future<String?>? linkedChangeLogFuture =
       changeLog == null && changesUrl != null
