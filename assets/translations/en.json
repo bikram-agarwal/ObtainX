@@ -1114,5 +1114,7 @@
     "markdownAlertTip": "Tip",
     "markdownAlertImportant": "Important",
     "markdownAlertWarning": "Warning",
-    "markdownAlertCaution": "Caution"
+    "markdownAlertCaution": "Caution",
+    "resizePanesHandle": "Resize panes",
+    "resizePanesDoubleTapHint": "Double-tap to reset pane sizes"
 }

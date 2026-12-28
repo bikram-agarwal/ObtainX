@@ -577,8 +577,8 @@ cd android
 
 - **Flavours** (`android/app/build.gradle.kts`): `normal` (GitHub releases, `lib/main.dart`)
   and `fdroid` (`lib/main_fdroid.dart`), both with application ID `dev.bikram.obtainx`
-  (debug builds add `.debug`). Pass `--flavor` to `flutter run` / `flutter build`, as
-  `.vscode/launch.json` does. The Flutter Gradle plugin builds `lib/main.dart` unless told
+  (debug builds add `.debug`). Pass `--flavor` to `flutter run` / `flutter build`. The
+  Flutter Gradle plugin builds `lib/main.dart` unless told
   otherwise, so `assembleFdroidDebug` builds the fdroid variant with the normal entry
   point; add `-Ptarget=lib/main_fdroid.dart` for the real thing.
 - **Tests:** `test/` is a large suite of unit and widget tests (goldens in `test/goldens/`).
@@ -595,9 +595,6 @@ cd android
 - Several dependencies are **git-pinned to commit SHAs** in `pubspec.yaml`
   (`android_package_installer`, `android_package_manager`, `shared_storage`,
   `shizuku_apk_installer`) — keep them pinned; don't switch to `ref: main`/`ref: master`.
-- `build.sh`, `sign.sh` (prompts for the keystore password) and
-  `.github/workflows/release.yml` are inherited from upstream; `build.sh` and
-  `docker/builder.sh` expect a `.flutter` submodule this repository doesn't contain.
 
 ---
 

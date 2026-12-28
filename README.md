@@ -2,7 +2,7 @@
 
 <img alt="ObtainX — get Android app updates straight from the source" src="fastlane/metadata/android/en-US/images/featureGraphic.png" />
 
-ObtainX is a modern and supercharged fork of Obtainium. Re-engineered with a stunning Material 3 Expressive UI, it delivers an ultra-smooth interface packed with power-user utilities that make managing your Android apps effortless. 
+ObtainX is a modern and supercharged fork of Obtainium. Re-engineered with a stunning Material 3 Expressive UI and an optional **Liquid Glass** theme, it delivers an ultra-smooth interface packed with power-user utilities that make managing your Android apps effortless. 
 
 > [!TIP]
 > Curious how ObtainX stacks up against Obtainium? Check out my side-by-side [ObtainX vs Obtainium comparison](docs/Difference_with_Obtainium.md) featuring full interface screenshots.
@@ -65,14 +65,15 @@ The same apps can be tracked from multiple stores — independently, simultaneou
 ### 🗂️ Smart Organization
 
 - **📥 Bulk import from device** — Select any apps already on your phone and ObtainX automatically finds their sources on stores you choose. No URL hunting one by one.
-- **✅ Selective import or restore** — Insteadd of blindly importing entire backup (all or nothing), pick which apps and settings to import (add to existing content), or Restore (reset ObtainX, then add from backup).
-- **🗂️ Dynamic folders** — Group apps into folders manually or via automatic routing rules (by name, author, category, source etc.). Each folder retains its own layouts.
+- **✅ Selective import or restore** — Instead of blindly importing entire backup (all or nothing), pick which apps and settings to import (add to existing content), or Restore (reset ObtainX, then add from backup).
+- **🗂️ Dynamic folders** — Group apps into folders manually or via automatic routing rules (by name, author, category, source etc.), and optionally keep specific foldered apps visible on Home too. Each folder retains its own layouts.
 - **🕐 On-Demand Only mode** — Mark rarely updated apps so they're hidden from the main list and aren't checked during global update scans. Query them only on-demand.
 - **👆 Configurable two-way swipe gestures** — Left and right swipe actions are independently configurable per row. Choose from Update, Install, Pin, Edit, Delete, Open, App Info, or None.
 - **↩️ Undo after delete** — Revert accidental app removals instantly via a 5-second toast notification.
 - **🖼️ Custom app icons** — If the app source publishes no icon, ObtainX smartly finds one: it pulls it from a downloaded APK, or from another store listing (APKMirror, F-Droid, APKPure, Play Store). Or you can set your own icon from the gallery or the web.
 - **🖼️ Backup app icons** — Backup those custom and auto-detected app icons into a folder you pick, so they can be restored after a reinstall or a move to a new device.
 - **🔍 Verified "also available on" store links** — Each app detail page shows other stores where the app is available. Long-press a store icon to swap tracking there, add it as a second listing, jump to an existing listing, or copy the link. 
+- **📜 Update history** — See which apps were installed, updated, or downgraded, when it happened, and whether it was manual or automatic — with each version's release notes saved so you can trace back what changed if an update breaks something. Filter by app, type, or a date range.
 
 ### 🚀 Advanced Update Controls
 
@@ -80,12 +81,15 @@ The same apps can be tracked from multiple stores — independently, simultaneou
 - **⏭️ Skip version** — Skip a specific release you don't want without marking the app as "updated." The next release will still show up normally.
 - **🚩 Needs attention** — Never lose broken apps in a long list again. Apps with issues — like signature mismatches, broken filters, or renamed repos — automatically float to the top of list with clear, plain-English fixes. Once resolved, they drop right back into place.
 
+- **🔁 Rebuilt assets & one-tap Reinstall** — Catch silent hotfixes when a developer re-uploads a rebuilt APK under the same version number. You can also enable a **Reinstall** button on up-to-date apps to quickly repair a broken install or switch APK variants without starting over.
+
 - **⬇️ Deliberate downgrades** — Need to jump off a buggy pre-release back to stable, or deal with a developer rolling back a release? When an app's source build is older than what you have installed, ObtainX provides an explicit Downgrade button with data-safety warnings. It keeps downgrades out of your update badges and background syncs, and adds support for CorePatch alongside Let Me Downgrade.
 
 - **💾 Save assets** — Option to automatically save update assets (e.g. APKs) to your chosen folder, during update process itself.
 
 ### 🎨 Interface & Experience
 
+- **🫧 Optional Liquid Glass theme** — Translucent, refractive frosted glass theme throughout the app — letting underlying colors and content glow softly through while keeping text crisp and readable. Toggle it anytime in Appearance settings.
 - **🌈 Per-app color theming** — Each app's detail page derives its color scheme from the app's own icon. Deep, accurate, and dark-mode safe. Toggle *Match app page to icon colors* in Settings.
 - **🪄 Hero icon transition** — Tapping an app row animates its icon smoothly into the detail page. Swipe back and it returns the same way.
 - **🎫 Rich, customizable app rows** - See app type, tracking source, author, version, and category tags at a glance. Choose between full text badges or minimal stacked color strips to keep your list clean and uncluttered. Direct / HTML sources show the site they came from.
@@ -105,7 +109,7 @@ These features were also built from ground up and first released in ObtainX; and
 - **🏷️ Category customization** — Pick an exact color (hex or hue slider) and rename a category so every app carrying it updates automatically.
   - Feature still exclusive to ObtainX: automatic black/white label text for readability at any color, and bulk edits that **merge** (add/remove) instead of overwriting each app's existing categories.
 - **📐 Adaptive tablet, foldable & landscape layout** — On large screens the app list sits **side-by-side with the app's detail page**, so tapping or editing a row opens it in place rather than pushing a full screen. Obtainium adopted this two-pane app list later — but that one screen is as far as its tablet support goes.
-  - Feature still exclusive to ObtainX: a genuinely complete tablet UI. A **navigation rail pinned on the left** lets you jump between tabs from anywhere, and the **Settings, add-app and bulk-import** screens all reshape into proper two-panel big-screen layouts too. In Obtainium, every screen except the apps list currently retain their single-pane phone layout.
+  - Feature still exclusive to ObtainX: a genuinely complete tablet UI. A **navigation rail pinned on the left** (styled as a floating vertical glass pill in Liquid Glass mode) lets you jump between tabs from anywhere, and the **Apps, Settings, Add App, and Bulk Import** screens all reshape into **resizable two-pane** layouts — drag the divider handle between panes to adjust their width. In Obtainium, every screen except the apps list currently retains its single-pane phone layout.
 - **💫 Material 3 Expressive throughout** — Full M3 Expressive treatment across every screen: cards, fluid animations, expressive sliders, FAB and controls that feel like one product.
 - **🔎 Live search bar** — An on-page search bar with the list filtering live as you type (Obtainium originally offered only the filter sheet).
   - Feature still exclusive to ObtainX: Obtainium's search bar scrolls away with the apps list, so after scrolling down you must scroll to the top to reach it. ObtainX keeps a small search button pinned at the top (without wasting space), so you can jump into search from anywhere.
@@ -125,7 +129,9 @@ Optimizations made to legacy Obtainium features.
 
 - **🔖 Powerful, live filtering** — ObtainX rebuilds Obtainium's basic filter into a powerful tool. Filters like up-to-date, installed and track-only become **three-state** (include / exclude / off) instead of simple on/off toggles, and categories can be **included or excluded** and matched by **Any or All** — where Obtainium only lets you *include* categories, matched as "any." The apps list **updates live** as you change options, with no apply step required. Active filters also appear as dismissible **chips** at the top: tap one to clear just that filter.
 
-- **🎛️ Total theme customization** — You control the theme (system, light, dark, AMOLED), color (Material You, presets or any HEX), palette, color shading intensity, gradient, progressive blur, roundness of UI corners, UI scale, and more. It's not just an afterthought - it's a full blown theme engine. Make it yours. 
+- **🎛️ Total theme customization** — You control the theme (system, light, dark, AMOLED), color (Material You, presets or any HEX), palette, color shading intensity, gradient, progressive blur, optional Liquid Glass effects, roundness of UI corners, UI scale, and more. It's not just an afterthought - it's a full blown theme engine. Make it yours. 
+
+- **📝 Richer Markdown changelogs** — Release notes render inline screenshots, styled GitHub alert callouts (*Note*, *Tip*, *Important*, *Warning*, *Caution*), subscripts, and clean code text selection — including historical changelogs saved in Update History.
 
 - **🗄️ Richer app list grouping** — Group by source (Obtainium adopted in July 2026), app type (user/system/privileged), or **update status** (update available, newer on device, same version, not installed  etc.) A separate level of intelligent grouping for "Updates", "non-installed" and "track-only" apps.
 
@@ -204,6 +210,10 @@ Optimizations made to legacy Obtainium features.
 </td>
 </tr>
 </table>
+
+## 🤝 Contributing
+
+Contributions are welcome — bug reports, feature suggestions, translations, and pull requests. Before opening an issue or PR, please read [CONTRIBUTING.md](docs/CONTRIBUTING.md) for setup instructions, branch rules, code conventions, and project governance.
 
 ## Original Obtainium
 
