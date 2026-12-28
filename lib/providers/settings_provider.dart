@@ -2621,6 +2621,26 @@ class SettingsProvider with ChangeNotifier {
     if (tactileFeedbackEnabled) HapticFeedback.selectionClick();
   }
 
+  static const String twoPaneSplitRatioKey = 'twoPaneSplitRatio';
+  static const double twoPaneSplitRatioDefault = 3 / 7;
+  static const double twoPaneSplitRatioMin = 0.30;
+  static const double twoPaneSplitRatioMax = 0.70;
+
+  double get twoPaneSplitRatio {
+    final double raw =
+        prefs?.getDouble(twoPaneSplitRatioKey) ?? twoPaneSplitRatioDefault;
+    if (raw.isNaN || !raw.isFinite) return twoPaneSplitRatioDefault;
+    return raw.clamp(twoPaneSplitRatioMin, twoPaneSplitRatioMax);
+  }
+
+  set twoPaneSplitRatio(double ratio) {
+    final double clamped = (ratio.isNaN || !ratio.isFinite)
+        ? twoPaneSplitRatioDefault
+        : ratio.clamp(twoPaneSplitRatioMin, twoPaneSplitRatioMax);
+    prefs?.setDouble(twoPaneSplitRatioKey, clamped);
+    notifyListeners();
+  }
+
   bool get alwaysUsePhoneLayout {
     return prefs?.getBool('alwaysUsePhoneLayout') ?? false;
   }

@@ -13,6 +13,7 @@ import 'package:obtainium/components/custom_app_bar.dart';
 import 'package:obtainium/components/generated_form_renderer.dart';
 import 'package:obtainium/components/liquid_glass_surface.dart'
     show AppAlertDialog, LiquidGlassFab, showAppDialog, watchLiquidGlassEnabled;
+import 'package:obtainium/components/resizable_two_pane.dart';
 import 'package:obtainium/components/rippling_wavy_progress/linear.dart';
 import 'package:obtainium/components/tv_focus.dart' show TvTextFieldFocus;
 import 'package:obtainium/components/ui_widgets.dart'
@@ -252,6 +253,13 @@ class AddAppPage extends StatefulWidget {
   final bool _embeddedDetail;
   final ValueNotifier<int>? homeFabChromeTick;
   final VoidCallback? onStateChanged;
+
+  @visibleForTesting
+  static Future<Map<String, SearchResultDetails>> Function(
+    String sourceIdentifier,
+    String query,
+  )?
+  searchOverrideForTesting;
 
   @override
   State<AddAppPage> createState() => AddAppPageState();
@@ -1392,89 +1400,74 @@ class AddAppPageState extends State<AddAppPage> {
                     )
                   : ColoredBox(color: colorScheme.surface),
             ),
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: Scaffold(
-                    resizeToAvoidBottomInset: false,
-                    backgroundColor: settingsProvider.useGradientBackground
-                        ? Colors.transparent
-                        : colorScheme.surface,
-                    body: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (settingsProvider.useGradientBackground)
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient:
-                                  colorScheme.schemePageBackgroundGradient,
-                            ),
+            ResizableTwoPane(
+              master: Scaffold(
+                resizeToAvoidBottomInset: false,
+                backgroundColor: settingsProvider.useGradientBackground
+                    ? Colors.transparent
+                    : colorScheme.surface,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (settingsProvider.useGradientBackground)
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: colorScheme.schemePageBackgroundGradient,
+                        ),
+                      ),
+                    CustomScrollView(
+                      key: const PageStorageKey<String>(
+                        'add-app-launcher-master-scroll',
+                      ),
+                      slivers: [
+                        CustomAppBar(
+                          title: tr('addApp'),
+                          matchGradientBackground:
+                              settingsProvider.useGradientBackground,
+                          progressiveBlurOverlayColor: colorScheme.surface
+                              .withValues(alpha: 0.72),
+                        ),
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            8,
+                            16,
+                            112 + bottomChromeClearance,
                           ),
-                        CustomScrollView(
-                          key: const PageStorageKey<String>(
-                            'add-app-launcher-master-scroll',
+                          sliver: SliverToBoxAdapter(
+                            child: actionColumn(actions),
                           ),
-                          slivers: [
-                            CustomAppBar(
-                              title: tr('addApp'),
-                              matchGradientBackground:
-                                  settingsProvider.useGradientBackground,
-                              progressiveBlurOverlayColor: colorScheme.surface
-                                  .withValues(alpha: 0.72),
-                            ),
-                            SliverPadding(
-                              padding: EdgeInsets.fromLTRB(
-                                16,
-                                8,
-                                16,
-                                112 + bottomChromeClearance,
-                              ),
-                              sliver: SliverToBoxAdapter(
-                                child: actionColumn(actions),
-                              ),
-                            ),
-                          ],
                         ),
                       ],
                     ),
-                  ),
+                  ],
                 ),
-                VerticalDivider(
-                  width: 1,
-                  thickness: 1,
-                  color: colorScheme.outlineVariant.withAlpha(50),
-                ),
-                Expanded(
-                  flex: 4,
-                  child: Scaffold(
-                    resizeToAvoidBottomInset: false,
-                    backgroundColor: settingsProvider.useGradientBackground
-                        ? Colors.transparent
-                        : colorScheme.surface,
-                    body: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (settingsProvider.useGradientBackground)
-                          Positioned.fill(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient:
-                                    colorScheme.schemePageBackgroundGradient,
-                              ),
-                            ),
+              ),
+              detail: Scaffold(
+                resizeToAvoidBottomInset: false,
+                backgroundColor: settingsProvider.useGradientBackground
+                    ? Colors.transparent
+                    : colorScheme.surface,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (settingsProvider.useGradientBackground)
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: colorScheme.schemePageBackgroundGradient,
                           ),
-                        KeyedSubtree(
-                          key: ValueKey<_AddAppLauncherDestination>(
-                            _selectedLauncherDestination,
-                          ),
-                          child: selectedDetail,
                         ),
-                      ],
+                      ),
+                    KeyedSubtree(
+                      key: ValueKey<_AddAppLauncherDestination>(
+                        _selectedLauncherDestination,
+                      ),
+                      child: selectedDetail,
                     ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ],
         ),
@@ -2578,15 +2571,25 @@ class AddAppPageState extends State<AddAppPage> {
                   return null;
                 }
               }
+              final Future<Map<String, SearchResultDetails>> Function(
+                String sourceIdentifier,
+                String query,
+              )?
+              searchOverride = AddAppPage.searchOverrideForTesting;
               return MapEntry(
                 option,
-                await sourceInstance.searchWithDetails(
-                  searchQuery,
-                  querySettings: {
-                    ...option.profile.querySettings,
-                    ...querySettings,
-                  },
-                ),
+                searchOverride != null
+                    ? await searchOverride(
+                        option.source.sourceIdentifier,
+                        searchQuery,
+                      )
+                    : await sourceInstance.searchWithDetails(
+                        searchQuery,
+                        querySettings: {
+                          ...option.profile.querySettings,
+                          ...querySettings,
+                        },
+                      ),
               );
             } catch (err) {
               // A dialog, as before: it says how to add the credentials.

@@ -32,11 +32,13 @@ class LiquidGlassNavPill extends StatefulWidget {
     required this.items,
     required this.selectedIndex,
     required this.onItemSelected,
+    this.axis = Axis.horizontal,
   });
 
   final List<LiquidGlassNavItem> items;
   final int selectedIndex;
   final ValueChanged<int> onItemSelected;
+  final Axis axis;
 
   @override
   State<LiquidGlassNavPill> createState() => _LiquidGlassNavPillState();
@@ -48,6 +50,12 @@ class _LiquidGlassNavPillState extends State<LiquidGlassNavPill>
   static const double _trackPadding = 5.0;
   static const double _slotWidth = 72.0;
   static const double _thumbHeight = _barHeight - _trackPadding * 2;
+  static const double _railWidth = 68.0;
+  static const double _railTrackPadding = 4.0;
+  static const double _railThumbWidth = _railWidth - _railTrackPadding * 2;
+  static const double _railThumbHeight = 62.0;
+  static const double _railMinThumbHeight = 48.0;
+  static const double _railMaxSlotGap = 14.0;
   static const double _overscrollFraction = 0.12;
 
   late final AnimationController _slideController;
@@ -122,24 +130,42 @@ class _LiquidGlassNavPillState extends State<LiquidGlassNavPill>
     }
   }
 
-  double _positionToFraction(double localX, double trackWidth, bool isRtl) {
-    final int tabCount = widget.items.length;
-    final double slotWidth = trackWidth / tabCount;
-    final double directionalX = isRtl ? trackWidth - localX : localX;
-    return (directionalX - slotWidth * 0.5) / slotWidth;
+  double _positionToFraction(
+    double localExtent,
+    double trackExtent,
+    double thumbMainExtent,
+    double slotStride,
+    bool reverse,
+  ) {
+    final double directional = reverse
+        ? trackExtent - localExtent
+        : localExtent;
+    return (directional - thumbMainExtent * 0.5) / slotStride;
   }
 
-  int _positionToTabIndex(double localX, double trackWidth, bool isRtl) {
+  int _positionToTabIndex(
+    double localExtent,
+    double trackExtent,
+    double thumbMainExtent,
+    double slotStride,
+    bool reverse,
+  ) {
     final int tabCount = widget.items.length;
-    final double slotWidth = trackWidth / tabCount;
-    final double directionalX = isRtl ? trackWidth - localX : localX;
-    return (directionalX / slotWidth).floor().clamp(0, tabCount - 1);
+    return _positionToFraction(
+      localExtent,
+      trackExtent,
+      thumbMainExtent,
+      slotStride,
+      reverse,
+    ).round().clamp(0, tabCount - 1);
   }
 
   void _handleDragStart(
     DragStartDetails details,
-    double trackWidth,
-    bool isRtl,
+    double trackExtent,
+    double thumbMainExtent,
+    double slotStride,
+    bool reverse,
   ) {
     _slideController.stop();
     setState(() {
@@ -148,21 +174,41 @@ class _LiquidGlassNavPillState extends State<LiquidGlassNavPill>
       _lastTickedTabIndex = _clampedSelectedIndex;
     });
     _updateThumbInflation();
-    _scrubTo(details.localPosition.dx, trackWidth, isRtl);
+    final double pos = widget.axis == Axis.vertical
+        ? details.localPosition.dy
+        : details.localPosition.dx;
+    _scrubTo(pos, trackExtent, thumbMainExtent, slotStride, reverse);
   }
 
   void _handleDragUpdate(
     DragUpdateDetails details,
-    double trackWidth,
-    bool isRtl,
+    double trackExtent,
+    double thumbMainExtent,
+    double slotStride,
+    bool reverse,
   ) {
-    _scrubTo(details.localPosition.dx, trackWidth, isRtl);
+    final double pos = widget.axis == Axis.vertical
+        ? details.localPosition.dy
+        : details.localPosition.dx;
+    _scrubTo(pos, trackExtent, thumbMainExtent, slotStride, reverse);
   }
 
-  void _scrubTo(double localX, double trackWidth, bool isRtl) {
+  void _scrubTo(
+    double localExtent,
+    double trackExtent,
+    double thumbMainExtent,
+    double slotStride,
+    bool reverse,
+  ) {
     final int tabCount = widget.items.length;
     final double maxIndex = (tabCount - 1).toDouble();
-    final double rawFraction = _positionToFraction(localX, trackWidth, isRtl);
+    final double rawFraction = _positionToFraction(
+      localExtent,
+      trackExtent,
+      thumbMainExtent,
+      slotStride,
+      reverse,
+    );
     final double clampedFraction = rawFraction.clamp(
       -_overscrollFraction,
       maxIndex + _overscrollFraction,
@@ -198,11 +244,22 @@ class _LiquidGlassNavPillState extends State<LiquidGlassNavPill>
     _updateThumbInflation();
   }
 
-  void _handleTapUp(TapUpDetails details, double trackWidth, bool isRtl) {
+  void _handleTapUp(
+    TapUpDetails details,
+    double trackExtent,
+    double thumbMainExtent,
+    double slotStride,
+    bool reverse,
+  ) {
+    final double pos = widget.axis == Axis.vertical
+        ? details.localPosition.dy
+        : details.localPosition.dx;
     final int targetIndex = _positionToTabIndex(
-      details.localPosition.dx,
-      trackWidth,
-      isRtl,
+      pos,
+      trackExtent,
+      thumbMainExtent,
+      slotStride,
+      reverse,
     );
     setState(() {
       _isPressed = false;
@@ -232,21 +289,31 @@ class _LiquidGlassNavPillState extends State<LiquidGlassNavPill>
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildPill(
+    BuildContext context, {
+    required bool isVertical,
+    required double thumbMainExtent,
+    required double slotGap,
+  }) {
     final int tabCount = widget.items.length;
-    if (tabCount == 0) return const SizedBox.shrink();
-
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool isDark = scheme.brightness == Brightness.dark;
-    final bool isRtl = Directionality.of(context) == TextDirection.rtl;
+    final bool reverse =
+        !isVertical && Directionality.of(context) == TextDirection.rtl;
 
     final double maxIndex = (tabCount - 1).toDouble();
-    final double trackWidth = _slotWidth * tabCount;
-    final double visualFraction = isRtl
+    final double trackPadding = isVertical ? _railTrackPadding : _trackPadding;
+    final double slotStride = thumbMainExtent + slotGap;
+    final double trackMainExtent =
+        thumbMainExtent * tabCount + slotGap * (tabCount - 1);
+    final double trackWidth = isVertical ? _railThumbWidth : trackMainExtent;
+    final double trackHeight = isVertical ? trackMainExtent : _thumbHeight;
+    final double thumbWidth = isVertical ? _railThumbWidth : thumbMainExtent;
+    final double thumbHeight = isVertical ? thumbMainExtent : _thumbHeight;
+    final double visualFraction = reverse
         ? maxIndex - _indicatorFraction
         : _indicatorFraction;
-    final double indicatorOffsetX = visualFraction * _slotWidth;
+    final double indicatorOffsetMain = visualFraction * slotStride;
     final int highlightedIndex = _indicatorFraction.round().clamp(
       0,
       tabCount - 1,
@@ -281,44 +348,136 @@ class _LiquidGlassNavPillState extends State<LiquidGlassNavPill>
       ],
     );
     final LinearGradient rimGradient = liquidGlassRimGradient(scheme);
+    final List<Widget> tabCells = <Widget>[];
+    for (int index = 0; index < tabCount; index++) {
+      final LiquidGlassNavItem item = widget.items[index];
+      final bool isHighlighted = highlightedIndex == index;
+      final Color contentColor = isHighlighted
+          ? scheme.onPrimaryContainer
+          : scheme.onSurface.withValues(alpha: isDark ? 0.80 : 0.74);
+      final Widget iconWidget = item.badgeCount > 0
+          ? Badge(
+              label: Text(item.badgeCount.toString()),
+              child: Icon(item.icon, size: 21, color: contentColor),
+            )
+          : Icon(item.icon, size: 21, color: contentColor);
+      final Widget cell = Semantics(
+        button: true,
+        selected: _clampedSelectedIndex == index,
+        label: item.label,
+        onTap: () => widget.onItemSelected(index),
+        child: SizedBox(
+          width: thumbWidth,
+          height: thumbHeight,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              iconWidget,
+              const SizedBox(height: 2),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: isVertical ? 2 : 4),
+                child: Text(
+                  item.label,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontWeight: isHighlighted
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                    color: contentColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      tabCells.add(isVertical ? cell : Expanded(child: cell));
+      if (isVertical && slotGap > 0 && index < tabCount - 1) {
+        tabCells.add(SizedBox(height: slotGap));
+      }
+    }
 
     return LiquidGlassSurface(
       shape: const StadiumBorder(),
-      borderRadius: BorderRadius.circular(_barHeight * 0.5),
+      borderRadius: BorderRadius.circular(
+        (isVertical ? _railWidth : _barHeight) * 0.5,
+      ),
       tintColor: liquidGlassNavPillTint(scheme),
       // Low sigma (~3.0) matches Remember/FilePipe's 6dp blur radius so cards,
       // pills, and text behind the bar remain clearly recognizable through the glass.
       blurRadius: 3.0,
       rimWidth: 1.0,
       child: SizedBox(
-        height: _barHeight,
+        width: isVertical ? _railWidth : null,
+        height: isVertical ? null : _barHeight,
         child: Padding(
-          padding: const EdgeInsets.all(_trackPadding),
+          padding: EdgeInsets.all(trackPadding),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapDown: _handleTapDown,
-            onTapUp: (TapUpDetails details) =>
-                _handleTapUp(details, trackWidth, isRtl),
+            onTapUp: (TapUpDetails details) => _handleTapUp(
+              details,
+              trackMainExtent,
+              thumbMainExtent,
+              slotStride,
+              reverse,
+            ),
             onTapCancel: _handleTapCancel,
-            onHorizontalDragStart: (DragStartDetails details) =>
-                _handleDragStart(details, trackWidth, isRtl),
-            onHorizontalDragUpdate: (DragUpdateDetails details) =>
-                _handleDragUpdate(details, trackWidth, isRtl),
-            onHorizontalDragEnd: (_) => _handleDragEnd(),
-            onHorizontalDragCancel: _handleDragEnd,
+            onHorizontalDragStart: isVertical
+                ? null
+                : (DragStartDetails details) => _handleDragStart(
+                    details,
+                    trackMainExtent,
+                    thumbMainExtent,
+                    slotStride,
+                    reverse,
+                  ),
+            onHorizontalDragUpdate: isVertical
+                ? null
+                : (DragUpdateDetails details) => _handleDragUpdate(
+                    details,
+                    trackMainExtent,
+                    thumbMainExtent,
+                    slotStride,
+                    reverse,
+                  ),
+            onHorizontalDragEnd: isVertical ? null : (_) => _handleDragEnd(),
+            onHorizontalDragCancel: isVertical ? null : _handleDragEnd,
+            onVerticalDragStart: isVertical
+                ? (DragStartDetails details) => _handleDragStart(
+                    details,
+                    trackMainExtent,
+                    thumbMainExtent,
+                    slotStride,
+                    reverse,
+                  )
+                : null,
+            onVerticalDragUpdate: isVertical
+                ? (DragUpdateDetails details) => _handleDragUpdate(
+                    details,
+                    trackMainExtent,
+                    thumbMainExtent,
+                    slotStride,
+                    reverse,
+                  )
+                : null,
+            onVerticalDragEnd: isVertical ? (_) => _handleDragEnd() : null,
+            onVerticalDragCancel: isVertical ? _handleDragEnd : null,
             child: SizedBox(
               width: trackWidth,
-              height: _thumbHeight,
+              height: trackHeight,
               child: Stack(
                 clipBehavior: Clip.none,
                 children: <Widget>[
                   // Sliding active highlight pill; inflates into a live
                   // refractive glass lens while pressed, dragged, or sliding.
                   Positioned(
-                    left: indicatorOffsetX,
-                    top: 0,
-                    width: _slotWidth,
-                    height: _thumbHeight,
+                    left: isVertical ? 0 : indicatorOffsetMain,
+                    top: isVertical ? indicatorOffsetMain : 0,
+                    width: thumbWidth,
+                    height: thumbHeight,
                     child: AnimatedBuilder(
                       animation: _thumbScaleController,
                       builder: (BuildContext context, Widget? child) {
@@ -356,71 +515,69 @@ class _LiquidGlassNavPillState extends State<LiquidGlassNavPill>
                       ),
                     ),
                   ),
-                  Row(
-                    children: List<Widget>.generate(tabCount, (int index) {
-                      final LiquidGlassNavItem item = widget.items[index];
-                      final bool isHighlighted = highlightedIndex == index;
-                      final Color contentColor = isHighlighted
-                          ? scheme.onPrimaryContainer
-                          : scheme.onSurface.withValues(
-                              alpha: isDark ? 0.80 : 0.74,
-                            );
-                      final Widget iconWidget = item.badgeCount > 0
-                          ? Badge(
-                              label: Text(item.badgeCount.toString()),
-                              child: Icon(
-                                item.icon,
-                                size: 21,
-                                color: contentColor,
-                              ),
-                            )
-                          : Icon(item.icon, size: 21, color: contentColor);
-                      return Expanded(
-                        child: Semantics(
-                          button: true,
-                          selected: _clampedSelectedIndex == index,
-                          label: item.label,
-                          onTap: () => widget.onItemSelected(index),
-                          child: SizedBox(
-                            height: _thumbHeight,
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: <Widget>[
-                                iconWidget,
-                                const SizedBox(height: 2),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                  ),
-                                  child: Text(
-                                    item.label,
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall
-                                        ?.copyWith(
-                                          fontWeight: isHighlighted
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                          color: contentColor,
-                                        ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    }),
-                  ),
+                  if (isVertical)
+                    Column(mainAxisSize: MainAxisSize.min, children: tabCells)
+                  else
+                    Row(children: tabCells),
                 ],
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final int tabCount = widget.items.length;
+    if (tabCount == 0) return const SizedBox.shrink();
+
+    if (widget.axis != Axis.vertical) {
+      return _buildPill(
+        context,
+        isVertical: false,
+        thumbMainExtent: _slotWidth,
+        slotGap: 0.0,
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        double thumbHeight = _railThumbHeight;
+        double slotGap = tabCount > 1 ? _railMaxSlotGap : 0.0;
+        if (constraints.maxHeight.isFinite) {
+          final double availableTrack =
+              (constraints.maxHeight - _railTrackPadding * 2).clamp(
+                0.0,
+                double.infinity,
+              );
+          if (tabCount > 1) {
+            final double maxFittingGap =
+                (availableTrack - tabCount * _railThumbHeight) / (tabCount - 1);
+            if (maxFittingGap >= 0.0) {
+              slotGap = maxFittingGap.clamp(0.0, _railMaxSlotGap);
+            } else {
+              slotGap = 0.0;
+              thumbHeight = (availableTrack / tabCount).clamp(
+                _railMinThumbHeight,
+                _railThumbHeight,
+              );
+            }
+          } else if (availableTrack < _railThumbHeight) {
+            thumbHeight = availableTrack.clamp(
+              _railMinThumbHeight,
+              _railThumbHeight,
+            );
+          }
+        }
+        return _buildPill(
+          context,
+          isVertical: true,
+          thumbMainExtent: thumbHeight,
+          slotGap: slotGap,
+        );
+      },
     );
   }
 }

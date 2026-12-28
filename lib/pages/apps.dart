@@ -26,6 +26,7 @@ import 'package:progress_indicator_m3e/progress_indicator_m3e.dart';
 import 'package:obtainium/components/changelog_markdown.dart';
 import 'package:obtainium/components/liquid_glass_surface.dart'
     show AppAlertDialog, LiquidGlassFab, showAppDialog;
+import 'package:obtainium/components/resizable_two_pane.dart';
 import 'package:obtainium/app_sources/apkmirror.dart';
 import 'package:obtainium/app_sources/codeberg.dart';
 import 'package:obtainium/app_sources/github.dart';
@@ -2232,7 +2233,9 @@ String resolveChangeLogImageSrc({
   required String appUrl,
   required AppSource appSource,
 }) {
-  if (src.startsWith('http://') || src.startsWith('https://')) {
+  if (src.startsWith('http://') ||
+      src.startsWith('https://') ||
+      src.startsWith('data:')) {
     return src;
   }
   try {
@@ -2324,10 +2327,7 @@ void showChangeLogDialog(
     String processed = rawChangeLog
         .replaceAll('\r\n', '\n')
         .replaceAll('\r', '\n')
-        .replaceAll(
-          RegExp(r'<br\s*/?>', caseSensitive: false),
-          '  \n',
-        );
+        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '  \n');
     final RegExp htmlImgRegex = RegExp(
       r'<img\s+([^>]+)\/?>',
       caseSensitive: false,
@@ -6478,7 +6478,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                         Expanded(
                           child: Text(
                             tr('filterApps'),
-                            style: Theme.of(context).textTheme.titleMedium
+                            style: Theme.of(context).textTheme.titleLarge
                                 ?.copyWith(fontWeight: FontWeight.w600),
                           ),
                         ),
@@ -7435,523 +7435,456 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                       )
                     : ColoredBox(color: Theme.of(context).colorScheme.surface),
               ),
-              Row(
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: Theme(
-                      data: Theme.of(context).copyWith(
-                        scrollbarTheme: const ScrollbarThemeData(
-                          thumbColor: WidgetStatePropertyAll(
-                            Colors.transparent,
-                          ),
-                          trackColor: WidgetStatePropertyAll(
-                            Colors.transparent,
-                          ),
-                          trackBorderColor: WidgetStatePropertyAll(
-                            Colors.transparent,
-                          ),
-                          minThumbLength: 0,
-                        ),
+              ResizableTwoPane(
+                master: Theme(
+                  data: Theme.of(context).copyWith(
+                    scrollbarTheme: const ScrollbarThemeData(
+                      thumbColor: WidgetStatePropertyAll(Colors.transparent),
+                      trackColor: WidgetStatePropertyAll(Colors.transparent),
+                      trackBorderColor: WidgetStatePropertyAll(
+                        Colors.transparent,
                       ),
-                      child: listScaffold,
+                      minThumbLength: 0,
                     ),
                   ),
-                  VerticalDivider(
-                    width: 1,
-                    thickness: 1,
-                    color: Theme.of(context).colorScheme.outlineVariant
-                        .withAlpha(50),
-                  ),
-                  Expanded(
-                    flex: 4,
-                    child: selectedAppIds.isNotEmpty
-                        ? Builder(
-                            builder: (BuildContext context) {
-                              final ColorScheme scheme = Theme.of(context)
-                                  .colorScheme;
-                              final destructiveButtonStyle =
-                                  FilledButton.styleFrom(
-                                    minimumSize: const Size.fromHeight(56),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 24,
-                                      vertical: 16,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(16),
-                                    ),
-                                    backgroundColor: scheme.errorContainer,
-                                    foregroundColor: scheme.onErrorContainer,
-                                    elevation: 0,
-                                    // Match the ActionListTile rows above:
-                                    // bodyLarge (16sp) label + 24dp icon, so the
-                                    // Remove action isn't visually smaller.
-                                    textStyle: Theme.of(context)
-                                        .textTheme
-                                        .bodyLarge,
-                                    alignment: Alignment.centerLeft,
-                                  );
-                              // Same gate as the phone sheet: the toggle only
-                              // appears when it can visibly change something —
-                              // not on the On-Demand Only page, not while the
-                              // global switch lists every foldered app, and
-                              // only when a selected app lives in a folder.
-                              final Set<String> liveFolderIds = settingsProvider
-                                  .appFolders
-                                  .map((folder) => folder.id)
-                                  .toSet();
-                              final Set<App> currentSelectedApps =
-                                  getSelectedApps();
-                              // The toggle only concerns apps filed in a
-                              // folder; unfoldered apps are always on Home.
-                              final Set<App> folderedSelectedApps =
-                                  appsEligibleForHomeToggle(
-                                    currentSelectedApps,
-                                    liveFolderIds,
-                                  ).toSet();
-                              final bool selectionHasFolderedApp =
-                                  folderedSelectedApps.isNotEmpty;
-                              final bool homeToggleHasVisibleEffect =
-                                  !settingsProvider
-                                      .showFolderedAppsOnMainPage &&
-                                  !widget.onDemandOnlyList &&
-                                  selectionHasFolderedApp;
-                              final bool selectedAppsAllOnHome =
-                                  folderedSelectedApps.isNotEmpty &&
-                                  folderedSelectedApps.every(appOptedIntoHome);
-                              return Scaffold(
-                                backgroundColor:
-                                    settingsProvider.useGradientBackground
-                                    ? Colors.transparent
-                                    : scheme.surface,
-                                body: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    if (settingsProvider.useGradientBackground)
-                                      Positioned.fill(
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            gradient: scheme
-                                                .schemePageBackgroundGradient,
-                                          ),
-                                        ),
+                  child: listScaffold,
+                ),
+                detail: selectedAppIds.isNotEmpty
+                    ? Builder(
+                        builder: (BuildContext context) {
+                          final ColorScheme scheme = Theme.of(context)
+                              .colorScheme;
+                          final destructiveButtonStyle = FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(56),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 24,
+                              vertical: 16,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            backgroundColor: scheme.errorContainer,
+                            foregroundColor: scheme.onErrorContainer,
+                            elevation: 0,
+                            // Match the ActionListTile rows above:
+                            // bodyLarge (16sp) label + 24dp icon, so the
+                            // Remove action isn't visually smaller.
+                            textStyle: Theme.of(context).textTheme.bodyLarge,
+                            alignment: Alignment.centerLeft,
+                          );
+                          // Same gate as the phone sheet: the toggle only
+                          // appears when it can visibly change something —
+                          // not on the On-Demand Only page, not while the
+                          // global switch lists every foldered app, and
+                          // only when a selected app lives in a folder.
+                          final Set<String> liveFolderIds = settingsProvider
+                              .appFolders
+                              .map((folder) => folder.id)
+                              .toSet();
+                          final Set<App> currentSelectedApps =
+                              getSelectedApps();
+                          // The toggle only concerns apps filed in a
+                          // folder; unfoldered apps are always on Home.
+                          final Set<App> folderedSelectedApps =
+                              appsEligibleForHomeToggle(
+                                currentSelectedApps,
+                                liveFolderIds,
+                              ).toSet();
+                          final bool selectionHasFolderedApp =
+                              folderedSelectedApps.isNotEmpty;
+                          final bool homeToggleHasVisibleEffect =
+                              !settingsProvider.showFolderedAppsOnMainPage &&
+                              !widget.onDemandOnlyList &&
+                              selectionHasFolderedApp;
+                          final bool selectedAppsAllOnHome =
+                              folderedSelectedApps.isNotEmpty &&
+                              folderedSelectedApps.every(appOptedIntoHome);
+                          return Scaffold(
+                            backgroundColor:
+                                settingsProvider.useGradientBackground
+                                ? Colors.transparent
+                                : scheme.surface,
+                            body: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                if (settingsProvider.useGradientBackground)
+                                  Positioned.fill(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient:
+                                            scheme.schemePageBackgroundGradient,
                                       ),
-                                    CustomScrollView(
-                                      slivers: [
-                                        CustomAppBar(
-                                          title: tr(
-                                            'selectedX',
-                                            args: [
-                                              selectedAppIds.length.toString(),
-                                            ],
-                                          ),
-                                          matchGradientBackground:
-                                              settingsProvider
-                                                  .useGradientBackground,
-                                        ),
-                                        SliverSafeArea(
-                                          top: false,
-                                          bottom: true,
-                                          sliver: SliverPadding(
-                                            padding: const EdgeInsets.all(24),
-                                            sliver: SliverToBoxAdapter(
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.stretch,
-                                                children: [
-                                                  // Select-all / deselect-all as
-                                                  // a connected M3E segmented
-                                                  // control, driven in action
-                                                  // mode: the selection is never
-                                                  // persisted (always empty), so
-                                                  // each tap simply fires its
-                                                  // action.
-                                                  AppSegmentedButton<bool>(
-                                                    selected: const <bool>{},
-                                                    emptySelectionAllowed: true,
-                                                    onSelectionChanged:
-                                                        (Set<bool> values) {
-                                                          final bool selectAll =
-                                                              values.contains(
-                                                                true,
-                                                              );
-                                                          setState(() {
-                                                            if (selectAll) {
-                                                              for (final appInMem
-                                                                  in listedApps) {
-                                                                selectedAppIds.add(
-                                                                  appInMem
-                                                                      .listingKey,
-                                                                );
-                                                              }
-                                                            } else {
-                                                              selectedAppIds
-                                                                  .clear();
-                                                            }
-                                                          });
-                                                        },
-                                                    segments: [
-                                                      ButtonSegment<bool>(
-                                                        value: true,
-                                                        enabled: listedApps
-                                                            .isNotEmpty,
-                                                        icon: const Icon(
-                                                          Icons
-                                                              .select_all_outlined,
-                                                        ),
-                                                        label: Text(
-                                                          tr('selectAll'),
-                                                        ),
-                                                      ),
-                                                      ButtonSegment<bool>(
-                                                        value: false,
-                                                        icon: const Icon(
-                                                          Icons.deselect,
-                                                        ),
-                                                        label: Text(
-                                                          tr('deselectAll'),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  const SizedBox(height: 16),
-                                                  FilledButton.icon(
-                                                    style: FilledButton.styleFrom(
-                                                      minimumSize:
-                                                          const Size.fromHeight(
-                                                            56,
-                                                          ),
-                                                      padding:
-                                                          const EdgeInsets.symmetric(
-                                                            horizontal: 24,
-                                                            vertical: 16,
-                                                          ),
-                                                      shape: RoundedRectangleBorder(
-                                                        borderRadius:
-                                                            BorderRadius.circular(
-                                                              16,
-                                                            ),
-                                                      ),
-                                                      alignment:
-                                                          Alignment.centerLeft,
-                                                    ),
-                                                    onPressed:
-                                                        getMassObtainFunction(),
-                                                    icon: const Icon(
-                                                      Icons
-                                                          .file_download_outlined,
-                                                    ),
-                                                    label: Text(
-                                                      tr(
-                                                        'installUpdateSelectedApps',
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  const SizedBox(height: 12),
-                                                  M3eExpressiveSettingsCard(
-                                                    colorScheme: scheme,
-                                                    items: [
-                                                      ActionListTile(
-                                                        iconColor:
-                                                            appsProvider
-                                                                .areDownloadsRunning()
-                                                            ? null
-                                                            : scheme.primary,
-                                                        textColor:
-                                                            appsProvider
-                                                                .areDownloadsRunning()
-                                                            ? null
-                                                            : scheme.primary,
-                                                        icon: Icons
-                                                            .check_circle_outline_rounded,
-                                                        label: tr(
-                                                          'markSelectedAppsUpdated',
-                                                        ),
-                                                        onTap:
-                                                            appsProvider
-                                                                .areDownloadsRunning()
-                                                            ? null
-                                                            : showMassMarkDialog,
-                                                      ),
-                                                      ActionListTile(
-                                                        iconColor:
-                                                            scheme.primary,
-                                                        textColor:
-                                                            scheme.primary,
-                                                        icon: Icons
-                                                            .download_for_offline_outlined,
-                                                        label: tr(
-                                                          'downloadX',
-                                                          args: [
-                                                            lowerCaseIfEnglish(
-                                                              tr(
-                                                                'releaseAsset',
-                                                              ),
-                                                            ),
-                                                          ],
-                                                        ),
-                                                        onTap:
-                                                            downloadSelectedAppAssets,
-                                                      ),
-                                                      ActionListTile(
-                                                        iconColor:
-                                                            scheme.primary,
-                                                        textColor:
-                                                            scheme.primary,
-                                                        icon: Icons
-                                                            .category_outlined,
-                                                        label: tr('categorize'),
-                                                        onTap:
-                                                            launchCategorizeDialog(),
-                                                      ),
-                                                      ActionListTile(
-                                                        iconColor:
-                                                            scheme.primary,
-                                                        textColor:
-                                                            scheme.primary,
-                                                        icon: Icons
-                                                            .push_pin_outlined,
-                                                        label:
-                                                            selectedApps
-                                                                .where(
-                                                                  (
-                                                                    element,
-                                                                  ) => element
-                                                                      .pinned,
-                                                                )
-                                                                .isEmpty
-                                                            ? tr('pinToTop')
-                                                            : tr(
-                                                                'unpinFromTop',
-                                                              ),
-                                                        onTap: pinSelectedApps,
-                                                      ),
-                                                      ActionListTile(
-                                                        iconColor:
-                                                            scheme.primary,
-                                                        textColor:
-                                                            scheme.primary,
-                                                        icon: Icons
-                                                            .folder_copy_outlined,
-                                                        label: tr(
-                                                          'addToFolder',
-                                                        ),
-                                                        onTap: () =>
-                                                            _showFolderAssignDialog(
-                                                              context,
-                                                              selectedApps,
-                                                            ),
-                                                      ),
-                                                      if (homeToggleHasVisibleEffect)
-                                                        ActionListTile(
-                                                          iconColor:
-                                                              scheme.primary,
-                                                          textColor:
-                                                              scheme.primary,
-                                                          icon:
-                                                              selectedAppsAllOnHome
-                                                              ? Icons.home
-                                                              : Icons
-                                                                    .home_outlined,
-                                                          label:
-                                                              selectedAppsAllOnHome
-                                                              ? tr(
-                                                                  'hideFromHome',
-                                                                )
-                                                              : tr(
-                                                                  'showOnHome',
-                                                                ),
-                                                          onTap:
-                                                              toggleShowOnHomeSelectedApps,
-                                                        ),
-                                                      ActionListTile(
-                                                        iconColor:
-                                                            scheme.primary,
-                                                        textColor:
-                                                            scheme.primary,
-                                                        icon: Icons
-                                                            .share_outlined,
-                                                        label: tr(
-                                                          'shareSelectedAppURLs',
-                                                        ),
-                                                        onTap:
-                                                            shareSelectedAppUrls,
-                                                      ),
-                                                      ActionListTile(
-                                                        iconColor:
-                                                            scheme.primary,
-                                                        textColor:
-                                                            scheme.primary,
-                                                        icon: Icons
-                                                            .settings_suggest_outlined,
-                                                        label: tr(
-                                                          'shareAppConfigLinks',
-                                                        ),
-                                                        onTap:
-                                                            shareSelectedAppConfigLinks,
-                                                      ),
-                                                      ActionListTile(
-                                                        iconColor:
-                                                            scheme.primary,
-                                                        textColor:
-                                                            scheme.primary,
-                                                        icon: Icons
-                                                            .import_export_outlined,
-                                                        label:
-                                                            '${tr('share')} - ${tr('obtainiumExport')}',
-                                                        onTap:
-                                                            exportSelectedApps,
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  const SizedBox(height: 24),
-                                                  FilledButton.icon(
-                                                    style:
-                                                        destructiveButtonStyle,
-                                                    onPressed: () async {
-                                                      final appsProviderRef =
-                                                          appsProvider;
-                                                      final messenger =
-                                                          scaffoldMessengerKey
-                                                              .currentState;
-                                                      final RemoveAppsWithModalResult
-                                                      removeResult =
-                                                          await appsProviderRef
-                                                              .removeAppsWithModal(
-                                                                context,
-                                                                selectedApps
-                                                                    .toList(),
-                                                              );
-                                                      if (removeResult
-                                                          .shouldShowSnackBar) {
-                                                        final Set<String>
-                                                        undoAppIds = removeResult
-                                                            .deferredUndoAppIds;
-                                                        final int removedCount =
-                                                            removeResult
-                                                                .deferredUndoAppIds
-                                                                .isNotEmpty
-                                                            ? removeResult
-                                                                  .deferredUndoAppIds
-                                                                  .length
-                                                            : selectedApps
-                                                                  .length;
-                                                        if (messenger != null &&
-                                                            messenger.mounted) {
-                                                          messenger
-                                                              .clearSnackBars();
-                                                          messenger.showSnackBar(
-                                                            buildAppSnackBar(
-                                                              messenger.context,
-                                                              tr(
-                                                                'xAppsRemoved',
-                                                                args: [
-                                                                  '$removedCount',
-                                                                ],
-                                                              ),
-                                                              persist: false,
-                                                              duration:
-                                                                  const Duration(
-                                                                    seconds: 5,
-                                                                  ),
-                                                              actionLabel:
-                                                                  undoAppIds
-                                                                      .isNotEmpty
-                                                                  ? tr('undo')
-                                                                  : null,
-                                                              onAction:
-                                                                  undoAppIds
-                                                                      .isNotEmpty
-                                                                  ? () => appsProviderRef
-                                                                        .undoDeferredObtainiumRemovals(
-                                                                          undoAppIds,
-                                                                        )
-                                                                  : null,
-                                                            ),
-                                                          );
+                                    ),
+                                  ),
+                                CustomScrollView(
+                                  slivers: [
+                                    CustomAppBar(
+                                      title: tr(
+                                        'selectedX',
+                                        args: [
+                                          selectedAppIds.length.toString(),
+                                        ],
+                                      ),
+                                      matchGradientBackground: settingsProvider
+                                          .useGradientBackground,
+                                    ),
+                                    SliverSafeArea(
+                                      top: false,
+                                      bottom: true,
+                                      sliver: SliverPadding(
+                                        padding: const EdgeInsets.all(24),
+                                        sliver: SliverToBoxAdapter(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              // Select-all / deselect-all as
+                                              // a connected M3E segmented
+                                              // control, driven in action
+                                              // mode: the selection is never
+                                              // persisted (always empty), so
+                                              // each tap simply fires its
+                                              // action.
+                                              AppSegmentedButton<bool>(
+                                                selected: const <bool>{},
+                                                emptySelectionAllowed: true,
+                                                onSelectionChanged:
+                                                    (Set<bool> values) {
+                                                      final bool selectAll =
+                                                          values.contains(true);
+                                                      setState(() {
+                                                        if (selectAll) {
+                                                          for (final appInMem
+                                                              in listedApps) {
+                                                            selectedAppIds.add(
+                                                              appInMem
+                                                                  .listingKey,
+                                                            );
+                                                          }
+                                                        } else {
+                                                          selectedAppIds
+                                                              .clear();
                                                         }
-                                                      }
+                                                      });
                                                     },
+                                                segments: [
+                                                  ButtonSegment<bool>(
+                                                    value: true,
+                                                    enabled:
+                                                        listedApps.isNotEmpty,
                                                     icon: const Icon(
-                                                      Icons
-                                                          .delete_outline_outlined,
-                                                      size: 24,
+                                                      Icons.select_all_outlined,
                                                     ),
                                                     label: Text(
-                                                      tr('removeSelectedApps'),
+                                                      tr('selectAll'),
+                                                    ),
+                                                  ),
+                                                  ButtonSegment<bool>(
+                                                    value: false,
+                                                    icon: const Icon(
+                                                      Icons.deselect,
+                                                    ),
+                                                    label: Text(
+                                                      tr('deselectAll'),
                                                     ),
                                                   ),
                                                 ],
                                               ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                          )
-                        : (effectiveSelectedAppId == null
-                              ? Scaffold(
-                                  backgroundColor:
-                                      settingsProvider.useGradientBackground
-                                      ? Colors.transparent
-                                      : Theme.of(context).colorScheme.surface,
-                                  body: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      if (settingsProvider
-                                          .useGradientBackground)
-                                        Positioned.fill(
-                                          child: DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              gradient: Theme.of(context)
-                                                  .colorScheme
-                                                  .schemePageBackgroundGradient,
-                                            ),
-                                          ),
-                                        ),
-                                      Center(
-                                        child: SingleChildScrollView(
-                                          padding: const EdgeInsets.all(24),
-                                          child: M3eExpressiveSettingsCard(
-                                            colorScheme: Theme.of(context)
-                                                .colorScheme,
-                                            items: [
-                                              AboutSectionContent(
-                                                colorScheme: Theme.of(context)
-                                                    .colorScheme,
+                                              const SizedBox(height: 16),
+                                              FilledButton.icon(
+                                                style: FilledButton.styleFrom(
+                                                  minimumSize:
+                                                      const Size.fromHeight(56),
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 24,
+                                                        vertical: 16,
+                                                      ),
+                                                  shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          16,
+                                                        ),
+                                                  ),
+                                                  alignment:
+                                                      Alignment.centerLeft,
+                                                ),
+                                                onPressed:
+                                                    getMassObtainFunction(),
+                                                icon: const Icon(
+                                                  Icons.file_download_outlined,
+                                                ),
+                                                label: Text(
+                                                  tr(
+                                                    'installUpdateSelectedApps',
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 12),
+                                              M3eExpressiveSettingsCard(
+                                                colorScheme: scheme,
+                                                items: [
+                                                  ActionListTile(
+                                                    iconColor:
+                                                        appsProvider
+                                                            .areDownloadsRunning()
+                                                        ? null
+                                                        : scheme.primary,
+                                                    textColor:
+                                                        appsProvider
+                                                            .areDownloadsRunning()
+                                                        ? null
+                                                        : scheme.primary,
+                                                    icon: Icons
+                                                        .check_circle_outline_rounded,
+                                                    label: tr(
+                                                      'markSelectedAppsUpdated',
+                                                    ),
+                                                    onTap:
+                                                        appsProvider
+                                                            .areDownloadsRunning()
+                                                        ? null
+                                                        : showMassMarkDialog,
+                                                  ),
+                                                  ActionListTile(
+                                                    iconColor: scheme.primary,
+                                                    textColor: scheme.primary,
+                                                    icon: Icons
+                                                        .download_for_offline_outlined,
+                                                    label: tr(
+                                                      'downloadX',
+                                                      args: [
+                                                        lowerCaseIfEnglish(
+                                                          tr('releaseAsset'),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                    onTap:
+                                                        downloadSelectedAppAssets,
+                                                  ),
+                                                  ActionListTile(
+                                                    iconColor: scheme.primary,
+                                                    textColor: scheme.primary,
+                                                    icon:
+                                                        Icons.category_outlined,
+                                                    label: tr('categorize'),
+                                                    onTap:
+                                                        launchCategorizeDialog(),
+                                                  ),
+                                                  ActionListTile(
+                                                    iconColor: scheme.primary,
+                                                    textColor: scheme.primary,
+                                                    icon:
+                                                        Icons.push_pin_outlined,
+                                                    label:
+                                                        selectedApps
+                                                            .where(
+                                                              (element) =>
+                                                                  element
+                                                                      .pinned,
+                                                            )
+                                                            .isEmpty
+                                                        ? tr('pinToTop')
+                                                        : tr('unpinFromTop'),
+                                                    onTap: pinSelectedApps,
+                                                  ),
+                                                  ActionListTile(
+                                                    iconColor: scheme.primary,
+                                                    textColor: scheme.primary,
+                                                    icon: Icons
+                                                        .folder_copy_outlined,
+                                                    label: tr('addToFolder'),
+                                                    onTap: () =>
+                                                        _showFolderAssignDialog(
+                                                          context,
+                                                          selectedApps,
+                                                        ),
+                                                  ),
+                                                  if (homeToggleHasVisibleEffect)
+                                                    ActionListTile(
+                                                      iconColor: scheme.primary,
+                                                      textColor: scheme.primary,
+                                                      icon:
+                                                          selectedAppsAllOnHome
+                                                          ? Icons.home
+                                                          : Icons.home_outlined,
+                                                      label:
+                                                          selectedAppsAllOnHome
+                                                          ? tr('hideFromHome')
+                                                          : tr('showOnHome'),
+                                                      onTap:
+                                                          toggleShowOnHomeSelectedApps,
+                                                    ),
+                                                  ActionListTile(
+                                                    iconColor: scheme.primary,
+                                                    textColor: scheme.primary,
+                                                    icon: Icons.share_outlined,
+                                                    label: tr(
+                                                      'shareSelectedAppURLs',
+                                                    ),
+                                                    onTap: shareSelectedAppUrls,
+                                                  ),
+                                                  ActionListTile(
+                                                    iconColor: scheme.primary,
+                                                    textColor: scheme.primary,
+                                                    icon: Icons
+                                                        .settings_suggest_outlined,
+                                                    label: tr(
+                                                      'shareAppConfigLinks',
+                                                    ),
+                                                    onTap:
+                                                        shareSelectedAppConfigLinks,
+                                                  ),
+                                                  ActionListTile(
+                                                    iconColor: scheme.primary,
+                                                    textColor: scheme.primary,
+                                                    icon: Icons
+                                                        .import_export_outlined,
+                                                    label:
+                                                        '${tr('share')} - ${tr('obtainiumExport')}',
+                                                    onTap: exportSelectedApps,
+                                                  ),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 24),
+                                              FilledButton.icon(
+                                                style: destructiveButtonStyle,
+                                                onPressed: () async {
+                                                  final appsProviderRef =
+                                                      appsProvider;
+                                                  final messenger =
+                                                      scaffoldMessengerKey
+                                                          .currentState;
+                                                  final RemoveAppsWithModalResult
+                                                  removeResult =
+                                                      await appsProviderRef
+                                                          .removeAppsWithModal(
+                                                            context,
+                                                            selectedApps
+                                                                .toList(),
+                                                          );
+                                                  if (removeResult
+                                                      .shouldShowSnackBar) {
+                                                    final Set<String>
+                                                    undoAppIds = removeResult
+                                                        .deferredUndoAppIds;
+                                                    final int removedCount =
+                                                        removeResult
+                                                            .deferredUndoAppIds
+                                                            .isNotEmpty
+                                                        ? removeResult
+                                                              .deferredUndoAppIds
+                                                              .length
+                                                        : selectedApps.length;
+                                                    if (messenger != null &&
+                                                        messenger.mounted) {
+                                                      messenger
+                                                          .clearSnackBars();
+                                                      messenger.showSnackBar(
+                                                        buildAppSnackBar(
+                                                          messenger.context,
+                                                          tr(
+                                                            'xAppsRemoved',
+                                                            args: [
+                                                              '$removedCount',
+                                                            ],
+                                                          ),
+                                                          persist: false,
+                                                          duration:
+                                                              const Duration(
+                                                                seconds: 5,
+                                                              ),
+                                                          actionLabel:
+                                                              undoAppIds
+                                                                  .isNotEmpty
+                                                              ? tr('undo')
+                                                              : null,
+                                                          onAction:
+                                                              undoAppIds
+                                                                  .isNotEmpty
+                                                              ? () => appsProviderRef
+                                                                    .undoDeferredObtainiumRemovals(
+                                                                      undoAppIds,
+                                                                    )
+                                                              : null,
+                                                        ),
+                                                      );
+                                                    }
+                                                  }
+                                                },
+                                                icon: const Icon(
+                                                  Icons.delete_outline_outlined,
+                                                  size: 24,
+                                                ),
+                                                label: Text(
+                                                  tr('removeSelectedApps'),
+                                                ),
                                               ),
                                             ],
                                           ),
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                )
-                              : Navigator(
-                                  key: _getDetailsNavKey(
-                                    effectiveSelectedAppId,
-                                  ),
-                                  onGenerateRoute: (RouteSettings settings) {
-                                    final bool openEdit =
-                                        _openSelectedInEditMode;
-                                    if (_openSelectedInEditMode) {
-                                      _openSelectedInEditMode = false;
-                                    }
-                                    return MaterialPageRoute(
-                                      builder: (context) => AppPage(
-                                        appId: effectiveSelectedAppId!,
-                                        isEmbedded: true,
-                                        openInEditMode: openEdit,
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      )
+                    : (effectiveSelectedAppId == null
+                          ? Scaffold(
+                              backgroundColor:
+                                  settingsProvider.useGradientBackground
+                                  ? Colors.transparent
+                                  : Theme.of(context).colorScheme.surface,
+                              body: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  if (settingsProvider.useGradientBackground)
+                                    Positioned.fill(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          gradient: Theme.of(context)
+                                              .colorScheme
+                                              .schemePageBackgroundGradient,
+                                        ),
                                       ),
-                                    );
-                                  },
-                                )),
-                  ),
-                ],
+                                    ),
+                                  Center(
+                                    child: SingleChildScrollView(
+                                      padding: const EdgeInsets.all(24),
+                                      child: M3eExpressiveSettingsCard(
+                                        colorScheme: Theme.of(context)
+                                            .colorScheme,
+                                        items: [
+                                          AboutSectionContent(
+                                            colorScheme: Theme.of(context)
+                                                .colorScheme,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : Navigator(
+                              key: _getDetailsNavKey(effectiveSelectedAppId),
+                              onGenerateRoute: (RouteSettings settings) {
+                                final bool openEdit = _openSelectedInEditMode;
+                                if (_openSelectedInEditMode) {
+                                  _openSelectedInEditMode = false;
+                                }
+                                return MaterialPageRoute(
+                                  builder: (context) => AppPage(
+                                    appId: effectiveSelectedAppId!,
+                                    isEmbedded: true,
+                                    openInEditMode: openEdit,
+                                  ),
+                                );
+                              },
+                            )),
               ),
             ],
           );

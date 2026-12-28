@@ -75,6 +75,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shizuku_apk_installer/shizuku_apk_installer.dart' as shizuku;
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:obtainium/components/legacy_material_bridge.dart';
+import 'package:obtainium/components/resizable_two_pane.dart';
 
 IconData _swipeActionIcon(SwipeAction action) => switch (action) {
   SwipeAction.update => Icons.system_update_alt_rounded,
@@ -794,139 +795,123 @@ class SettingsPageState extends State<SettingsPage> {
                     )
                   : ColoredBox(color: cs.surface),
             ),
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: Theme(
-                    data: Theme.of(context).copyWith(
-                      scrollbarTheme: const ScrollbarThemeData(
-                        thumbColor: WidgetStatePropertyAll(Colors.transparent),
-                        trackColor: WidgetStatePropertyAll(Colors.transparent),
-                        trackBorderColor: WidgetStatePropertyAll(
-                          Colors.transparent,
-                        ),
-                        minThumbLength: 0,
-                      ),
+            ResizableTwoPane(
+              master: Theme(
+                data: Theme.of(context).copyWith(
+                  scrollbarTheme: const ScrollbarThemeData(
+                    thumbColor: WidgetStatePropertyAll(Colors.transparent),
+                    trackColor: WidgetStatePropertyAll(Colors.transparent),
+                    trackBorderColor: WidgetStatePropertyAll(
+                      Colors.transparent,
                     ),
-                    child: Scaffold(
-                      // Keep IME animation from relaying out the entire settings
-                      // master pane and re-rasterizing its blurred app bar every
-                      // frame. The keyboard overlays the scroll view instead.
-                      resizeToAvoidBottomInset: false,
-                      backgroundColor: sp.useGradientBackground
-                          ? Colors.transparent
-                          : cs.surface,
-                      body: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (sp.useGradientBackground)
-                            Positioned.fill(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: cs.schemePageBackgroundGradient,
-                                ),
-                              ),
-                            ),
-                          ScrollConfiguration(
-                            behavior: const _NoScrollbarBehavior(),
-                            child: CustomScrollView(
-                              key: const PageStorageKey<String>(
-                                'settings-master-scroll',
-                              ),
-                              slivers: [
-                                CustomAppBar(
-                                  title: tr('settings'),
-                                  matchGradientBackground:
-                                      sp.useGradientBackground,
-                                  progressiveBlurOverlayColor: isLargeScreen
-                                      ? cs.surface.withValues(alpha: 0.72)
-                                      : null,
-                                ),
-                                SliverPadding(
-                                  padding: const EdgeInsets.all(16),
-                                  sliver: SliverList(
-                                    delegate: SliverChildBuilderDelegate(
-                                      (context, index) => buildCategoryTile(
-                                        categoriesList[index],
-                                      ),
-                                      childCount: categoriesList.length,
-                                    ),
-                                  ),
-                                ),
-                                SliverToBoxAdapter(
-                                  child: SizedBox(
-                                    height:
-                                        MediaQuery.paddingOf(context).bottom +
-                                        24.0,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    minThumbLength: 0,
                   ),
                 ),
-                VerticalDivider(
-                  width: 1,
-                  thickness: 1,
-                  color: cs.outlineVariant.withAlpha(50),
-                ),
-                Expanded(
-                  flex: 4,
-                  child: Scaffold(
-                    // The detail pane contains text fields but does not need its
-                    // full widget tree resized on every keyboard animation frame.
-                    resizeToAvoidBottomInset: false,
-                    backgroundColor: sp.useGradientBackground
-                        ? Colors.transparent
-                        : cs.surface,
-                    body: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (sp.useGradientBackground)
-                          Positioned.fill(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: cs.schemePageBackgroundGradient,
-                              ),
+                child: Scaffold(
+                  // Keep IME animation from relaying out the entire settings
+                  // master pane and re-rasterizing its blurred app bar every
+                  // frame. The keyboard overlays the scroll view instead.
+                  resizeToAvoidBottomInset: false,
+                  backgroundColor: sp.useGradientBackground
+                      ? Colors.transparent
+                      : cs.surface,
+                  body: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (sp.useGradientBackground)
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: cs.schemePageBackgroundGradient,
                             ),
                           ),
-                        CustomScrollView(
-                          key: ValueKey(
-                            'settings-detail-${selectedCategoryObj.key}',
+                        ),
+                      ScrollConfiguration(
+                        behavior: const _NoScrollbarBehavior(),
+                        child: CustomScrollView(
+                          key: const PageStorageKey<String>(
+                            'settings-master-scroll',
                           ),
                           slivers: [
-                            // No top app bar in the detail pane: it carried no
-                            // title, so it only added a blank frosted strip. The
-                            // status-bar inset is preserved with SliverSafeArea so
-                            // the content doesn't slide under the system bar.
-                            SliverSafeArea(
-                              top: true,
-                              bottom: false,
-                              sliver: SliverPadding(
-                                padding: const EdgeInsets.all(16),
-                                sliver: SliverToBoxAdapter(
-                                  child: selectedCategoryObj.widget,
+                            CustomAppBar(
+                              title: tr('settings'),
+                              matchGradientBackground: sp.useGradientBackground,
+                              progressiveBlurOverlayColor: isLargeScreen
+                                  ? cs.surface.withValues(alpha: 0.72)
+                                  : null,
+                            ),
+                            SliverPadding(
+                              padding: const EdgeInsets.all(16),
+                              sliver: SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) =>
+                                      buildCategoryTile(categoriesList[index]),
+                                  childCount: categoriesList.length,
                                 ),
                               ),
                             ),
                             SliverToBoxAdapter(
                               child: SizedBox(
                                 height:
-                                    MediaQuery.paddingOf(context).bottom +
-                                    (!isLargeScreen ? 88.0 : 24.0),
+                                    MediaQuery.paddingOf(context).bottom + 24.0,
                               ),
                             ),
                           ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
+              detail: Scaffold(
+                // The detail pane contains text fields but does not need its
+                // full widget tree resized on every keyboard animation frame.
+                resizeToAvoidBottomInset: false,
+                backgroundColor: sp.useGradientBackground
+                    ? Colors.transparent
+                    : cs.surface,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (sp.useGradientBackground)
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: cs.schemePageBackgroundGradient,
+                          ),
+                        ),
+                      ),
+                    CustomScrollView(
+                      key: ValueKey(
+                        'settings-detail-${selectedCategoryObj.key}',
+                      ),
+                      slivers: [
+                        // No top app bar in the detail pane: it carried no
+                        // title, so it only added a blank frosted strip. The
+                        // status-bar inset is preserved with SliverSafeArea so
+                        // the content doesn't slide under the system bar.
+                        SliverSafeArea(
+                          top: true,
+                          bottom: false,
+                          sliver: SliverPadding(
+                            padding: const EdgeInsets.all(16),
+                            sliver: SliverToBoxAdapter(
+                              child: selectedCategoryObj.widget,
+                            ),
+                          ),
+                        ),
+                        SliverToBoxAdapter(
+                          child: SizedBox(
+                            height:
+                                MediaQuery.paddingOf(context).bottom +
+                                (!isLargeScreen ? 88.0 : 24.0),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),

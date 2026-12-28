@@ -11,7 +11,6 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
-import 'package:obtainium/components/legacy_material_bridge.dart';
 import 'package:obtainium/app_sources/apkmirror.dart';
 import 'package:obtainium/app_sources/github.dart';
 import 'package:obtainium/components/app_bottom_sheet.dart';
@@ -3753,12 +3752,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         return const SizedBox.shrink();
       }
       final String aboutRaw = app?.app.additionalSettings['about'] as String;
-      // GFM collapses single newlines; two spaces before newline = hard break so
-      // multi-line notes match what was typed in the editor.
-      final String aboutForMarkdown = aboutRaw
-          .replaceAll('\r\n', '\n')
-          .replaceAll('\r', '\n')
-          .replaceAll('\n', '  \n');
+      final ThemeData aboutTheme = Theme.of(themeContext);
       return GestureDetector(
         onLongPress: () {
           Clipboard.setData(ClipboardData(text: aboutRaw));
@@ -3770,30 +3764,28 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
             ),
           );
         },
-        // flutter_markdown_plus is still on flutter/material.
-        child: LegacyMaterialBridge(
-          child: Markdown(
-            physics: const NeverScrollableScrollPhysics(),
-            shrinkWrap: true,
-            styleSheet: MarkdownStyleSheet(
-              blockquoteDecoration: BoxDecoration(
-                color: Theme.of(themeContext).cardColor,
-              ),
+        child: Markdown(
+          physics: const NeverScrollableScrollPhysics(),
+          shrinkWrap: true,
+          softLineBreak: true,
+          styleSheet: MarkdownStyleSheet.fromMaterialUiTheme(aboutTheme).merge(
+            MarkdownStyleSheet(
+              blockquoteDecoration: BoxDecoration(color: aboutTheme.cardColor),
               textAlign: WrapAlignment.center,
             ),
-            data: aboutForMarkdown,
-            onTapLink: (text, href, title) {
-              if (href != null) {
-                launchUrlString(href, mode: LaunchMode.externalApplication);
-              }
-            },
-            extensionSet: md.ExtensionSet(
-              md.ExtensionSet.gitHubFlavored.blockSyntaxes,
-              [
-                md.EmojiSyntax(),
-                ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
-              ],
-            ),
+          ),
+          data: aboutRaw,
+          onTapLink: (text, href, title) {
+            if (href != null) {
+              launchUrlString(href, mode: LaunchMode.externalApplication);
+            }
+          },
+          extensionSet: md.ExtensionSet(
+            md.ExtensionSet.gitHubFlavored.blockSyntaxes,
+            [
+              md.EmojiSyntax(),
+              ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
+            ],
           ),
         ),
       );

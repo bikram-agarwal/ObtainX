@@ -156,6 +156,96 @@ void main() {
     );
 
     testWidgets(
+      'LiquidGlassNavPill vertical rail switches tabs via tap and vertical drag',
+      (WidgetTester tester) async {
+        int selected = 0;
+        const List<LiquidGlassNavItem> items = <LiquidGlassNavItem>[
+          LiquidGlassNavItem(label: 'Apps', icon: Icons.apps, badgeCount: 2),
+          LiquidGlassNavItem(label: 'Add', icon: Icons.add),
+          LiquidGlassNavItem(label: 'Backup', icon: Icons.backup_outlined),
+          LiquidGlassNavItem(label: 'Settings', icon: Icons.settings),
+        ];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (BuildContext context, StateSetter setState) {
+                  return Center(
+                    child: LiquidGlassNavPill(
+                      axis: Axis.vertical,
+                      items: items,
+                      selectedIndex: selected,
+                      onItemSelected: (int next) {
+                        setState(() => selected = next);
+                      },
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+
+        final Size pillSize = tester.getSize(find.byType(LiquidGlassNavPill));
+        expect(pillSize.width, 68.0);
+        // 4 thumbs (62 dp) + 3 gaps (14 dp) + track padding (8 dp) = 298 dp.
+        expect(pillSize.height, 298.0);
+
+        await tester.tap(find.text('Backup'));
+        await tester.pumpAndSettle();
+        expect(selected, 2);
+
+        await tester.tap(find.text('Settings'));
+        await tester.pumpAndSettle();
+        expect(selected, 3);
+
+        final Offset settingsCenter = tester.getCenter(find.text('Settings'));
+        final Offset appsCenter = tester.getCenter(find.text('Apps'));
+        expect(settingsCenter.dy - appsCenter.dy, closeTo(228.0, 2.0));
+        await tester.dragFrom(settingsCenter, appsCenter - settingsCenter);
+        await tester.pumpAndSettle();
+        expect(selected, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'LiquidGlassNavPill vertical rail adapts gap in compact height without overflow',
+      (WidgetTester tester) async {
+        const List<LiquidGlassNavItem> items = <LiquidGlassNavItem>[
+          LiquidGlassNavItem(label: 'Apps', icon: Icons.apps),
+          LiquidGlassNavItem(label: 'Add', icon: Icons.add),
+          LiquidGlassNavItem(label: 'Backup', icon: Icons.backup_outlined),
+          LiquidGlassNavItem(label: 'Settings', icon: Icons.settings),
+        ];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                height: 290,
+                child: Center(
+                  child: LiquidGlassNavPill(
+                    axis: Axis.vertical,
+                    items: items,
+                    selectedIndex: 0,
+                    onItemSelected: (_) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final Size pillSize = tester.getSize(find.byType(LiquidGlassNavPill));
+        expect(pillSize.width, 68.0);
+        expect(pillSize.height, lessThanOrEqualTo(290.0));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'showAppModalSheet, AppAlertDialog, and SnackBar render with Liquid Glass on',
       (WidgetTester tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{

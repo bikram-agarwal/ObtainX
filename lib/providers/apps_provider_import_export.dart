@@ -957,6 +957,7 @@ const Set<String> obtainXOnlySettingKeys = {
   'shadingIntensity',
   'appUiScale',
   'cardCornerScale',
+  SettingsProvider.twoPaneSplitRatioKey,
   'customFontPath',
   'customFontName',
   'matchAppPageToIconColors',

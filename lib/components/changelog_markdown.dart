@@ -3,7 +3,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
-import 'package:obtainium/components/legacy_material_bridge.dart';
 
 /// GitHub-flavored Markdown alert types (`> [!NOTE]`, `> [!TIP]`, etc.).
 enum GitHubAlertType {
@@ -181,16 +180,23 @@ class _ChangeLogMarkdownState extends State<ChangeLogMarkdown> {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colorScheme = theme.colorScheme;
     final TextTheme textTheme = theme.textTheme;
-    final MarkdownStyleSheet styleSheet = MarkdownStyleSheet(
-      a: TextStyle(color: colorScheme.primary, fontWeight: FontWeight.w500),
-      // MarkdownStyleSheet.fromTheme sets code.backgroundColor to
-      // theme.cardTheme.color, which is opaque in ObtainX's theme.
-      // RenderParagraph paints selection highlights behind
-      // TextStyle.backgroundColor, so an opaque code background hides the
-      // selection highlight on inline code and fenced code blocks (#468).
-      code: const TextStyle(backgroundColor: Colors.transparent),
-      blockquoteDecoration: BoxDecoration(color: theme.cardColor),
-    );
+    final MarkdownStyleSheet styleSheet =
+        MarkdownStyleSheet.fromMaterialUiTheme(theme).merge(
+          MarkdownStyleSheet(
+            a: TextStyle(
+              color: colorScheme.primary,
+              fontWeight: FontWeight.w500,
+            ),
+            // MarkdownStyleSheet.fromMaterialUiTheme sets code.backgroundColor
+            // to theme.cardTheme.color, which is opaque in ObtainX's theme.
+            // RenderParagraph paints selection highlights behind
+            // TextStyle.backgroundColor, so an opaque code background hides
+            // the selection highlight on inline code and fenced code blocks
+            // (#468).
+            code: const TextStyle(backgroundColor: Colors.transparent),
+            blockquoteDecoration: BoxDecoration(color: theme.cardColor),
+          ),
+        );
     final md.ExtensionSet extensionSet = md.ExtensionSet(
       <md.BlockSyntax>[
         const _GitHubAlertBlockSyntax(),
@@ -218,19 +224,16 @@ class _ChangeLogMarkdownState extends State<ChangeLogMarkdown> {
       onTapLink: widget.onTapLink,
     );
 
-    // flutter_markdown_plus is still on flutter/material.
-    return LegacyMaterialBridge(
-      child: MarkdownBody(
-        styleSheet: styleSheet,
-        data: widget.data,
-        // Single newlines are line breaks in release notes
-        // (upstream #2101, ad1c208e).
-        softLineBreak: true,
-        fitContent: widget.fitContent,
-        onTapLink: widget.onTapLink,
-        extensionSet: extensionSet,
-        builders: builders,
-      ),
+    return MarkdownBody(
+      styleSheet: styleSheet,
+      data: widget.data,
+      // Single newlines are line breaks in release notes
+      // (upstream #2101, ad1c208e).
+      softLineBreak: true,
+      fitContent: widget.fitContent,
+      onTapLink: widget.onTapLink,
+      extensionSet: extensionSet,
+      builders: builders,
     );
   }
 }

@@ -24,6 +24,7 @@ import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
 import 'package:obtainium/services/shared_url_receiver.dart';
 import 'package:obtainium/theme.dart';
+import 'package:obtainium/theme/app_theme_accent.dart';
 import 'package:obtainium/widgets/app_fix_target.dart';
 import 'package:provider/provider.dart';
 
@@ -1363,35 +1364,81 @@ class HomePageState extends State<HomePage> {
             body: isLargeScreen
                 ? Builder(
                     builder: (BuildContext context) {
-                      return Row(
-                        children: [
-                          MediaQuery(
-                            data: MediaQuery.of(context).copyWith(
-                              padding: MediaQuery.of(context).padding.copyWith(
-                                left: MediaQuery.of(context).padding.left > 0
-                                    ? 24.0
-                                    : 0.0,
-                                right: MediaQuery.of(context).padding.right > 0
-                                    ? 24.0
-                                    : 0.0,
+                      final bool useLiquidGlassRail =
+                          liquidGlassEnabled && !settingsProvider.isTV;
+                      final Widget rail = useLiquidGlassRail
+                          ? SafeArea(
+                              right: false,
+                              child: Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                  start: 6.0,
+                                  end: 6.0,
+                                  top: 8.0,
+                                  bottom: 8.0,
+                                ),
+                                child: Center(
+                                  child: LiquidGlassNavPill(
+                                    axis: Axis.vertical,
+                                    items: pages
+                                        .asMap()
+                                        .entries
+                                        .map(
+                                          (
+                                            MapEntry<int, NavigationPageItem>
+                                            entry,
+                                          ) => LiquidGlassNavItem(
+                                            label: entry.value.title,
+                                            icon: entry.value.icon,
+                                            badgeCount: entry.key == 0
+                                                ? updateCount
+                                                : 0,
+                                          ),
+                                        )
+                                        .toList(growable: false),
+                                    selectedIndex: homeNavSelectedIndex,
+                                    onItemSelected: (int index) {
+                                      unawaited(switchToPage(index));
+                                    },
+                                  ),
+                                ),
                               ),
+                            )
+                          : MediaQuery(
+                              data: MediaQuery.of(context).copyWith(
+                                padding: MediaQuery.of(context).padding
+                                    .copyWith(
+                                      left:
+                                          MediaQuery.of(context).padding.left >
+                                              0
+                                          ? 24.0
+                                          : 0.0,
+                                      right:
+                                          MediaQuery.of(context).padding.right >
+                                              0
+                                          ? 24.0
+                                          : 0.0,
+                                    ),
+                              ),
+                              child: NavigationRail(
+                                selectedIndex: homeNavSelectedIndex,
+                                onDestinationSelected: (int index) async {
+                                  hapticSelection();
+                                  unawaited(switchToPage(index));
+                                },
+                                labelType: NavigationRailLabelType.all,
+                                destinations: homeNavRailDestinations,
+                                backgroundColor: scheme.surface,
+                              ),
+                            );
+                      final Widget shellRow = Row(
+                        children: [
+                          rail,
+                          if (!useLiquidGlassRail)
+                            VerticalDivider(
+                              width: 1,
+                              thickness: 1,
+                              color: scheme.outlineVariant.withAlpha(50),
                             ),
-                            child: NavigationRail(
-                              selectedIndex: homeNavSelectedIndex,
-                              onDestinationSelected: (int index) async {
-                                hapticSelection();
-                                unawaited(switchToPage(index));
-                              },
-                              labelType: NavigationRailLabelType.all,
-                              destinations: homeNavRailDestinations,
-                              backgroundColor: scheme.surface,
-                            ),
-                          ),
-                          VerticalDivider(
-                            width: 1,
-                            thickness: 1,
-                            color: scheme.outlineVariant.withAlpha(50),
-                          ),
                           Expanded(
                             child: MediaQuery.removePadding(
                               context: context,
@@ -1407,6 +1454,23 @@ class HomePageState extends State<HomePage> {
                               ),
                             ),
                           ),
+                        ],
+                      );
+                      if (!useLiquidGlassRail) return shellRow;
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Positioned.fill(
+                            child: settingsProvider.useGradientBackground
+                                ? DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient:
+                                          scheme.schemePageBackgroundGradient,
+                                    ),
+                                  )
+                                : ColoredBox(color: scheme.surface),
+                          ),
+                          shellRow,
                         ],
                       );
                     },

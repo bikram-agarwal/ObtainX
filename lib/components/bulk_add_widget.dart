@@ -2601,6 +2601,80 @@ class BulkAddWidgetState extends State<BulkAddWidget> {
     return false;
   }
 
+  @visibleForTesting
+  void setScanningStateForTesting({
+    required Set<String> selectedStores,
+    required String scanStatus,
+    int apkMirrorDone = 0,
+    int apkMirrorTotal = 0,
+    int apkPureDone = 0,
+    int apkPureTotal = 0,
+    int fdroidDone = 0,
+    int fdroidTotal = 0,
+    int izzyOnDroidDone = 0,
+    int izzyOnDroidTotal = 0,
+    int githubDone = 0,
+    int githubTotal = 0,
+  }) {
+    setState(() {
+      _loadingApps = false;
+      _step = BulkStep.scanning;
+      _selectedStores
+        ..clear()
+        ..addAll(selectedStores);
+      _scanStatus = scanStatus;
+      _apkMirrorDone = apkMirrorDone;
+      _apkMirrorTotal = apkMirrorTotal;
+      _apkPureDone = apkPureDone;
+      _apkPureTotal = apkPureTotal;
+      _fdroidDone = fdroidDone;
+      _fdroidTotal = fdroidTotal;
+      _izzyOnDroidDone = izzyOnDroidDone;
+      _izzyOnDroidTotal = izzyOnDroidTotal;
+      _githubDone = githubDone;
+      _githubTotal = githubTotal;
+    });
+  }
+
+  @visibleForTesting
+  void setResultsStateForTesting({
+    required List<BulkFoundApp> foundApps,
+    List<InstalledAppInfo> notFoundApps = const <InstalledAppInfo>[],
+    List<InstalledAppInfo> cancelledApps = const <InstalledAppInfo>[],
+    Set<String>? selectedNewFoundPackages,
+    Map<String, String> selectedSources = const <String, String>{},
+    bool addingApps = false,
+    int addingTotal = 0,
+    int addedCount = 0,
+    String addingStatus = '',
+  }) {
+    setState(() {
+      _loadingApps = false;
+      _step = BulkStep.results;
+      _trackedAtScanTime = <String>{};
+      _foundApps = List<BulkFoundApp>.from(foundApps);
+      _notFoundApps = List<InstalledAppInfo>.from(notFoundApps);
+      _cancelledApps = List<InstalledAppInfo>.from(cancelledApps);
+      _selectedNewFoundPackages
+        ..clear()
+        ..addAll(
+          selectedNewFoundPackages ??
+              foundApps.map((BulkFoundApp item) => item.info.packageName),
+        );
+      _selectedSources
+        ..clear()
+        ..addAll(selectedSources);
+      _addingApps = addingApps;
+      _addingTotal = addingTotal;
+      _addedCount = addedCount;
+      _failedCount = 0;
+      _addingDone = false;
+      _addingStatus = addingStatus;
+      _addedApps = <BulkFoundApp>[];
+      _failedApps = <BulkFoundApp>[];
+    });
+  }
+
   String _stepTitle() {
     switch (_step) {
       case BulkStep.selectApps:

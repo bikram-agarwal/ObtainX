@@ -40,7 +40,7 @@ dependencies:
   # The app's Material library (the framework's flutter/material is deprecated
   # from Flutter 3.50). Same widgets and the same MaterialIcons font as the
   # framework copy. Packages still on flutter/material (the M3E indicators,
-  # expressive_refresh, flutter_markdown_plus) get the app theme through
+  # expressive_refresh) get the app theme through
   # components/legacy_material_bridge.dart. Upstream migrated in #3258.
   material_ui: ^1.11.1
   # Upstream Material `dynamic_color` package. ObtainX calls only its platform
@@ -101,7 +101,7 @@ dependencies:
   flutter_typeahead: ^7.0.1
   battery_plus: ^7.1.2
   flutter_charset_detector: ^6.0.0
-  flutter_markdown_plus: ^1.0.12
+  flutter_markdown_plus: ^2.0.2
   workmanager: ^0.10.10
   flutter_foreground_task: ^11.0.0
   # Material 3 Expressive pull-to-refresh: drop-in replacement for the legacy
