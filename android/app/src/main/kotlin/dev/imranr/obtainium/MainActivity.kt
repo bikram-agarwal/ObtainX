@@ -355,7 +355,11 @@ class MainActivity : FlutterActivity() {
                     // depend on that session still being open. The journal above is only
                     // drained on a foreground transition, which in that flow happens
                     // before the install lands. Dart ignores packages it does not track.
-                    if (intent.action == Intent.ACTION_PACKAGE_ADDED ||
+                    // Ignore the intermediate PACKAGE_ADDED broadcast Android sends
+                    // right before PACKAGE_REPLACED on upgrades, just as PACKAGE_REMOVED
+                    // with EXTRA_REPLACING is skipped above.
+                    if ((intent.action == Intent.ACTION_PACKAGE_ADDED &&
+                            !intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) ||
                         intent.action == Intent.ACTION_PACKAGE_REPLACED
                     ) {
                         installerChannel?.invokeMethod(

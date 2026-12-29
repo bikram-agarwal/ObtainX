@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:android_intent_plus/flag.dart';
 import 'package:android_package_manager/android_package_manager.dart';
+import 'package:collection/collection.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
@@ -38,9 +40,11 @@ import 'package:obtainium/providers/settings_provider.dart';
 import 'package:obtainium/providers/source_provider.dart';
 import 'package:obtainium/providers/update_history_provider.dart';
 import 'package:obtainium/providers/virustotal_provider.dart';
+import 'package:obtainium/services/app_check_store.dart';
 import 'package:obtainium/services/app_update_coordinator.dart';
 import 'package:obtainium/services/artifact_file_work.dart';
 import 'package:obtainium/theme/app_dialog_theme.dart';
+import 'package:obtainium/utils/app_id_utils.dart';
 import 'package:obtainium/utils/signing_cert_utils.dart';
 import 'package:obtainium/widgets/app_toast.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -495,6 +499,9 @@ final Expando<AppUpdateCoordinator> _updateCoordinators =
     Expando<AppUpdateCoordinator>('AppsProvider.updateCoordinator');
 
 /// App download, install, and on-device package operations for [AppsProvider].
+Future<void> _thirdPartyInstallBroadcastQueue = Future<void>.value();
+
+/// See [listenForThirdPartyInstallResults].
 extension AppsProviderInstall on AppsProvider {
   /// Coordinates overlapping parallel updates (per-app in-flight tracking,
   /// serialized interactive prompts, and a shared serial install queue) for
@@ -676,51 +683,154 @@ extension AppsProviderInstall on AppsProvider {
     );
   }
 
+  /// Reads the latest saved record for [listingKey] from disk so that a
+  /// package-change broadcast arriving in the UI isolate never clobbers a
+  /// pending/confirmed install or update check written by a background isolate
+  /// (ObtainX#479). Returns null when the record is absent or unreadable
+  /// (e.g. an in-memory test double).
+  Future<App?> _readSavedAppRecord(String listingKey) async {
+    if (!isValidAppId(listingKey)) return null;
+    try {
+      final Directory appsDirectory = await getAppsDir();
+      final File file = File('${appsDirectory.path}/$listingKey.json');
+      if (!await file.exists()) return null;
+      final Object? decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return null;
+      final Map<String, dynamic> json = Map<String, dynamic>.from(decoded);
+      final AppCheckStore? checks = appCheckStore;
+      if (checks != null) {
+        try {
+          final Map<String, Map<String, Object?>> checkTimes = await checks
+              .read(singleId: listingKey);
+          checks.apply(json, checkTimes);
+        } catch (_) {
+          // Timestamp checkpoint is optional; the JSON record is durable.
+        }
+      }
+      App app = App.fromJson(json);
+      if (listingKey != app.listingKey) {
+        app = app.copyWith(
+          listingId: listingKey == app.id ? null : listingKey,
+        );
+      }
+      return app;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// See [listenForThirdPartyInstallResults].
   Future<void> recordThirdPartyInstallBroadcast(String packageName) async {
     // Checked before the platform query: this now runs for every package change
     // on the device, and most of them are for apps ObtainX does not track.
-    final List<AppInMemory> listings = apps
-        .listingsForPackage(packageName)
-        .toList();
-    if (listings.isEmpty) return;
-    final installedInfo = await getInstalledInfo(packageName);
-    if (installedInfo == null) return;
-    final List<App> updatedApps = <App>[];
-    for (final AppInMemory entry in listings) {
-      thirdPartyInstallIndicatorTimers.remove(entry.listingKey)?.cancel();
-      if (entry.downloadProgress == _awaitingThirdPartyInstallSentinel) {
-        entry.downloadProgress = null;
-      }
-      final App appBefore = entry.app;
-      final InstallReleaseSnapshot? pendingFromKey =
-          InstallReleaseSnapshot.fromJson(
-            entry.app.additionalSettings[pendingInstallReleaseKey],
-          );
-      final pending =
-          pendingFromKey ??
-          InstallReleaseSnapshot.fromJson(
-            entry.app.additionalSettings[confirmedInstallReleaseKey],
-          );
-      entry.app = recordConfirmedInstall(entry.app, pending, installedInfo);
-      updatedApps.add(entry.app);
-      // Only record history for listings with an ObtainX-initiated pending
-      // install that matches the package that actually landed (ignores
-      // external Play Store / sideload updates).
-      if (pendingFromKey != null &&
-          pendingFromKey.belongsTo(appBefore) &&
-          pendingFromKey.matchesPackage(installedInfo)) {
-        unawaited(
-          recordInstallHistoryEntry(
-            appBeforeInstall: appBefore,
-            appAfterInstall: entry.app,
-            packageInfo: installedInfo,
-            release: pendingFromKey,
-          ),
+    if (apps.listingsForPackage(packageName).isEmpty) return;
+    final Future<void> previous = _thirdPartyInstallBroadcastQueue;
+    final Completer<void> done = Completer<void>();
+    _thirdPartyInstallBroadcastQueue = done.future;
+    try {
+      await previous;
+      final List<String> listingKeys = apps
+          .listingsForPackage(packageName)
+          .map((AppInMemory entry) => entry.listingKey)
+          .toList();
+      if (listingKeys.isEmpty) return;
+      final installedInfo = await getInstalledInfo(packageName);
+      if (installedInfo == null) return;
+      final List<App> updatedApps = <App>[];
+      final List<String> iconRefreshKeys = <String>[];
+      bool inMemoryUpdated = false;
+      for (final String listingKey in listingKeys) {
+        final AppInMemory? entry = apps[listingKey];
+        if (entry == null) continue;
+        thirdPartyInstallIndicatorTimers.remove(listingKey)?.cancel();
+        if (entry.downloadProgress == _awaitingThirdPartyInstallSentinel) {
+          entry.downloadProgress = null;
+          inMemoryUpdated = true;
+        }
+        // Background silent installs (WorkManager) write pendingInstallRelease
+        // before installing and the confirmed version/receipt afterwards in a
+        // separate isolate. Reading the on-disk record avoids overwriting that
+        // state with this isolate's stale pre-update snapshot — which left
+        // pseudo-versioned apps stuck in an install loop (#479).
+        final App? diskApp = await _readSavedAppRecord(listingKey);
+        final App appBefore = diskApp ?? entry.app;
+        final InstallReleaseSnapshot? pendingFromKey =
+            InstallReleaseSnapshot.fromJson(
+              appBefore.additionalSettings[pendingInstallReleaseKey],
+            );
+        final InstallReleaseSnapshot? pending =
+            pendingFromKey ??
+            InstallReleaseSnapshot.fromJson(
+              appBefore.additionalSettings[confirmedInstallReleaseKey],
+            );
+        final App confirmedApp = recordConfirmedInstall(
+          appBefore,
+          pending,
+          installedInfo,
         );
+        final bool diskAlreadyMatches =
+            diskApp != null &&
+            confirmedApp.installedVersion == diskApp.installedVersion &&
+            const DeepCollectionEquality().equals(
+              confirmedApp.additionalSettings,
+              diskApp.additionalSettings,
+            );
+        if (!diskAlreadyMatches) {
+          entry.app = confirmedApp;
+          updatedApps.add(confirmedApp);
+        } else {
+          final bool installedInfoChanged =
+              entry.installedInfo?.packageName != installedInfo.packageName ||
+              entry.installedInfo?.versionName != installedInfo.versionName ||
+              entry.installedInfo?.versionCode != installedInfo.versionCode ||
+              entry.installedInfo?.lastUpdateTime !=
+                  installedInfo.lastUpdateTime;
+          apps[listingKey] = AppInMemory(
+            confirmedApp,
+            entry.downloadProgress,
+            installedInfo,
+            entry.icon,
+            sourceType: entry.sourceType,
+            download: entry.download,
+          );
+          inMemoryUpdated = true;
+          if (installedInfoChanged) {
+            iconRefreshKeys.add(listingKey);
+          }
+        }
+        // Only record history for listings with an ObtainX-initiated pending
+        // install that matches the package that actually landed (ignores
+        // external Play Store / sideload updates).
+        if (pendingFromKey != null &&
+            pendingFromKey.belongsTo(appBefore) &&
+            pendingFromKey.matchesPackage(installedInfo)) {
+          unawaited(
+            recordInstallHistoryEntry(
+              appBeforeInstall: appBefore,
+              appAfterInstall: confirmedApp,
+              packageInfo: installedInfo,
+              release: pendingFromKey,
+            ),
+          );
+        }
       }
+      if (updatedApps.isNotEmpty) {
+        await saveApps(updatedApps, attemptToCorrectInstallStatus: false);
+      } else if (inMemoryUpdated) {
+        markAppsChanged();
+        notify();
+        for (final String listingKey in iconRefreshKeys) {
+          unawaited(
+            updateAppIcon(listingKey).catchError((Object _) {
+              // Icon dirs may not be ready yet during early startup; the next
+              // list build will refresh the icon once init completes.
+            }),
+          );
+        }
+      }
+    } finally {
+      done.complete();
     }
-    await saveApps(updatedApps, attemptToCorrectInstallStatus: false);
   }
 
   /// Clears installed state on all listings of [packageName] once Android
