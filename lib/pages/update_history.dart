@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:typed_data';
-import 'dart:ui' show FlutterView;
 
 import 'package:easy_localization/easy_localization.dart' show tr;
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
@@ -107,7 +106,6 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
 
   bool _searchExpanded = false;
   bool _keyboardVisibleDuringSearch = false;
-  bool _dismissedKeyboardByTapOutside = false;
   String _searchQuery = '';
   UpdateHistoryTrigger? _triggerFilter;
   UpdateHistoryEventType? _eventTypeFilter;
@@ -147,7 +145,11 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
 
   void _onSearchFocusChanged() {
     if (_searchFocusNode.hasFocus) {
-      _dismissedKeyboardByTapOutside = false;
+      if ((View.maybeOf(context)?.viewInsets.bottom ?? 0) > 0) {
+        _keyboardVisibleDuringSearch = true;
+      }
+    } else if (_searchQuery.trim().isEmpty && _searchExpanded) {
+      _clearSearch();
     }
   }
 
@@ -155,16 +157,17 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
   void didChangeMetrics() {
     super.didChangeMetrics();
     if (!mounted || !_searchExpanded) return;
-    final FlutterView? view =
-        WidgetsBinding.instance.platformDispatcher.implicitView;
-    final double bottomInset = view?.viewInsets.bottom ?? 0;
+    final double bottomInset = View.maybeOf(context)?.viewInsets.bottom ?? 0;
     if (bottomInset > 0) {
       _keyboardVisibleDuringSearch = true;
     } else if (_keyboardVisibleDuringSearch) {
       _keyboardVisibleDuringSearch = false;
-      // When the keyboard is dismissed via system back (not by tapping outside
-      // to browse results), close the search bar in the same single swipe.
-      if (!_dismissedKeyboardByTapOutside || _searchQuery.trim().isEmpty) {
+      // Drop focus when the soft keyboard closes so the field doesn't hold
+      // stale focus, while keeping non-empty search results visible.
+      if (_searchFocusNode.hasFocus) {
+        _searchFocusNode.unfocus();
+      }
+      if (_searchExpanded && _searchQuery.trim().isEmpty) {
         _clearSearch();
       }
     }
@@ -364,15 +367,17 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
   }
 
   void _clearSearch() {
-    _searchController.clear();
-    _searchFocusNode.unfocus();
+    final bool hadQuery = _searchQuery.isNotEmpty;
     setState(() {
       _searchQuery = '';
       _searchExpanded = false;
       _keyboardVisibleDuringSearch = false;
-      _dismissedKeyboardByTapOutside = false;
     });
-    unawaited(_loadEntries());
+    _searchController.clear();
+    _searchFocusNode.unfocus();
+    if (hadQuery) {
+      unawaited(_loadEntries());
+    }
   }
 
   void _toggleDateFilter() {
@@ -566,7 +571,11 @@ class _UpdateHistoryPageState extends State<UpdateHistoryPage>
             textInputAction: TextInputAction.search,
             onTapOutside: (_) {
               if (_searchFocusNode.hasFocus) {
-                _dismissedKeyboardByTapOutside = true;
+                _searchFocusNode.unfocus();
+              }
+            },
+            onSubmitted: (_) {
+              if (_searchFocusNode.hasFocus) {
                 _searchFocusNode.unfocus();
               }
             },

@@ -399,49 +399,46 @@ void main() {
   });
 
   group('preprocessChangeLogMarkdown — indented HTML image tables', () {
-    test(
-      'dedents HTML layout tables and converts <img> and <strong> instead of turning them into code blocks',
-      () {
-        const String releaseBody =
-            '## ✨ New Features\r\n'
-            '\r\n'
-            '<table>\r\n'
-            '    <tr>\r\n'
-            '        <td width="33%" align="center" valign="top">\r\n'
-            '            <img src="https://github.com/user-attachments/assets/310c7c32" alt="Update History" width="400" /><br />\r\n'
-            '            <strong>Update History</strong>\r\n'
-            '        </td>\r\n'
-            '        <td width="33%" align="center" valign="top">\r\n'
-            '            <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/02_view_opts.jpg" alt="Liquid Glass Theme" width=400" /><br />\r\n'
-            '            <strong>Liquid Glass Theme</strong>\r\n'
-            '        </td>\r\n'
-            '    </tr>\r\n'
-            '</table>\r\n';
+    test('dedents HTML layout tables and converts <img> and <strong> instead of turning them into code blocks', () {
+      const String releaseBody =
+          '## ✨ New Features\r\n'
+          '\r\n'
+          '<table>\r\n'
+          '    <tr>\r\n'
+          '        <td width="33%" align="center" valign="top">\r\n'
+          '            <img src="https://github.com/user-attachments/assets/310c7c32" alt="Update History" width="400" /><br />\r\n'
+          '            <strong>Update History</strong>\r\n'
+          '        </td>\r\n'
+          '        <td width="33%" align="center" valign="top">\r\n'
+          '            <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/02_view_opts.jpg" alt="Liquid Glass Theme" width=400" /><br />\r\n'
+          '            <strong>Liquid Glass Theme</strong>\r\n'
+          '        </td>\r\n'
+          '    </tr>\r\n'
+          '</table>\r\n';
 
-        final String out = preprocessChangeLogMarkdown(
-          rawChangeLog: releaseBody,
-          appUrl: 'https://github.com/bikram-agarwal/ObtainX',
-          appSource: GitHub(),
-        );
+      final String out = preprocessChangeLogMarkdown(
+        rawChangeLog: releaseBody,
+        appUrl: 'https://github.com/bikram-agarwal/ObtainX',
+        appSource: GitHub(),
+      );
 
-        expect(
-          out,
-          contains(
-            '\n![Update History](https://github.com/user-attachments/assets/310c7c32)',
-          ),
-        );
-        expect(
-          out,
-          contains(
-            '\n![Liquid Glass Theme](https://raw.githubusercontent.com/bikram-agarwal/ObtainX/HEAD/fastlane/metadata/android/en-US/images/phoneScreenshots/02_view_opts.jpg)',
-          ),
-        );
-        expect(out, contains('\n**Update History**'));
-        expect(out, contains('\n**Liquid Glass Theme**'));
-        expect(out, isNot(contains('<strong>')));
-        expect(out, isNot(contains('    ![')));
-      },
-    );
+      expect(
+        out,
+        contains(
+          '\n![Update History](https://github.com/user-attachments/assets/310c7c32)',
+        ),
+      );
+      expect(
+        out,
+        contains(
+          '\n![Liquid Glass Theme](https://raw.githubusercontent.com/bikram-agarwal/ObtainX/HEAD/fastlane/metadata/android/en-US/images/phoneScreenshots/02_view_opts.jpg)',
+        ),
+      );
+      expect(out, contains('\n**Update History**'));
+      expect(out, contains('\n**Liquid Glass Theme**'));
+      expect(out, isNot(contains('<strong>')));
+      expect(out, isNot(contains('    ![')));
+    });
 
     test('preserves HTML examples inside fenced code blocks untouched', () {
       const String input =

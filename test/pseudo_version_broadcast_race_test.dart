@@ -88,9 +88,7 @@ App _readAppJson(Directory appsDir, String listingKey) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const MethodChannel deviceAppsChannel = MethodChannel(
-    _deviceAppsChannelName,
-  );
+  const MethodChannel deviceAppsChannel = MethodChannel(_deviceAppsChannelName);
   const MethodChannel pathProviderChannel = MethodChannel(
     _pathProviderChannelName,
   );
@@ -166,214 +164,199 @@ void main() {
     return provider;
   }
 
-  test(
-    'UI isolate package-replaced broadcast does not clobber a background '
-    'isolate confirmed pseudo-version install on disk (#479)',
-    () async {
-      final InstallReleaseSnapshot oldReceipt = InstallReleaseSnapshot.fromApp(
-        _buildPseudoApp(
-          installedVersion: _oldVersion,
-          latestVersion: _oldVersion,
-          assetName: _oldAssetName,
-          assetUrl: _oldAssetUrl,
-        ),
-      );
-      final App staleUiApp = _buildPseudoApp(
+  test('UI isolate package-replaced broadcast does not clobber a background '
+      'isolate confirmed pseudo-version install on disk (#479)', () async {
+    final InstallReleaseSnapshot oldReceipt = InstallReleaseSnapshot.fromApp(
+      _buildPseudoApp(
         installedVersion: _oldVersion,
-        latestVersion: _newVersion,
-        assetName: _newAssetName,
-        assetUrl: _newAssetUrl,
-        extraSettings: <String, dynamic>{
-          confirmedInstallReleaseKey: <String, dynamic>{
-            ...oldReceipt.toJson(),
-            'versionName': '5.32.0',
-            'versionCode': 53200,
-          },
+        latestVersion: _oldVersion,
+        assetName: _oldAssetName,
+        assetUrl: _oldAssetUrl,
+      ),
+    );
+    final App staleUiApp = _buildPseudoApp(
+      installedVersion: _oldVersion,
+      latestVersion: _newVersion,
+      assetName: _newAssetName,
+      assetUrl: _newAssetUrl,
+      extraSettings: <String, dynamic>{
+        confirmedInstallReleaseKey: <String, dynamic>{
+          ...oldReceipt.toJson(),
+          'versionName': '5.32.0',
+          'versionCode': 53200,
         },
-      );
+      },
+    );
 
-      // Background WorkManager isolate has already installed the new release
-      // (same OS versionName 5.32.0 / versionCode 53200) and persisted the
-      // confirmed pseudo-version to disk.
-      final InstallReleaseSnapshot newReceipt = InstallReleaseSnapshot.fromApp(
-        staleUiApp,
-        isBackground: true,
-      );
-      final App bgConfirmedApp = _buildPseudoApp(
-        installedVersion: _newVersion,
-        latestVersion: _newVersion,
-        assetName: _newAssetName,
-        assetUrl: _newAssetUrl,
-        extraSettings: <String, dynamic>{
-          confirmedInstallReleaseKey: <String, dynamic>{
-            ...newReceipt.toJson(),
-            'versionName': '5.32.0',
-            'versionCode': 53200,
-          },
+    // Background WorkManager isolate has already installed the new release
+    // (same OS versionName 5.32.0 / versionCode 53200) and persisted the
+    // confirmed pseudo-version to disk.
+    final InstallReleaseSnapshot newReceipt = InstallReleaseSnapshot.fromApp(
+      staleUiApp,
+      isBackground: true,
+    );
+    final App bgConfirmedApp = _buildPseudoApp(
+      installedVersion: _newVersion,
+      latestVersion: _newVersion,
+      assetName: _newAssetName,
+      assetUrl: _newAssetUrl,
+      extraSettings: <String, dynamic>{
+        confirmedInstallReleaseKey: <String, dynamic>{
+          ...newReceipt.toJson(),
+          'versionName': '5.32.0',
+          'versionCode': 53200,
         },
-      );
-      _writeAppJson(tempAppsDir, bgConfirmedApp);
+      },
+    );
+    _writeAppJson(tempAppsDir, bgConfirmedApp);
 
-      final AppsProvider uiProvider = await createUiProvider(staleUiApp);
-      addTearDown(uiProvider.dispose);
+    final AppsProvider uiProvider = await createUiProvider(staleUiApp);
+    addTearDown(uiProvider.dispose);
 
-      // Android delivers PACKAGE_REPLACED to MainActivity while the UI isolate
-      // still holds staleUiApp in memory.
-      await uiProvider.recordThirdPartyInstallBroadcast(_packageId);
+    // Android delivers PACKAGE_REPLACED to MainActivity while the UI isolate
+    // still holds staleUiApp in memory.
+    await uiProvider.recordThirdPartyInstallBroadcast(_packageId);
 
-      // Disk must retain the background isolate's confirmed pseudo-version,
-      // and UI memory must advance to it so no update loop occurs.
-      final App diskAfter = _readAppJson(tempAppsDir, _packageId);
-      expect(diskAfter.installedVersion, _newVersion);
-      expect(appHasActionableUpdate(diskAfter), isFalse);
-      expect(uiProvider.apps[_packageId]?.app.installedVersion, _newVersion);
-      expect(
-        appHasActionableUpdate(uiProvider.apps[_packageId]!.app),
-        isFalse,
-      );
-    },
-  );
+    // Disk must retain the background isolate's confirmed pseudo-version,
+    // and UI memory must advance to it so no update loop occurs.
+    final App diskAfter = _readAppJson(tempAppsDir, _packageId);
+    expect(diskAfter.installedVersion, _newVersion);
+    expect(appHasActionableUpdate(diskAfter), isFalse);
+    expect(uiProvider.apps[_packageId]?.app.installedVersion, _newVersion);
+    expect(appHasActionableUpdate(uiProvider.apps[_packageId]!.app), isFalse);
+  });
 
-  test(
-    'UI isolate package-replaced broadcast confirms background isolate '
-    'pendingInstallRelease from disk when broadcast lands before BG save (#479)',
-    () async {
-      final App staleUiApp = _buildPseudoApp(
-        installedVersion: _oldVersion,
-        latestVersion: _newVersion,
-        assetName: _newAssetName,
-        assetUrl: _newAssetUrl,
-      );
+  test('UI isolate package-replaced broadcast confirms background isolate '
+      'pendingInstallRelease from disk when broadcast lands before BG save (#479)', () async {
+    final App staleUiApp = _buildPseudoApp(
+      installedVersion: _oldVersion,
+      latestVersion: _newVersion,
+      assetName: _newAssetName,
+      assetUrl: _newAssetUrl,
+    );
 
-      // Background WorkManager isolate wrote pendingInstallRelease before
-      // invoking Shizuku, and the broadcast arrives before BG's final saveApps.
-      final InstallReleaseSnapshot pendingRelease =
-          InstallReleaseSnapshot.fromApp(staleUiApp, isBackground: true);
-      final App bgPendingApp = staleUiApp.copyWith(
-        additionalSettings: <String, dynamic>{
-          ...staleUiApp.additionalSettings,
-          pendingInstallReleaseKey: <String, dynamic>{
-            ...pendingRelease.toJson(),
-            'versionName': '5.32.0',
-            'versionCode': 53200,
-          },
+    // Background WorkManager isolate wrote pendingInstallRelease before
+    // invoking Shizuku, and the broadcast arrives before BG's final saveApps.
+    final InstallReleaseSnapshot pendingRelease =
+        InstallReleaseSnapshot.fromApp(staleUiApp, isBackground: true);
+    final App bgPendingApp = staleUiApp.copyWith(
+      additionalSettings: <String, dynamic>{
+        ...staleUiApp.additionalSettings,
+        pendingInstallReleaseKey: <String, dynamic>{
+          ...pendingRelease.toJson(),
+          'versionName': '5.32.0',
+          'versionCode': 53200,
         },
-      );
-      _writeAppJson(tempAppsDir, bgPendingApp);
+      },
+    );
+    _writeAppJson(tempAppsDir, bgPendingApp);
 
-      final AppsProvider uiProvider = await createUiProvider(staleUiApp);
-      addTearDown(uiProvider.dispose);
+    final AppsProvider uiProvider = await createUiProvider(staleUiApp);
+    addTearDown(uiProvider.dispose);
 
-      // Simulate back-to-back PACKAGE_ADDED + PACKAGE_REPLACED broadcasts.
-      await Future.wait<void>(<Future<void>>[
-        uiProvider.recordThirdPartyInstallBroadcast(_packageId),
-        uiProvider.recordThirdPartyInstallBroadcast(_packageId),
-      ]);
+    // Simulate back-to-back PACKAGE_ADDED + PACKAGE_REPLACED broadcasts.
+    await Future.wait<void>(<Future<void>>[
+      uiProvider.recordThirdPartyInstallBroadcast(_packageId),
+      uiProvider.recordThirdPartyInstallBroadcast(_packageId),
+    ]);
 
-      final App diskAfter = _readAppJson(tempAppsDir, _packageId);
-      expect(diskAfter.installedVersion, _newVersion);
-      expect(diskAfter.additionalSettings[pendingInstallReleaseKey], isNull);
-      expect(
-        InstallReleaseSnapshot.fromJson(
-          diskAfter.additionalSettings[confirmedInstallReleaseKey],
-        )?.version,
-        _newVersion,
-      );
-      expect(appHasActionableUpdate(diskAfter), isFalse);
-      expect(uiProvider.apps[_packageId]?.app.installedVersion, _newVersion);
-    },
-  );
+    final App diskAfter = _readAppJson(tempAppsDir, _packageId);
+    expect(diskAfter.installedVersion, _newVersion);
+    expect(diskAfter.additionalSettings[pendingInstallReleaseKey], isNull);
+    expect(
+      InstallReleaseSnapshot.fromJson(
+        diskAfter.additionalSettings[confirmedInstallReleaseKey],
+      )?.version,
+      _newVersion,
+    );
+    expect(appHasActionableUpdate(diskAfter), isFalse);
+    expect(uiProvider.apps[_packageId]?.app.installedVersion, _newVersion);
+  });
 
-  test(
-    'UI isolate package-replaced broadcast preserves rebuilt-asset receipt '
-    'written by background isolate when OS versionName/versionCode are unchanged',
-    () async {
-      const String oldDigest = 'sha256:olddigest';
-      const String newDigest = 'sha256:newdigest';
-      final App staleUiApp = App(
-        id: _packageId,
-        url: _repoUrl,
-        author: 'Datokina',
-        name: 'NokoPrint',
-        installedVersion: '5.32.0',
-        latestVersion: '5.32.0',
-        apkUrls: const <MapEntry<String, String>>[
-          MapEntry(_newAssetName, _newAssetUrl),
-        ],
-        preferredApkIndex: 0,
-        additionalSettings: <String, dynamic>{
-          'versionDetection': 'standard',
-          treatNewAssetSameVersionAsUpdateKey: 'on',
-          observedPackageIdKey: _packageId,
-          observedVersionNameKey: '5.32.0',
-          observedVersionCodeKey: 53200,
-          sourceAssetMetadataKey: <String, dynamic>{
-            'sourceUrl': _repoUrl,
-            'overrideSource': null,
-            'version': '5.32.0',
-            'assetUrls': <String, String>{_newAssetName: _newAssetUrl},
-            'digests': <String, String>{_newAssetName: newDigest},
-          },
-          confirmedInstallReleaseKey: <String, dynamic>{
-            ...InstallReleaseSnapshot.fromApp(
-              const App(
-                id: _packageId,
-                url: _repoUrl,
-                author: 'Datokina',
-                name: 'NokoPrint',
-                installedVersion: '5.32.0',
-                latestVersion: '5.32.0',
-                apkUrls: <MapEntry<String, String>>[
-                  MapEntry(_newAssetName, _newAssetUrl),
-                ],
-                preferredApkIndex: 0,
-                additionalSettings: <String, dynamic>{
-                  'versionDetection': 'standard',
-                },
-              ),
-            ).toJson(),
-            'assetDigest': oldDigest,
-            'versionName': '5.32.0',
-            'versionCode': 53200,
-          },
+  test('UI isolate package-replaced broadcast preserves rebuilt-asset receipt '
+      'written by background isolate when OS versionName/versionCode are unchanged', () async {
+    const String oldDigest = 'sha256:olddigest';
+    const String newDigest = 'sha256:newdigest';
+    final App staleUiApp = App(
+      id: _packageId,
+      url: _repoUrl,
+      author: 'Datokina',
+      name: 'NokoPrint',
+      installedVersion: '5.32.0',
+      latestVersion: '5.32.0',
+      apkUrls: const <MapEntry<String, String>>[
+        MapEntry(_newAssetName, _newAssetUrl),
+      ],
+      preferredApkIndex: 0,
+      additionalSettings: <String, dynamic>{
+        'versionDetection': 'standard',
+        treatNewAssetSameVersionAsUpdateKey: 'on',
+        observedPackageIdKey: _packageId,
+        observedVersionNameKey: '5.32.0',
+        observedVersionCodeKey: 53200,
+        sourceAssetMetadataKey: <String, dynamic>{
+          'sourceUrl': _repoUrl,
+          'overrideSource': null,
+          'version': '5.32.0',
+          'assetUrls': <String, String>{_newAssetName: _newAssetUrl},
+          'digests': <String, String>{_newAssetName: newDigest},
         },
-      );
-      expect(appHasActionableUpdate(staleUiApp), isTrue);
-
-      final InstallReleaseSnapshot newReceipt = InstallReleaseSnapshot.fromApp(
-        staleUiApp,
-        isBackground: true,
-      );
-      final App bgConfirmedApp = staleUiApp.copyWith(
-        additionalSettings: <String, dynamic>{
-          ...staleUiApp.additionalSettings,
-          confirmedInstallReleaseKey: <String, dynamic>{
-            ...newReceipt.toJson(),
-            'versionName': '5.32.0',
-            'versionCode': 53200,
-          },
+        confirmedInstallReleaseKey: <String, dynamic>{
+          ...InstallReleaseSnapshot.fromApp(
+            const App(
+              id: _packageId,
+              url: _repoUrl,
+              author: 'Datokina',
+              name: 'NokoPrint',
+              installedVersion: '5.32.0',
+              latestVersion: '5.32.0',
+              apkUrls: <MapEntry<String, String>>[
+                MapEntry(_newAssetName, _newAssetUrl),
+              ],
+              preferredApkIndex: 0,
+              additionalSettings: <String, dynamic>{
+                'versionDetection': 'standard',
+              },
+            ),
+          ).toJson(),
+          'assetDigest': oldDigest,
+          'versionName': '5.32.0',
+          'versionCode': 53200,
         },
-      );
-      expect(appHasActionableUpdate(bgConfirmedApp), isFalse);
-      _writeAppJson(tempAppsDir, bgConfirmedApp);
+      },
+    );
+    expect(appHasActionableUpdate(staleUiApp), isTrue);
 
-      final AppsProvider uiProvider = await createUiProvider(staleUiApp);
-      addTearDown(uiProvider.dispose);
+    final InstallReleaseSnapshot newReceipt = InstallReleaseSnapshot.fromApp(
+      staleUiApp,
+      isBackground: true,
+    );
+    final App bgConfirmedApp = staleUiApp.copyWith(
+      additionalSettings: <String, dynamic>{
+        ...staleUiApp.additionalSettings,
+        confirmedInstallReleaseKey: <String, dynamic>{
+          ...newReceipt.toJson(),
+          'versionName': '5.32.0',
+          'versionCode': 53200,
+        },
+      },
+    );
+    expect(appHasActionableUpdate(bgConfirmedApp), isFalse);
+    _writeAppJson(tempAppsDir, bgConfirmedApp);
 
-      await uiProvider.recordThirdPartyInstallBroadcast(_packageId);
+    final AppsProvider uiProvider = await createUiProvider(staleUiApp);
+    addTearDown(uiProvider.dispose);
 
-      final App diskAfter = _readAppJson(tempAppsDir, _packageId);
-      expect(
-        InstallReleaseSnapshot.fromJson(
-          diskAfter.additionalSettings[confirmedInstallReleaseKey],
-        )?.assetDigest,
-        newDigest,
-      );
-      expect(appHasActionableUpdate(diskAfter), isFalse);
-      expect(
-        appHasActionableUpdate(uiProvider.apps[_packageId]!.app),
-        isFalse,
-      );
-    },
-  );
+    await uiProvider.recordThirdPartyInstallBroadcast(_packageId);
+
+    final App diskAfter = _readAppJson(tempAppsDir, _packageId);
+    expect(
+      InstallReleaseSnapshot.fromJson(
+        diskAfter.additionalSettings[confirmedInstallReleaseKey],
+      )?.assetDigest,
+      newDigest,
+    );
+    expect(appHasActionableUpdate(diskAfter), isFalse);
+    expect(appHasActionableUpdate(uiProvider.apps[_packageId]!.app), isFalse);
+  });
 }

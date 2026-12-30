@@ -1,7 +1,6 @@
 import 'dart:async' show Timer, unawaited;
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:ui' show FlutterView;
 
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:expressive_loading_indicator/expressive_loading_indicator.dart';
@@ -2359,11 +2358,8 @@ String preprocessChangeLogMarkdown({
       .replaceAll('\r\n', '\n')
       .replaceAll('\r', '\n');
 
-  String resolveUrl(String src) => resolveChangeLogImageSrc(
-    src: src,
-    appUrl: appUrl,
-    appSource: appSource,
-  );
+  String resolveUrl(String src) =>
+      resolveChangeLogImageSrc(src: src, appUrl: appUrl, appSource: appSource);
 
   String transformProse(String prose) {
     // Strip HTML layout wrapper tags and dedent lines that were inside an HTML
@@ -3343,6 +3339,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     setState(() {
       filter = shown;
       _searchExpanded = false;
+      _keyboardVisibleDuringSearch = false;
       _searchController.clear();
       _searchFocusNode.unfocus();
     });
@@ -3628,6 +3625,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     if (_searchExpanded) {
       setState(() {
         _searchExpanded = false;
+        _keyboardVisibleDuringSearch = false;
         _searchController.clear();
         _searchFocusNode.unfocus();
       });
@@ -3812,7 +3810,6 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
   /// Whether the search bar is currently expanded.
   bool _searchExpanded = false;
   bool _keyboardVisibleDuringSearch = false;
-  bool _dismissedKeyboardByTapOutside = false;
 
   /// The currently selected app's ID for split-pane layout.
   String? selectedAppId;
@@ -3946,12 +3943,16 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     });
     _searchFocusNode.addListener(() {
       if (_searchFocusNode.hasFocus) {
-        _dismissedKeyboardByTapOutside = false;
-      } else if (_searchController.text.isEmpty && _searchExpanded) {
+        if ((View.maybeOf(context)?.viewInsets.bottom ?? 0) > 0) {
+          _keyboardVisibleDuringSearch = true;
+        }
+      } else if (_searchController.text.trim().isEmpty && _searchExpanded) {
         setState(() {
           _searchExpanded = false;
           _keyboardVisibleDuringSearch = false;
-          _dismissedKeyboardByTapOutside = false;
+          if (_searchController.text.isNotEmpty) {
+            _searchController.clear();
+          }
         });
       }
     });
@@ -3962,22 +3963,22 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
   void didChangeMetrics() {
     super.didChangeMetrics();
     if (!mounted || !_searchExpanded) return;
-    final FlutterView? view =
-        WidgetsBinding.instance.platformDispatcher.implicitView;
-    final double bottomInset = view?.viewInsets.bottom ?? 0;
+    final double bottomInset = View.maybeOf(context)?.viewInsets.bottom ?? 0;
     if (bottomInset > 0) {
       _keyboardVisibleDuringSearch = true;
     } else if (_keyboardVisibleDuringSearch) {
       _keyboardVisibleDuringSearch = false;
-      // When the keyboard is dismissed via system back (not by tapping outside
-      // to browse results), close the search bar in the same single swipe.
-      if (!_dismissedKeyboardByTapOutside ||
-          _searchController.text.trim().isEmpty) {
+      // Drop focus when the soft keyboard closes so the field doesn't hold
+      // stale focus, while keeping non-empty search results visible.
+      if (_searchFocusNode.hasFocus) {
         _searchFocusNode.unfocus();
+      }
+      if (_searchExpanded && _searchController.text.trim().isEmpty) {
         setState(() {
           _searchExpanded = false;
-          _searchController.clear();
-          _dismissedKeyboardByTapOutside = false;
+          if (_searchController.text.isNotEmpty) {
+            _searchController.clear();
+          }
         });
       }
     }
@@ -4018,6 +4019,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
       controller: _searchController,
       focusNode: focusNode,
       hintText: tr('search'),
+      textInputAction: TextInputAction.search,
       // Any tap outside the field drops focus (the default on touch platforms
       // keeps it, so the field held focus and the keyboard kept popping back up
       // after tapping a result, header, or anywhere else). onTapOutside fires on
@@ -4025,7 +4027,11 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
       // covers list rows, folder headers, filter chips — every interaction.
       onTapOutside: (_) {
         if (focusNode.hasFocus) {
-          _dismissedKeyboardByTapOutside = true;
+          focusNode.unfocus();
+        }
+      },
+      onSubmitted: (_) {
+        if (focusNode.hasFocus) {
           focusNode.unfocus();
         }
       },
@@ -7147,6 +7153,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         } else if (_searchExpanded) {
           setState(() {
             _searchExpanded = false;
+            _keyboardVisibleDuringSearch = false;
             _searchController.clear();
             _searchFocusNode.unfocus();
           });
@@ -8000,6 +8007,11 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                                   _openSelectedInEditMode = false;
                                 }
                                 return MaterialPageRoute(
+                                  // Keep focus in the master pane (e.g. active
+                                  // inline search) when the detail pane swaps
+                                  // apps; otherwise the new route's FocusScope
+                                  // steals focus and hides the soft keyboard.
+                                  requestFocus: false,
                                   builder: (context) => AppPage(
                                     appId: effectiveSelectedAppId!,
                                     isEmbedded: true,

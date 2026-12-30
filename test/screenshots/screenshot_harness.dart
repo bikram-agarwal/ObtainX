@@ -6,6 +6,7 @@
 //   --dart-define=SCREENSHOT_FORM_FACTOR=all|phone|tablet
 //   --dart-define=SCREENSHOT_SHOTS=01_apps,...   (optional subset)
 //   --dart-define=SCREENSHOT_OUT_DIR=<dir>       (PNG output; converted by script)
+//   --dart-define=SCREENSHOT_LIQUID_GLASS=true|false (optional override)
 
 import 'dart:async';
 import 'dart:convert';
@@ -77,6 +78,10 @@ const String requestedOutDir = String.fromEnvironment(
 );
 const String requestedIconsDir = String.fromEnvironment(
   'SCREENSHOT_ICONS_DIR',
+  defaultValue: '',
+);
+const String requestedLiquidGlass = String.fromEnvironment(
+  'SCREENSHOT_LIQUID_GLASS',
   defaultValue: '',
 );
 
@@ -1540,6 +1545,12 @@ class ScreenshotHarness {
       )!,
       ...demoViewPrefs(),
       ...scene.prefs,
+      if (requestedLiquidGlass.toLowerCase() == 'true' ||
+          requestedLiquidGlass.toLowerCase() == 'on')
+        'liquidGlassEnabled': true
+      else if (requestedLiquidGlass.toLowerCase() == 'false' ||
+          requestedLiquidGlass.toLowerCase() == 'off')
+        'liquidGlassEnabled': false,
     });
 
     final SettingsProvider settings = SettingsProvider()

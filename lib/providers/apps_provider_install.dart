@@ -709,9 +709,7 @@ extension AppsProviderInstall on AppsProvider {
       }
       App app = App.fromJson(json);
       if (listingKey != app.listingKey) {
-        app = app.copyWith(
-          listingId: listingKey == app.id ? null : listingKey,
-        );
+        app = app.copyWith(listingId: listingKey == app.id ? null : listingKey);
       }
       return app;
     } catch (_) {
