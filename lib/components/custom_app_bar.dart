@@ -11,6 +11,7 @@ class CustomAppBar extends StatefulWidget {
   const CustomAppBar({
     super.key,
     required this.title,
+    this.titleSuffix,
     this.leading,
     this.actions,
     this.bottom,
@@ -28,6 +29,10 @@ class CustomAppBar extends StatefulWidget {
   });
 
   final String title;
+
+  /// Optional non-ellipsizing widget rendered beside [title] in compact mode
+  /// (e.g. a compact app-count chip).
+  final Widget? titleSuffix;
 
   /// Toolbar leading widget (e.g. back). When null, no leading slot is shown.
   final Widget? leading;
@@ -92,11 +97,23 @@ class _CustomAppBarState extends State<CustomAppBar> {
   static const double _titleTapInset = 8;
 
   Widget _compactTitle(BuildContext context) {
-    final Widget text = Text(
+    final Widget? suffix = widget.titleSuffix;
+    final Widget titleText = Text(
       widget.title,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
+    final Widget text = suffix == null
+        ? titleText
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Flexible(child: titleText),
+              const SizedBox(width: 8),
+              suffix,
+            ],
+          );
     final VoidCallback? onTitleTap = widget.onTitleTap;
     if (onTitleTap == null) return text;
     final bool rtl = Directionality.of(context) == TextDirection.rtl;

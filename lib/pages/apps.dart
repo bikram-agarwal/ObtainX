@@ -3995,6 +3995,33 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  Widget _buildAppCountChip({
+    required ColorScheme colorScheme,
+    required String label,
+    Color? backgroundColor,
+    Color? foregroundColor,
+  }) {
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: backgroundColor ?? colorScheme.secondaryContainer,
+        shape: const StadiumBorder(),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        child: Text(
+          label,
+          maxLines: 1,
+          textDirection: TextDirection.ltr,
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+            color: foregroundColor ?? colorScheme.onSecondaryContainer,
+            fontWeight: FontWeight.w600,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Builds the compact search bar that lives inline with the "Apps" title.
   ///
   /// The search bar filters by app name. Its right-hand chip opens the full
@@ -4005,6 +4032,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     required AppsFilter neutralFilter,
     required SettingsProvider settingsProvider,
     required FocusNode focusNode,
+    Widget? countChip,
   }) {
     final bool anyFilterActive = !filter.isIdenticalTo(
       neutralFilter,
@@ -4036,6 +4064,11 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         }
       },
       trailing: [
+        if (countChip != null)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 6),
+            child: countChip,
+          ),
         ActionChip(
           onPressed: showFilterSheet,
           backgroundColor: anyFilterActive
@@ -7094,10 +7127,22 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          '$label (${group.apps.length})',
-                          style: theme.textTheme.titleSmall,
-                          overflow: TextOverflow.ellipsis,
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                label,
+                                style: theme.textTheme.titleSmall,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _buildAppCountChip(
+                              colorScheme: theme.colorScheme,
+                              label: '${group.apps.length}',
+                            ),
+                          ],
                         ),
                       ),
                       Icon(
@@ -7165,6 +7210,23 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         }
       },
       child: () {
+        final int appCountTotal = widget.onDemandOnlyList
+            ? onDemandOnlyAppCount
+            : widget.folderId != null
+            ? (folderAppCounts[widget.folderId] ?? 0)
+            : appsProvider.apps.length;
+        final int appCountShown = listedApps.length;
+        final String? appCountLabel = appCountTotal == 0
+            ? null
+            : appCountShown == appCountTotal
+            ? '$appCountTotal'
+            : '$appCountShown/$appCountTotal';
+        final Widget? appCountChip = appCountLabel == null
+            ? null
+            : _buildAppCountChip(
+                colorScheme: Theme.of(context).colorScheme,
+                label: appCountLabel,
+              );
         final Widget listScaffold = Scaffold(
           // Don't let the keyboard resize the body. A resize repaints the scene
           // on every frame of the keyboard's slide animation, which forces the
@@ -7235,6 +7297,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                               title: widget.onDemandOnlyList
                                   ? tr('onDemandOnlyAppsTitle')
                                   : currentFolderName ?? tr('appsString'),
+                              titleSuffix: appCountChip,
                               // Not on TV: its app bar has Refresh, and a
                               // title button would be one more D-pad stop (D23).
                               onTitleTap: settingsProvider.isTV
@@ -7315,6 +7378,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                                 neutralFilter: neutralFilter,
                                 settingsProvider: settingsProvider,
                                 focusNode: _searchFocusNode,
+                                countChip: appCountChip,
                               ),
                               bottom: filterChipsBar,
                             ),
@@ -7433,10 +7497,38 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                                                       Icons.folder_outlined,
                                                     );
                                                   }(),
-                                                  label: Text(
-                                                    '${folder.name} '
-                                                    '(${folderAppCounts[folder.id] ?? 0})',
-                                                    textAlign: TextAlign.center,
+                                                  label: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Flexible(
+                                                        child: Text(
+                                                          folder.name,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      _buildAppCountChip(
+                                                        colorScheme: Theme.of(
+                                                          context,
+                                                        ).colorScheme,
+                                                        label:
+                                                            '${folderAppCounts[folder.id] ?? 0}',
+                                                        backgroundColor:
+                                                            Theme.of(context)
+                                                                .colorScheme
+                                                                .onPrimary
+                                                                .withValues(
+                                                                  alpha: 0.18,
+                                                                ),
+                                                        foregroundColor:
+                                                            Theme.of(context)
+                                                                .colorScheme
+                                                                .onPrimary,
+                                                      ),
+                                                    ],
                                                   ),
                                                 ),
                                               ),
@@ -7460,10 +7552,36 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                                               icon: const Icon(
                                                 Icons.folder_special_outlined,
                                               ),
-                                              label: Text(
-                                                '${tr('onDemandOnly')} '
-                                                '($onDemandOnlyAppCount)',
-                                                textAlign: TextAlign.center,
+                                              label: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      tr('onDemandOnly'),
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  _buildAppCountChip(
+                                                    colorScheme: Theme.of(
+                                                      context,
+                                                    ).colorScheme,
+                                                    label:
+                                                        '$onDemandOnlyAppCount',
+                                                    backgroundColor:
+                                                        Theme.of(context)
+                                                            .colorScheme
+                                                            .onPrimary
+                                                            .withValues(
+                                                              alpha: 0.18,
+                                                            ),
+                                                    foregroundColor: Theme.of(
+                                                      context,
+                                                    ).colorScheme.onPrimary,
+                                                  ),
+                                                ],
                                               ),
                                             ),
                                           // Update health (D8), after the
@@ -7487,10 +7605,37 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                                               icon: const Icon(
                                                 Icons.warning_amber_rounded,
                                               ),
-                                              label: Text(
-                                                '${tr('updateHealth')} '
-                                                '($updateHealthFlaggedCount)',
-                                                textAlign: TextAlign.center,
+                                              label: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      tr('updateHealth'),
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  _buildAppCountChip(
+                                                    colorScheme: Theme.of(
+                                                      context,
+                                                    ).colorScheme,
+                                                    label:
+                                                        '$updateHealthFlaggedCount',
+                                                    backgroundColor:
+                                                        Theme.of(context)
+                                                            .colorScheme
+                                                            .onSecondaryContainer
+                                                            .withValues(
+                                                              alpha: 0.14,
+                                                            ),
+                                                    foregroundColor:
+                                                        Theme.of(context)
+                                                            .colorScheme
+                                                            .onSecondaryContainer,
+                                                  ),
+                                                ],
                                               ),
                                             ),
                                           ],
