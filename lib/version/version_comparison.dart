@@ -23,6 +23,13 @@ final releaseVersionPattern = RegExp(
   r'(?<![a-z0-9.])v?\d+(?:\.\d+)+[a-z0-9.+_-]*(?:[ \t]+(?:dev|snapshot|nightly|alpha|beta|preview|pre|rc)(?:[.-][a-z0-9-]+(?:\.[a-z0-9-]+)*|\d+(?:\.[a-z0-9-]+)*)?\b)?(?:\s*\([^)]*\))?',
   caseSensitive: false,
 );
+final _hyphenatedDateCore = RegExp(
+  r'^((?:199\d|20\d\d|2100))-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?=$|[.\-_+\s()])',
+);
+final _hyphenatedDateReleasePattern = RegExp(
+  r'(?<![a-z0-9.])v?(?:199\d|20\d\d|2100)-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?=$|[.\-_+\s()])(?:[a-z0-9.+_-]*(?:[ \t]+(?:dev|snapshot|nightly|alpha|beta|preview|pre|rc)(?:[.-][a-z0-9-]+(?:\.[a-z0-9-]+)*|\d+(?:\.[a-z0-9-]+)*)?\b)?(?:\s*\([^)]*\))?)',
+  caseSensitive: false,
+);
 final _hashToken = RegExp(r'(?<![a-z0-9])[a-f0-9]{6,}(?![a-z0-9])');
 final _prerelease = RegExp(
   r'^[.-]?(dev|snapshot|nightly|alpha|beta|preview|pre|rc)(?:\.([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*|\d+(?:\.[a-z0-9-]+)*)|-?(\d+(?:\.[a-z0-9-]+)*))?$',
@@ -49,6 +56,12 @@ String normalizeVersionLabel(String value) {
   final normalized = value.trim().toLowerCase();
   if (RegExp(r'^v\d').hasMatch(normalized)) return normalized.substring(1);
   return normalized;
+}
+
+bool _buildHashesMatch(String first, String second) {
+  return first == second ||
+      first.startsWith(second) ||
+      second.startsWith(first);
 }
 
 VersionDecision _ordered(int comparison, String reason) {
@@ -146,11 +159,17 @@ String? releaseBuildHash(String version, {String? assetName}) {
   if (assetName == null || parsed?.scheme != 'release') return null;
   final filename = assetName.toLowerCase();
   if (!RegExp(r'\.(apk|apks|apkm|xapk)$').hasMatch(filename)) return null;
-  if (RegExp(r'(?<![a-z0-9.])v?\d+(?:\.\d+)+').allMatches(filename).length !=
-      1) {
+  final dottedCount = RegExp(r'(?<![a-z0-9.])v?\d+(?:\.\d+)+')
+      .allMatches(filename)
+      .length;
+  final List<RegExpMatch> candidates;
+  if (dottedCount == 1) {
+    candidates = releaseVersionPattern.allMatches(filename).toList();
+  } else if (dottedCount == 0) {
+    candidates = _hyphenatedDateReleasePattern.allMatches(filename).toList();
+  } else {
     return null;
   }
-  final candidates = releaseVersionPattern.allMatches(filename).toList();
   if (candidates.length != 1) return null;
   var candidate = candidates.single
       .group(0)!
@@ -197,6 +216,7 @@ bool releaseVariantsDiffer(String installed, String latest) {
 
 _ParsedRelease? _parseRelease(String input) {
   var text = normalizeVersionLabel(input);
+  if (_releaseDate(text) != null) return null;
   final deviceRelease = _googleDeviceRelease.firstMatch(text);
   if (deviceRelease != null) {
     return _ParsedRelease(
@@ -244,11 +264,27 @@ _ParsedRelease? _parseRelease(String input) {
     );
   }
   // A title's digits are not version segments. Extract only one unambiguous
-  // dotted version, preserving its suffix; multiple candidates require a rule.
+  // dotted version (or hyphenated calendar date when no dotted version exists),
+  // preserving its suffix; multiple candidates require a rule.
   if (!RegExp(r'^\d+(?:[.\-+ (]|$)').hasMatch(text)) {
-    final candidates = releaseVersionPattern.allMatches(text).toList();
-    if (candidates.length != 1) return null;
-    text = normalizeVersionLabel(candidates.single.group(0)!);
+    final dottedCandidates = releaseVersionPattern.allMatches(text).toList();
+    if (dottedCandidates.length == 1) {
+      text = normalizeVersionLabel(dottedCandidates.single.group(0)!);
+    } else if (dottedCandidates.isEmpty) {
+      final dateCandidates = _hyphenatedDateReleasePattern
+          .allMatches(text)
+          .toList();
+      if (dateCandidates.length != 1) return null;
+      text = normalizeVersionLabel(dateCandidates.single.group(0)!);
+    } else {
+      return null;
+    }
+  }
+  final hyphenatedDate = _hyphenatedDateCore.firstMatch(text);
+  if (hyphenatedDate != null) {
+    text =
+        '${hyphenatedDate.group(1)}.${hyphenatedDate.group(2)}.${hyphenatedDate.group(3)}'
+        '${text.substring(hyphenatedDate.end)}';
   }
   final metadata = text.indexOf('+');
   if (metadata >= 0) {
@@ -310,7 +346,10 @@ _ParsedRelease? _parseRelease(String input) {
     );
   }
   if (!_descriptiveSuffix.hasMatch(suffix) ||
-      RegExp(r'(?:^|\s)v?\d+(?:\.\d+)+').hasMatch(suffix)) {
+      RegExp(r'(?:^|\s)v?\d+(?:\.\d+)+').hasMatch(suffix) ||
+      RegExp(
+        r'(?:^|\s)v?(?:199\d|20\d\d|2100)-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?=$|[.\-_+\s()])',
+      ).hasMatch(suffix)) {
     return null;
   }
   // Recognized prerelease markers remain meaningful even when accompanied by
@@ -415,12 +454,20 @@ bool versionsHaveConsistentOrder(Iterable<String> labels) {
         (previous.$2 != build.$2 ||
             (previous.$1 != null &&
                 build.$1 != null &&
-                previous.$1 != build.$1))) {
+                !_buildHashesMatch(previous.$1!, build.$1!)))) {
       return false;
     }
-    // Keep the known hash when a coarse label appears later. Otherwise it
-    // could conceal a second, conflicting hash in the same release group.
-    builds[group] = (previous?.$1 ?? build.$1, build.$2);
+    // Keep the more specific (longer) hash when a coarse label or shorter
+    // prefix appears later. Otherwise it could conceal a second, conflicting
+    // hash in the same release group.
+    final String? retainedHash = switch ((previous?.$1, build.$1)) {
+      (final String firstHash, final String secondHash) =>
+        firstHash.length >= secondHash.length ? firstHash : secondHash,
+      (final String firstHash, null) => firstHash,
+      (null, final String secondHash) => secondHash,
+      (null, null) => null,
+    };
+    builds[group] = (retainedHash, build.$2);
   }
   return true;
 }
@@ -471,6 +518,9 @@ VersionDecision compareVersionStrings(
       RegExp(r'^[a-f0-9]{7,40}$').hasMatch(second) &&
       RegExp(r'[a-f]').hasMatch(first) &&
       RegExp(r'[a-f]').hasMatch(second)) {
+    if (_buildHashesMatch(first, second)) {
+      return const VersionDecision(VersionRelation.same, 'sameBuildHash');
+    }
     return const VersionDecision(
       VersionRelation.unknown,
       'differentBuildHashes',
@@ -538,7 +588,7 @@ VersionDecision compareVersionStrings(
   final secondHash = secondRelease.hash ?? latestBuildHash;
   if (firstRelease.hash != null &&
       secondHash != null &&
-      firstRelease.hash != secondHash) {
+      !_buildHashesMatch(firstRelease.hash!, secondHash)) {
     return const VersionDecision(
       VersionRelation.unknown,
       'differentBuildHashes',

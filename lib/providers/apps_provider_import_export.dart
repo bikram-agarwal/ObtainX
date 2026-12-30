@@ -967,6 +967,7 @@ const Set<String> obtainXOnlySettingKeys = {
   'showCategoriesBadge',
   'showAuthorBadge',
   'showVersionBadge',
+  'appsListLayout',
   'saveDownloadedApkCopies',
   'apkSaveDir',
   'iconsDir',

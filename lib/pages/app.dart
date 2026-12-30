@@ -3742,7 +3742,7 @@ class _AppPageState extends State<AppPage> with WidgetsBindingObserver {
         icon: Icons.warning_amber_rounded,
         size: 18,
         padding: EdgeInsets.zero,
-        color: Theme.of(ctx).colorScheme.error,
+        color: updateHealthWarningColor(Theme.of(ctx).brightness),
       );
     }
 

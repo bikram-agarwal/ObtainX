@@ -78,6 +78,29 @@ void main() {
     ('12.10.1-27-dec46b0', '12.10.1', VersionRelation.unknown),
     ('12.10.1-dec46b0', '12.10.1-ced5040c', VersionRelation.unknown),
     ('12.10.1 (DEC46B0)', '12.10.1-dec46b0', VersionRelation.same),
+    ('12.10.1-dec46b0342b', '12.10.1-dec46b0', VersionRelation.same),
+    (
+      '2026.12.30-2c38fc8b342b',
+      'nightly-2026-12-30-2c38fc8b',
+      VersionRelation.same,
+    ),
+    (
+      '2026.12.29-9ab8db823611',
+      'nightly-2026-12-30-2c38fc8b',
+      VersionRelation.older,
+    ),
+    (
+      '2026.12.30-2c38fc8b342b',
+      'nightly-2026-12-29-9ab8db82',
+      VersionRelation.newer,
+    ),
+    (
+      '2026.12.28-0dc398fa5e3c',
+      'nightly-2026-12-28-6fcd9ec2',
+      VersionRelation.unknown,
+    ),
+    ('2c38fc8b342b', '2c38fc8b', VersionRelation.same),
+    ('2c38fc8b342b', '9ab8db82', VersionRelation.unknown),
   ]) {
     test('hash completeness: $installed / $latest', () {
       final decision = compareVersionStrings(installed, latest);
@@ -242,4 +265,95 @@ void main() {
       }
     },
   );
+
+  test('prefix-matching hashes resolve without compare API and reject collisions in sorting', () async {
+    final source = _GitHub();
+    const upToDateApp = App(
+      id: 'dev.example.duckdetector',
+      url: 'https://github.com/example/app',
+      author: 'Example',
+      name: 'Duck Detector',
+      installedVersion: '2026.12.30-2c38fc8b342b',
+      latestVersion: 'nightly-2026-12-30-2c38fc8b',
+      apkUrls: [
+        MapEntry(
+          'Duck.Detector-nightly-2026-12-30-2c38fc8b.apk',
+          'https://example.com/duck.apk',
+        ),
+      ],
+      preferredApkIndex: 0,
+      additionalSettings: {'versionDetection': 'auto'},
+    );
+    final resolvedUpToDate = await source.resolveVersionComparison(upToDateApp);
+    expect(versionDecisionForApp(resolvedUpToDate).reason, 'sameBuildHash');
+    expect(appHasActionableUpdate(resolvedUpToDate), isFalse);
+    expect(versionOrderUncertainUpdate(resolvedUpToDate), isFalse);
+    expect(appIsUpToDateForFiltering(resolvedUpToDate), isTrue);
+    expect(source.requests, isEmpty);
+
+    final newerDayApp = upToDateApp.copyWith(
+      installedVersion: '2026.12.29-9ab8db823611',
+    );
+    final resolvedNewerDay = await source.resolveVersionComparison(newerDayApp);
+    expect(versionDecisionForApp(resolvedNewerDay).reason, 'numericRelease');
+    expect(appHasActionableUpdate(resolvedNewerDay), isTrue);
+    expect(versionOrderUncertainUpdate(resolvedNewerDay), isFalse);
+    expect(source.requests, isEmpty);
+
+    final sameDayDifferentCommit = upToDateApp.copyWith(
+      installedVersion: '2026.12.28-dec46b000000',
+      latestVersion: 'nightly-2026-12-28-6fcd9ec2',
+    );
+    expect(
+      versionDecisionForApp(sameDayDifferentCommit).reason,
+      'differentBuildHashes',
+    );
+    final resolvedSameDay = await source.resolveVersionComparison(
+      sameDayDifferentCommit,
+    );
+    expect(
+      source.requests.single,
+      endsWith('/compare/dec46b000000...6fcd9ec2?per_page=1&page=2'),
+    );
+    expect(
+      versionDecisionForApp(resolvedSameDay).reason,
+      'sourceCommitAncestry',
+    );
+    expect(appHasActionableUpdate(resolvedSameDay), isTrue);
+
+    expect(
+      releaseBuildHash(
+        'nightly-2026-12-30',
+        assetName: 'Duck.Detector-nightly-2026-12-30-2c38fc8b.apk',
+      ),
+      '2c38fc8b',
+    );
+    expect(
+      versionsHaveConsistentOrder([
+        'nightly-2026-12-30-2c38fc8b',
+        '2026.12.30-2c38fc8b342b',
+        'nightly-2026-12-29-9ab8db82',
+      ]),
+      isTrue,
+    );
+    for (final colliding in [
+      [
+        'nightly-2026-12-30-2c38fc8b',
+        '2026.12.30-2c38fc8b342b',
+        '2026.12.30-2c38fc8b9999',
+      ],
+      [
+        '2026.12.30-2c38fc8b342b',
+        'nightly-2026-12-30-2c38fc8b',
+        '2026.12.30-2c38fc8b9999',
+      ],
+      [
+        '2026.12.30-2c38fc8b9999',
+        'nightly-2026-12-30-2c38fc8b',
+        '2026.12.30-2c38fc8b342b',
+      ],
+    ]) {
+      expect(versionsHaveConsistentOrder(colliding), isFalse);
+    }
+  });
 }

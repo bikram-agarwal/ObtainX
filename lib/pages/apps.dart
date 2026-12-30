@@ -382,11 +382,15 @@ class _AnimatedAppsGroupBody extends StatefulWidget {
     required this.expanded,
     required this.itemCount,
     required this.itemBuilder,
+    this.gridDelegate,
+    this.gridPadding,
   });
 
   final bool expanded;
   final int itemCount;
   final _AnimatedAppsGroupItemBuilder itemBuilder;
+  final SliverGridDelegate? gridDelegate;
+  final EdgeInsetsGeometry? gridPadding;
 
   @override
   State<_AnimatedAppsGroupBody> createState() => _AnimatedAppsGroupBodyState();
@@ -440,15 +444,20 @@ class _AnimatedAppsGroupBodyState extends State<_AnimatedAppsGroupBody>
 
   @override
   Widget build(BuildContext context) {
-    return _SliverCollapseReveal(
-      factor: _factor,
-      sliver: SliverList(
-        delegate: SliverChildBuilderDelegate(
-          widget.itemBuilder,
-          childCount: widget.itemCount,
-        ),
-      ),
+    final SliverChildBuilderDelegate delegate = SliverChildBuilderDelegate(
+      widget.itemBuilder,
+      childCount: widget.itemCount,
     );
+    Widget childSliver = widget.gridDelegate != null
+        ? SliverGrid(gridDelegate: widget.gridDelegate!, delegate: delegate)
+        : SliverList(delegate: delegate);
+    if (widget.gridPadding != null) {
+      childSliver = SliverPadding(
+        padding: widget.gridPadding!,
+        sliver: childSliver,
+      );
+    }
+    return _SliverCollapseReveal(factor: _factor, sliver: childSliver);
   }
 }
 
@@ -708,6 +717,7 @@ int _appsPageSettingsRebuildToken(SettingsProvider s, String? viewSettingsId) {
     s.showCategoriesBadge,
     s.showAuthorBadge,
     s.showVersionBadge,
+    s.appsListLayout,
     s.highlightTouchTargets,
     s.progressiveBlurEnabled,
     s.reduceVisualEffects,
@@ -742,6 +752,7 @@ int _appsPageSettingsRebuildToken(SettingsProvider s, String? viewSettingsId) {
             s.folderShowCategoriesBadge(viewSettingsId),
             s.folderShowAuthorBadge(viewSettingsId),
             s.folderShowVersionBadge(viewSettingsId),
+            s.folderLayout(viewSettingsId).index,
           ),
   ]);
 }
@@ -809,26 +820,32 @@ class _RefreshProgressBarState extends State<_RefreshProgressBar> {
 /// An isolated icon widget that subscribes only to its own app's icon bytes.
 /// When an icon finishes loading, only this widget rebuilds — not [AppsPage].
 class _AppIconWidget extends StatelessWidget {
-  const _AppIconWidget({required this.appId});
+  const _AppIconWidget({
+    required this.appId,
+    this.size = 40,
+    this.borderRadius = 10,
+  });
 
   final String appId;
+  final double size;
+  final double borderRadius;
 
   @override
   Widget build(BuildContext context) {
     final (Uint8List? icon, bool notInstalled) = context
-        .select<AppsProvider, (Uint8List?, bool)>((p) {
-          final a = p.apps[appId];
-          return (a?.icon, a?.installedInfo == null);
+        .select<AppsProvider, (Uint8List?, bool)>((provider) {
+          final AppInMemory? listing = provider.apps[appId];
+          return (listing?.icon, listing?.installedInfo == null);
         });
     if (icon != null) {
       final double devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
-      final int iconCachePx = (40 * devicePixelRatio).round();
+      final int iconCachePx = (size * devicePixelRatio).round();
       return ClipRRect(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(borderRadius),
         child: Image.memory(
           icon,
-          width: 40,
-          height: 40,
+          width: size,
+          height: size,
           fit: BoxFit.cover,
           gaplessPlayback: true,
           cacheWidth: iconCachePx,
@@ -839,17 +856,18 @@ class _AppIconWidget extends StatelessWidget {
       );
     }
     // Placeholder shown while the icon is still loading.
+    final double placeholderSize = size * 0.7;
     return SizedBox(
-      width: 40,
-      height: 40,
+      width: size,
+      height: size,
       child: Center(
         child: Transform(
           alignment: Alignment.center,
           transform: Matrix4.rotationZ(0.31),
           child: Image(
             image: const AssetImage('assets/graphics/icon_small.png'),
-            width: 28,
-            height: 28,
+            width: placeholderSize,
+            height: placeholderSize,
             fit: BoxFit.contain,
             color: Theme.of(context).brightness == Brightness.dark
                 ? Colors.white.withValues(alpha: 0.4)
@@ -1480,7 +1498,7 @@ class _AppListItem extends StatelessWidget {
                             child: Icon(
                               Icons.warning_amber_rounded,
                               size: 16,
-                              color: colorScheme.error,
+                              color: updateHealthWarningColor(theme.brightness),
                             ),
                           ),
                         ),
@@ -1553,6 +1571,438 @@ class _AppListItem extends StatelessWidget {
       );
     }
     return RepaintBoundary(child: focusableTile);
+  }
+}
+
+/// Visual status ring priority for a compact Grid View app tile.
+enum AppGridIconStatus {
+  none,
+  downloading,
+  needsAttention,
+  updateAvailable,
+  uncertainUpdate,
+  updateHealth,
+}
+
+/// Resolves which status indicator a Grid View app tile displays on its icon
+/// ring so competing cues follow one predictable priority order.
+AppGridIconStatus resolveAppGridIconStatus({
+  required bool isDownloading,
+  required bool needsAttention,
+  required bool hasUpdate,
+  required bool hasUncertainUpdate,
+  required bool skipActive,
+  required bool hasUpdateHealthIssue,
+}) {
+  if (isDownloading) return AppGridIconStatus.downloading;
+  if (needsAttention) return AppGridIconStatus.needsAttention;
+  if (!skipActive && hasUpdate) return AppGridIconStatus.updateAvailable;
+  if (!skipActive && hasUncertainUpdate) {
+    return AppGridIconStatus.uncertainUpdate;
+  }
+  if (hasUpdateHealthIssue) return AppGridIconStatus.updateHealth;
+  return AppGridIconStatus.none;
+}
+
+const double _kGridIconSize = 52.0;
+const double _kGridIconRadius = 14.0;
+const double _kGridIconFrameSize = 56.0;
+const double _kGridTileRadius = 16.0;
+const double _kGridCrossAxisSpacing = 8.0;
+const double _kGridMainAxisSpacing = 8.0;
+
+double _gridMaxCrossAxisExtentForContext(BuildContext context) {
+  final double textScale = MediaQuery.textScalerOf(context)
+      .scale(1.0)
+      .clamp(1.0, 1.4);
+  return math.max(96.0, 88.0 * textScale);
+}
+
+double _gridMainAxisExtentForContext(BuildContext context) {
+  final double scaledLabelFontSize = MediaQuery.textScalerOf(context)
+      .scale(12.0);
+  final double twoLineLabelHeight = (scaledLabelFontSize * 1.25 * 2)
+      .ceilToDouble();
+  // Frame (56) + gap (6) + vertical tile padding (16) + 2-line label + breathing room (4).
+  return _kGridIconFrameSize + 6.0 + 16.0 + twoLineLabelHeight + 4.0;
+}
+
+SliverGridDelegateWithMaxCrossAxisExtent _appsGridDelegate(
+  BuildContext context,
+) {
+  return SliverGridDelegateWithMaxCrossAxisExtent(
+    maxCrossAxisExtent: _gridMaxCrossAxisExtentForContext(context),
+    mainAxisExtent: _gridMainAxisExtentForContext(context),
+    crossAxisSpacing: _kGridCrossAxisSpacing,
+    mainAxisSpacing: _kGridMainAxisSpacing,
+  );
+}
+
+/// Compact app-drawer style tile for Grid View: icon + 2-line app name, with a
+/// subtle bottom-right status badge at rest and an animated wavy progress ring
+/// while downloading or installing.
+class _AppGridItem extends StatelessWidget {
+  const _AppGridItem({
+    super.key,
+    required this.appId,
+    required this.isSelected,
+    required this.iconWidget,
+    required this.onTap,
+    required this.onLongPress,
+    required this.cutoutSurfaceColor,
+    this.isSplitPaneActive = false,
+    this.autofocus = false,
+  });
+
+  final String appId;
+  final bool isSelected;
+  final Widget iconWidget;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+  final Color cutoutSurfaceColor;
+  final bool isSplitPaneActive;
+  final bool autofocus;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppInMemory? listing = context.select<AppsProvider, AppInMemory?>(
+      (provider) => provider.apps[appId],
+    );
+    if (listing == null) return const SizedBox.shrink();
+
+    final double? downloadProgress = context.select<AppsProvider, double?>(
+      (provider) => provider.apps[appId]?.downloadProgress,
+    );
+
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colorScheme = theme.colorScheme;
+    final SettingsProvider settingsProvider = context.read<SettingsProvider>();
+
+    final bool isInstalled = listing.app.installedVersion != null;
+    final bool skipActive = isSkipActiveForCurrentLatest(listing.app);
+    final bool hasUpdate = isInstalled && appHasActionableUpdate(listing.app);
+    final bool hasUncertainUpdate =
+        isInstalled && versionOrderUncertainUpdate(listing.app);
+    final bool needsAttention = appNeedsAttention(listing.app);
+    final List<String> updateHealthReasonLabels =
+        settingsProvider.showUpdateHealthIndicator
+        ? updateHealthReasonLabelsFor(listing.app, settingsProvider)
+        : const <String>[];
+
+    final AppGridIconStatus status = resolveAppGridIconStatus(
+      isDownloading: downloadProgress != null,
+      needsAttention: needsAttention,
+      hasUpdate: hasUpdate,
+      hasUncertainUpdate: hasUncertainUpdate,
+      skipActive: skipActive,
+      hasUpdateHealthIssue: updateHealthReasonLabels.isNotEmpty,
+    );
+
+    // Distinct semantic amber for advisory update-health issues so it never
+    // blends into blocking red (Needs attention) or Material You primary rings.
+    final bool isDark = theme.brightness == Brightness.dark;
+    final Color updateHealthColor = updateHealthWarningColor(theme.brightness);
+    final Color updateHealthForeground = updateHealthWarningForegroundColor(
+      theme.brightness,
+    );
+
+    final (
+      IconData? badgeIcon,
+      Color? badgeBg,
+      Color? badgeFg,
+      String? statusSemanticLabel,
+    ) = switch (status) {
+      AppGridIconStatus.needsAttention => (
+        Icons.priority_high_rounded,
+        colorScheme.error,
+        colorScheme.onError,
+        tr('needsAttention'),
+      ),
+      AppGridIconStatus.updateAvailable => (
+        Icons.arrow_downward_rounded,
+        colorScheme.primary,
+        colorScheme.onPrimary,
+        tr('updateAvailable'),
+      ),
+      AppGridIconStatus.uncertainUpdate => (
+        Icons.question_mark_rounded,
+        colorScheme.secondary,
+        colorScheme.onSecondary,
+        tr('versionOrderUnclear'),
+      ),
+      AppGridIconStatus.updateHealth => (
+        Icons.warning_amber_rounded,
+        updateHealthColor,
+        updateHealthForeground,
+        updateHealthReasonLabels.join(', '),
+      ),
+      AppGridIconStatus.downloading ||
+      AppGridIconStatus.none => (null, null, null, null),
+    };
+
+    final bool pinned = listing.app.pinned;
+    final bool showBlackThemeOutline = colorScheme.usesPureBlackBackgrounds;
+
+    Color tileBackgroundColor = Colors.transparent;
+    if (isSelected) {
+      tileBackgroundColor = Color.alphaBlend(
+        colorScheme.primary.withValues(alpha: isDark ? 0.16 : 0.12),
+        cutoutSurfaceColor,
+      );
+    } else if (isSplitPaneActive) {
+      tileBackgroundColor = Color.alphaBlend(
+        colorScheme.primary.withValues(alpha: 0.18),
+        cutoutSurfaceColor,
+      );
+    } else if (pinned && !showBlackThemeOutline) {
+      tileBackgroundColor = Color.alphaBlend(
+        colorScheme.primary.withValues(alpha: isDark ? 0.12 : 0.08),
+        cutoutSurfaceColor,
+      );
+    }
+
+    final Color effectiveBadgeCutout = tileBackgroundColor == Colors.transparent
+        ? cutoutSurfaceColor
+        : tileBackgroundColor;
+
+    Widget buildDownloadingIconOverlay() {
+      final double activeProgress = downloadProgress ?? 0;
+      final bool isScanning = activeProgress == -2;
+      final bool isAwaitingThirdPartyInstall = activeProgress == -4;
+      final bool isInstalling =
+          isAwaitingThirdPartyInstall || activeProgress == -1;
+      final bool isBusy = isScanning || isInstalling;
+      final double? progressValue = isBusy
+          ? null
+          : (activeProgress / 100).clamp(0.0, 1.0);
+      final String progressLabel = isScanning
+          ? tr('scanningWithVirusTotal')
+          : isInstalling
+          ? tr('installing')
+          : tr('percentProgress', args: [activeProgress.toInt().toString()]);
+
+      return Semantics(
+        label: progressLabel,
+        child: SizedBox.square(
+          dimension: _kGridIconFrameSize,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Opacity(opacity: 0.42, child: iconWidget),
+              SizedBox.square(
+                dimension: _kGridIconFrameSize - 2,
+                child: CircularRipplingWavyProgressIndicator(
+                  value: progressValue,
+                  size: CircularProgressM3ESize.m,
+                  activeColor: isBusy
+                      ? colorScheme.secondary
+                      : colorScheme.primary,
+                ),
+              ),
+              if (!isBusy)
+                IconButton.filledTonal(
+                  tooltip: tr('cancel'),
+                  style: IconButton.styleFrom(
+                    fixedSize: const Size.square(28),
+                    minimumSize: const Size.square(28),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    backgroundColor: colorScheme.errorContainer,
+                    foregroundColor: colorScheme.onErrorContainer,
+                  ),
+                  icon: const Icon(Icons.stop_rounded, size: 16),
+                  onPressed: () => context.read<AppsProvider>().cancelDownload(
+                    listing.listingKey,
+                  ),
+                )
+              else if (isAwaitingThirdPartyInstall)
+                IconButton.filledTonal(
+                  tooltip: tr('dismiss'),
+                  style: IconButton.styleFrom(
+                    fixedSize: const Size.square(28),
+                    minimumSize: const Size.square(28),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    backgroundColor: colorScheme.secondaryContainer,
+                    foregroundColor: colorScheme.onSecondaryContainer,
+                  ),
+                  icon: const Icon(Icons.close_rounded, size: 16),
+                  onPressed: () => context
+                      .read<AppsProvider>()
+                      .dismissThirdPartyInstallIndicator(listing.listingKey),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget buildIconArea() {
+      if (status == AppGridIconStatus.downloading) {
+        return buildDownloadingIconOverlay();
+      }
+      Widget iconContent = Center(child: iconWidget);
+
+      if (status == AppGridIconStatus.updateHealth &&
+          updateHealthReasonLabels.isNotEmpty) {
+        iconContent = Tooltip(
+          message: updateHealthReasonLabels.join('\n'),
+          child: iconContent,
+        );
+      }
+
+      return SizedBox.square(
+        dimension: _kGridIconFrameSize,
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            iconContent,
+            if (!isSelected &&
+                badgeIcon != null &&
+                badgeBg != null &&
+                badgeFg != null)
+              Positioned(
+                bottom: -2,
+                right: -2,
+                child: Container(
+                  key: ValueKey('grid-status-badge-${listing.listingKey}'),
+                  width: 19,
+                  height: 19,
+                  decoration: BoxDecoration(
+                    color: badgeBg,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: effectiveBadgeCutout, width: 1.5),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(badgeIcon, size: 11, color: badgeFg),
+                ),
+              ),
+            if (isSelected)
+              Positioned(
+                bottom: -2,
+                right: -2,
+                child: Container(
+                  key: ValueKey('grid-selected-badge-${listing.listingKey}'),
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: colorScheme.primary,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: effectiveBadgeCutout, width: 2),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.check_rounded,
+                    size: 14,
+                    color: colorScheme.onPrimary,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    final BorderRadius tileBorderRadius = BorderRadius.circular(
+      _kGridTileRadius,
+    );
+    final List<String> statusSemanticParts = <String>[
+      if (statusSemanticLabel != null && statusSemanticLabel.isNotEmpty)
+        statusSemanticLabel,
+      if (!isInstalled) tr('notInstalled'),
+    ];
+
+    final Widget tileCard = Semantics(
+      container: true,
+      selected: isSelected,
+      value: statusSemanticParts.isEmpty
+          ? null
+          : statusSemanticParts.join(', '),
+      child: Container(
+        decoration: BoxDecoration(
+          color: tileBackgroundColor,
+          borderRadius: tileBorderRadius,
+          border: isSelected
+              ? Border.all(
+                  color: colorScheme.primary.withValues(alpha: 0.75),
+                  width: 1.5,
+                )
+              : (pinned || isSplitPaneActive) && showBlackThemeOutline
+              ? Border.fromBorderSide(m3ePureBlackOutlineSide(colorScheme))
+              : null,
+          boxShadow: (isSelected || isSplitPaneActive)
+              ? [
+                  BoxShadow(
+                    color: colorScheme.shadow.withValues(
+                      alpha: isSplitPaneActive ? 0.12 : 0.06,
+                    ),
+                    offset: Offset(0, isSplitPaneActive ? 2 : 1),
+                    blurRadius: isSplitPaneActive ? 5 : 2,
+                  ),
+                ]
+              : null,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: tileBorderRadius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            autofocus: autofocus,
+            borderRadius: tileBorderRadius,
+            onTap: onTap,
+            onLongPress: onLongPress,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (pinned)
+                  Positioned(
+                    top: 5,
+                    left: 5,
+                    child: Icon(
+                      Icons.push_pin_rounded,
+                      size: 12,
+                      color: colorScheme.primary.withValues(alpha: 0.8),
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.max,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(child: buildIconArea()),
+                      const SizedBox(height: 6),
+                      Expanded(
+                        child: Text(
+                          listing.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: isInstalled
+                                ? colorScheme.onSurface
+                                : colorScheme.onSurfaceVariant,
+                            fontWeight: pinned
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            height: 1.25,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return RepaintBoundary(
+      child: TvFocusRing(borderRadius: tileBorderRadius, child: tileCard),
+    );
   }
 }
 
@@ -2846,6 +3296,13 @@ void showAppsViewOptionsSheet(BuildContext context, {String? folderId}) {
               ? settingsProvider.setFolderShowVersionBadge(folderId, v)
               : (settingsProvider.showVersionBadge = v);
 
+          final AppsListLayout effectiveLayout = folderId != null
+              ? settingsProvider.folderLayout(folderId)
+              : settingsProvider.appsListLayout;
+          void setEffectiveLayout(AppsListLayout layout) => folderId != null
+              ? settingsProvider.setFolderLayout(folderId, layout)
+              : (settingsProvider.appsListLayout = layout);
+
           final colorScheme = Theme.of(ctx).colorScheme;
           final textTheme = Theme.of(ctx).textTheme;
 
@@ -2872,68 +3329,113 @@ void showAppsViewOptionsSheet(BuildContext context, {String? folderId}) {
                 ),
               ),
               const SizedBox(height: 16),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  sectionLabel(tr('showInfo')),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilterChip(
-                        avatar: const Icon(Icons.person_rounded, size: 16),
-                        showCheckmark: false,
-                        label: Text(tr('showAppTypeBadge')),
-                        selected: effectiveShowAppTypeBadge,
-                        onSelected: (value) {
-                          setEffectiveShowAppTypeBadge(value);
-                          setSheetState(() {});
-                        },
-                      ),
-                      FilterChip(
-                        avatar: const Icon(Icons.store_rounded, size: 16),
-                        showCheckmark: false,
-                        label: Text(tr('showTrackedStoreBadge')),
-                        selected: effectiveShowTrackedStoreBadge,
-                        onSelected: (value) {
-                          setEffectiveShowTrackedStoreBadge(value);
-                          setSheetState(() {});
-                        },
-                      ),
-                      FilterChip(
-                        avatar: const Icon(Icons.category_rounded, size: 16),
-                        showCheckmark: false,
-                        label: Text(tr('showCategoriesBadge')),
-                        selected: effectiveShowCategoriesBadge,
-                        onSelected: (value) {
-                          setEffectiveShowCategoriesBadge(value);
-                          setSheetState(() {});
-                        },
-                      ),
-                      FilterChip(
-                        avatar: const Icon(Icons.badge_rounded, size: 16),
-                        showCheckmark: false,
-                        label: Text(tr('showAuthorBadge')),
-                        selected: effectiveShowAuthorBadge,
-                        onSelected: (value) {
-                          setEffectiveShowAuthorBadge(value);
-                          setSheetState(() {});
-                        },
-                      ),
-                      FilterChip(
-                        avatar: const Icon(Icons.sell_rounded, size: 16),
-                        showCheckmark: false,
-                        label: Text(tr('showVersionBadge')),
-                        selected: effectiveShowVersionBadge,
-                        onSelected: (value) {
-                          setEffectiveShowVersionBadge(value);
-                          setSheetState(() {});
-                        },
-                      ),
-                    ],
+              sectionLabel(tr('appsViewLayout')),
+              AppSegmentedButton<AppsListLayout>(
+                segments: [
+                  ButtonSegment<AppsListLayout>(
+                    value: AppsListLayout.list,
+                    icon: const Icon(Icons.view_agenda_outlined),
+                    label: AppSegmentedButtonLabel(tr('listView')),
+                  ),
+                  ButtonSegment<AppsListLayout>(
+                    value: AppsListLayout.grid,
+                    icon: const Icon(Icons.grid_view_rounded),
+                    label: AppSegmentedButtonLabel(tr('gridView')),
                   ),
                 ],
+                selected: {effectiveLayout},
+                onSelectionChanged: (Set<AppsListLayout> selection) {
+                  if (selection.isEmpty) return;
+                  setEffectiveLayout(selection.first);
+                  setSheetState(() {});
+                },
               ),
+              AnimatedSize(
+                duration: kM3eGroupHeaderTransitionDuration,
+                curve: kM3eGroupTransitionCurve,
+                alignment: Alignment.topCenter,
+                child: effectiveLayout == AppsListLayout.list
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(height: 12),
+                          sectionLabel(tr('showInfo')),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              FilterChip(
+                                avatar: const Icon(
+                                  Icons.person_rounded,
+                                  size: 16,
+                                ),
+                                showCheckmark: false,
+                                label: Text(tr('showAppTypeBadge')),
+                                selected: effectiveShowAppTypeBadge,
+                                onSelected: (value) {
+                                  setEffectiveShowAppTypeBadge(value);
+                                  setSheetState(() {});
+                                },
+                              ),
+                              FilterChip(
+                                avatar: const Icon(
+                                  Icons.store_rounded,
+                                  size: 16,
+                                ),
+                                showCheckmark: false,
+                                label: Text(tr('showTrackedStoreBadge')),
+                                selected: effectiveShowTrackedStoreBadge,
+                                onSelected: (value) {
+                                  setEffectiveShowTrackedStoreBadge(value);
+                                  setSheetState(() {});
+                                },
+                              ),
+                              FilterChip(
+                                avatar: const Icon(
+                                  Icons.category_rounded,
+                                  size: 16,
+                                ),
+                                showCheckmark: false,
+                                label: Text(tr('showCategoriesBadge')),
+                                selected: effectiveShowCategoriesBadge,
+                                onSelected: (value) {
+                                  setEffectiveShowCategoriesBadge(value);
+                                  setSheetState(() {});
+                                },
+                              ),
+                              FilterChip(
+                                avatar: const Icon(
+                                  Icons.badge_rounded,
+                                  size: 16,
+                                ),
+                                showCheckmark: false,
+                                label: Text(tr('showAuthorBadge')),
+                                selected: effectiveShowAuthorBadge,
+                                onSelected: (value) {
+                                  setEffectiveShowAuthorBadge(value);
+                                  setSheetState(() {});
+                                },
+                              ),
+                              FilterChip(
+                                avatar: const Icon(
+                                  Icons.sell_rounded,
+                                  size: 16,
+                                ),
+                                showCheckmark: false,
+                                label: Text(tr('showVersionBadge')),
+                                selected: effectiveShowVersionBadge,
+                                onSelected: (value) {
+                                  setEffectiveShowVersionBadge(value);
+                                  setSheetState(() {});
+                                },
+                              ),
+                            ],
+                          ),
+                        ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+              const SizedBox(height: 8),
               Divider(color: colorScheme.outlineVariant),
               const SizedBox(height: 8),
               Row(
@@ -3912,6 +4414,13 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     return id != null ? sp.folderShowVersionBadge(id) : sp.showVersionBadge;
   }
 
+  AppsListLayout _effectiveLayout(SettingsProvider settingsProvider) {
+    final String? viewId = _viewSettingsId;
+    return viewId != null
+        ? settingsProvider.folderLayout(viewId)
+        : settingsProvider.appsListLayout;
+  }
+
   void _saveCollapsedGroups(List<String> keys, {required bool add}) {
     final sp = context.read<SettingsProvider>();
     final current = sp.prefs?.getStringList('collapsedGroups')?.toSet() ?? {};
@@ -4000,21 +4509,31 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     required String label,
     Color? backgroundColor,
     Color? foregroundColor,
+    bool compact = false,
   }) {
+    final TextStyle? baseStyle = compact
+        ? Theme.of(context).textTheme.labelSmall
+        : Theme.of(context).textTheme.labelMedium;
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: backgroundColor ?? colorScheme.secondaryContainer,
+        color:
+            backgroundColor ??
+            (compact
+                ? colorScheme.secondaryContainer.withValues(alpha: 0.78)
+                : colorScheme.secondaryContainer),
         shape: const StadiumBorder(),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        padding: compact
+            ? const EdgeInsets.symmetric(horizontal: 7, vertical: 2)
+            : const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         child: Text(
           label,
           maxLines: 1,
           textDirection: TextDirection.ltr,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+          style: baseStyle?.copyWith(
             color: foregroundColor ?? colorScheme.onSecondaryContainer,
-            fontWeight: FontWeight.w600,
+            fontWeight: compact ? FontWeight.w500 : FontWeight.w600,
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
@@ -5569,6 +6088,95 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
       ];
     }
 
+    final bool isGridLayout =
+        _effectiveLayout(settingsProvider) == AppsListLayout.grid;
+
+    Widget getGridAppIcon(int appIndex, {AppInMemory? appOverride}) {
+      final AppInMemory listing = appOverride ?? listedApps[appIndex];
+      final String rowListingKey = listing.listingKey;
+      final String rowPackageId = listing.app.id;
+      if (appsProvider.apps[rowListingKey]?.icon == null) {
+        _appListIconWarmFutures.putIfAbsent(
+          rowPackageId,
+          () => appsProvider.updateAppIcon(rowListingKey),
+        );
+      }
+      return Hero(
+        tag: widget.folderId != null
+            ? 'folder-${widget.folderId}-icon-$rowListingKey'
+            : 'app-icon-$rowListingKey',
+        flightShuttleBuilder: (_, animation, _, _, _) => _AppIconWidget(
+          appId: rowListingKey,
+          size: _kGridIconSize,
+          borderRadius: _kGridIconRadius,
+        ),
+        child: _AppIconWidget(
+          appId: rowListingKey,
+          size: _kGridIconSize,
+          borderRadius: _kGridIconRadius,
+        ),
+      );
+    }
+
+    Widget getSingleAppGridTile(
+      int index, {
+      required Color cutoutSurfaceColor,
+      AppInMemory? appOverride,
+    }) {
+      final AppInMemory listing = appOverride ?? listedApps[index];
+      final String listingKey = listing.listingKey;
+      final RoundedRectangleBorder tileShape = RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(_kGridTileRadius),
+      );
+
+      Widget buildGridTileWith(VoidCallback navigateToAppPage) => _AppGridItem(
+        key: ValueKey('grid-tile-$listingKey'),
+        appId: listingKey,
+        autofocus:
+            index == 0 &&
+            settingsProvider.isTV &&
+            (ModalRoute.isCurrentOf(context) ?? true),
+        isSelected: selectedAppIds.contains(listingKey),
+        isSplitPaneActive:
+            isLargeScreen &&
+            effectiveSelectedAppId == listingKey &&
+            selectedAppIds.isEmpty,
+        iconWidget: getGridAppIcon(index, appOverride: appOverride),
+        cutoutSurfaceColor: cutoutSurfaceColor,
+        onTap: selectedAppIds.isNotEmpty || _tvSelectionMode
+            ? () => toggleAppSelected(listing)
+            : navigateToAppPage,
+        onLongPress: () => toggleAppSelected(listing),
+      );
+
+      if (isLargeScreen) {
+        return buildGridTileWith(
+          () => setState(() => selectedAppId = listingKey),
+        );
+      }
+      if (settingsProvider.reduceVisualEffects) {
+        return buildGridTileWith(
+          () => Navigator.push(
+            context,
+            heroFriendlyAppPageRoute(
+              (_) => AppPage(
+                appId: listingKey,
+                appsListHeroFolderId: widget.folderId,
+              ),
+            ),
+          ),
+        );
+      }
+      return AppDetailsContainer(
+        key: ValueKey('open-grid-$listingKey'),
+        closedShape: tileShape,
+        openBuilder: (BuildContext _) =>
+            AppPage(appId: listingKey, appsListHeroFolderId: widget.folderId),
+        closedBuilder: (BuildContext _, VoidCallback openContainer) =>
+            buildGridTileWith(openContainer),
+      );
+    }
+
     GestureDetector getAppIcon(int appIndex, {AppInMemory? appOverride}) {
       final String rowListingKey =
           (appOverride ?? listedApps[appIndex]).listingKey;
@@ -5841,44 +6449,79 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
           ),
           if (matchingIndices.isNotEmpty)
             SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: isGridLayout
+                  ? EdgeInsets.fromLTRB(
+                      12,
+                      isExpanded ? kM3eHeaderToFirstCardGap : 0,
+                      12,
+                      0,
+                    )
+                  : const EdgeInsets.symmetric(horizontal: 12),
               sliver: DecoratedSliver(
-                decoration: BoxDecoration(
-                  color: settingsProvider.useGradientBackground
-                      ? Colors.transparent
-                      : m3eGroupedListBackdropFill(theme.colorScheme),
-                  borderRadius: BorderRadius.vertical(
-                    bottom: Radius.circular(appsListGroupCardRadius),
-                  ),
-                  // No group-frame border: each card already draws its own
-                  // outline, and a frame at the same edge doubled it into a
-                  // thick continuous rail down both sides that made the cards
-                  // look connected. Dropping the frame leaves each card's own
-                  // (thinner) outline, so they read as independent cards.
-                ),
+                decoration: isGridLayout
+                    ? BoxDecoration(
+                        color: m3eGroupedListRowFill(theme.colorScheme),
+                        borderRadius: BorderRadius.only(
+                          topLeft: Radius.circular(appsListItemInnerRadius),
+                          topRight: Radius.circular(appsListItemInnerRadius),
+                          bottomLeft: Radius.circular(appsListGroupCardRadius),
+                          bottomRight: Radius.circular(appsListGroupCardRadius),
+                        ),
+                        border: theme.colorScheme.usesPureBlackBackgrounds
+                            ? Border.fromBorderSide(
+                                m3ePureBlackOutlineSide(theme.colorScheme),
+                              )
+                            : null,
+                      )
+                    : BoxDecoration(
+                        color: settingsProvider.useGradientBackground
+                            ? Colors.transparent
+                            : m3eGroupedListBackdropFill(theme.colorScheme),
+                        borderRadius: BorderRadius.vertical(
+                          bottom: Radius.circular(appsListGroupCardRadius),
+                        ),
+                        // No group-frame border: each card already draws its own
+                        // outline, and a frame at the same edge doubled it into a
+                        // thick continuous rail down both sides that made the cards
+                        // look connected. Dropping the frame leaves each card's own
+                        // (thinner) outline, so they read as independent cards.
+                      ),
                 sliver: _AnimatedAppsGroupBody(
                   key: ValueKey('${groupKey}_body'),
                   expanded: isExpanded,
                   itemCount: matchingIndices.length,
-                  itemBuilder: (context, tileIndex) {
-                    return Padding(
-                      padding: EdgeInsets.only(
-                        top: tileIndex == 0
-                            ? kM3eHeaderToFirstCardGap
-                            : kM3eItemGap,
-                      ),
-                      child: getSingleAppHorizTile(
-                        matchingIndices[tileIndex],
-                        groupPosition: matchingIndices.length == 1
-                            ? M3eListGroupPosition.only
-                            : tileIndex == 0
-                            ? M3eListGroupPosition.first
-                            : tileIndex == matchingIndices.length - 1
-                            ? M3eListGroupPosition.last
-                            : M3eListGroupPosition.middle,
-                      ),
-                    );
-                  },
+                  gridDelegate: isGridLayout
+                      ? _appsGridDelegate(context)
+                      : null,
+                  gridPadding: isGridLayout
+                      ? const EdgeInsets.fromLTRB(8, 10, 8, 10)
+                      : null,
+                  itemBuilder: isGridLayout
+                      ? (context, tileIndex) => getSingleAppGridTile(
+                          matchingIndices[tileIndex],
+                          cutoutSurfaceColor: m3eGroupedListRowFill(
+                            theme.colorScheme,
+                          ),
+                        )
+                      : (context, tileIndex) {
+                          return Padding(
+                            padding: EdgeInsets.only(
+                              top: tileIndex == 0
+                                  ? kM3eHeaderToFirstCardGap
+                                  : kM3eItemGap,
+                            ),
+                            child: getSingleAppHorizTile(
+                              matchingIndices[tileIndex],
+                              groupPosition: matchingIndices.length == 1
+                                  ? M3eListGroupPosition.only
+                                  : tileIndex == 0
+                                  ? M3eListGroupPosition.first
+                                  : tileIndex == matchingIndices.length - 1
+                                  ? M3eListGroupPosition.last
+                                  : M3eListGroupPosition.middle,
+                            ),
+                          );
+                        },
                 ),
               ),
             ),
@@ -6660,7 +7303,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
 
                   // ── Text filters ──────────────────────────────────────────
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                     child: Column(
                       children: [
                         TextFormField(
@@ -6703,12 +7346,9 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                     ),
                   ),
 
-                  const Divider(height: 1),
-                  const SizedBox(height: 8),
-
                   // ── Source dropdown ───────────────────────────────────
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
                     child: appDropdownField<String>(
                       key: ValueKey(filter.sourceFilter),
                       context: context,
@@ -6968,6 +7608,24 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
             listingIndex,
       ];
       if (!showNeedsAttentionGroupSection && !showUpdatesGroupSection) {
+        if (isGridLayout) {
+          final Color flatSurfaceColor = Theme.of(context).colorScheme.surface;
+          return [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              sliver: SliverGrid(
+                gridDelegate: _appsGridDelegate(context),
+                delegate: SliverChildBuilderDelegate(
+                  (BuildContext context, int index) => getSingleAppGridTile(
+                    index,
+                    cutoutSurfaceColor: flatSurfaceColor,
+                  ),
+                  childCount: listedApps.length,
+                ),
+              ),
+            ),
+          ];
+        }
         return [
           SliverList(
             delegate: SliverChildBuilderDelegate((
@@ -6990,21 +7648,43 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
           showNeedsAttentionGroupSection &&
           needsAttentionExpanded &&
           (flatIndices.isNotEmpty || showUpdatesGroupSection);
-      final flatSliverList = SliverList(
-        delegate: SliverChildBuilderDelegate((context, index) {
-          return flatListAppRow(
-            flatIndices[index],
-            index,
-            flatIndices.length,
-            spacerBeforeFirstRow:
-                showUpdatesGroupSection && pinUpdatesEnabled && index == 0,
-            spacerAfterLastRow:
-                showUpdatesGroupSection &&
-                !pinUpdatesEnabled &&
-                index == flatIndices.length - 1,
-          );
-        }, childCount: flatIndices.length),
-      );
+      final Color flatSurfaceColor = Theme.of(context).colorScheme.surface;
+      final Widget flatSliverBody = isGridLayout
+          ? SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                12,
+                showUpdatesGroupSection && pinUpdatesEnabled ? 12 : 8,
+                12,
+                showUpdatesGroupSection && !pinUpdatesEnabled ? 12 : 8,
+              ),
+              sliver: SliverGrid(
+                gridDelegate: _appsGridDelegate(context),
+                delegate: SliverChildBuilderDelegate(
+                  (BuildContext context, int index) => getSingleAppGridTile(
+                    flatIndices[index],
+                    cutoutSurfaceColor: flatSurfaceColor,
+                  ),
+                  childCount: flatIndices.length,
+                ),
+              ),
+            )
+          : SliverList(
+              delegate: SliverChildBuilderDelegate((context, index) {
+                return flatListAppRow(
+                  flatIndices[index],
+                  index,
+                  flatIndices.length,
+                  spacerBeforeFirstRow:
+                      showUpdatesGroupSection &&
+                      pinUpdatesEnabled &&
+                      index == 0,
+                  spacerAfterLastRow:
+                      showUpdatesGroupSection &&
+                      !pinUpdatesEnabled &&
+                      index == flatIndices.length - 1,
+                );
+              }, childCount: flatIndices.length),
+            );
       return [
         if (showNeedsAttentionGroupSection) getNeedsAttentionCollapsibleTile(),
         if (showNeedsAttentionDivider)
@@ -7021,7 +7701,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
           ),
         if (showUpdatesGroupSection && pinUpdatesEnabled)
           getUpdatesCollapsibleTile(),
-        if (flatIndices.isNotEmpty) flatSliverList,
+        if (flatIndices.isNotEmpty) flatSliverBody,
         if (showUpdatesGroupSection && !pinUpdatesEnabled)
           getUpdatesCollapsibleTile(),
       ];
@@ -7158,14 +7838,35 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
           ),
         );
         final apps = group.apps;
-        slivers.add(
-          SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, i) => crossFolderAppRow(apps[i], i, apps.length),
-              childCount: apps.length,
+        if (isGridLayout) {
+          final Color crossFolderSurface = theme.colorScheme.surface;
+          slivers.add(
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+              sliver: SliverGrid(
+                gridDelegate: _appsGridDelegate(context),
+                delegate: SliverChildBuilderDelegate(
+                  (BuildContext context, int matchIndex) =>
+                      getSingleAppGridTile(
+                        -1,
+                        appOverride: apps[matchIndex],
+                        cutoutSurfaceColor: crossFolderSurface,
+                      ),
+                  childCount: apps.length,
+                ),
+              ),
             ),
-          ),
-        );
+          );
+        } else {
+          slivers.add(
+            SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, i) => crossFolderAppRow(apps[i], i, apps.length),
+                childCount: apps.length,
+              ),
+            ),
+          );
+        }
       }
       return slivers;
     }
@@ -7226,6 +7927,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
             : _buildAppCountChip(
                 colorScheme: Theme.of(context).colorScheme,
                 label: appCountLabel,
+                compact: true,
               );
         final Widget listScaffold = Scaffold(
           // Don't let the keyboard resize the body. A resize repaints the scene
@@ -7297,6 +7999,10 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                               title: widget.onDemandOnlyList
                                   ? tr('onDemandOnlyAppsTitle')
                                   : currentFolderName ?? tr('appsString'),
+                              titleStyle: Theme.of(context)
+                                  .textTheme
+                                  .headlineSmall
+                                  ?.copyWith(fontWeight: FontWeight.w500),
                               titleSuffix: appCountChip,
                               // Not on TV: its app bar has Refresh, and a
                               // title button would be one more D-pad stop (D23).
@@ -8222,6 +8928,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
 
     final sp = context.read<SettingsProvider>();
     final groupBy = _effectiveGroupBy(sp);
+    final bool isGridLayout = _effectiveLayout(sp) == AppsListLayout.grid;
 
     final int index = _listedAppsCache.indexWhere(
       (sa) => sa.listingKey == appId || sa.app.id == appId,
@@ -8231,6 +8938,33 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     double offset = 120.0; // Base header height approximation
     const double itemHeight = 84.0;
     const double headerHeight = 48.0;
+    final double availableGridWidth = math.max(
+      1.0,
+      MediaQuery.sizeOf(context).width - 24.0,
+    );
+    final double maxTileWidth = _gridMaxCrossAxisExtentForContext(context);
+    final int gridCrossAxisCount = math.max(
+      1,
+      ((availableGridWidth + _kGridCrossAxisSpacing) /
+              (maxTileWidth + _kGridCrossAxisSpacing))
+          .ceil(),
+    );
+    final double gridRowHeight =
+        _gridMainAxisExtentForContext(context) + _kGridMainAxisSpacing;
+
+    double sectionExtentForCount(int count) {
+      if (!isGridLayout) return count * itemHeight;
+      final int rowCount =
+          (count + gridCrossAxisCount - 1) ~/ gridCrossAxisCount;
+      return rowCount * gridRowHeight + 20.0;
+    }
+
+    double offsetWithinSection(int itemIndex) {
+      if (!isGridLayout) return itemIndex * itemHeight;
+      final int rowIndex = itemIndex ~/ gridCrossAxisCount;
+      return rowIndex * gridRowHeight;
+    }
+
     final String folderPrefix = widget.folderId != null
         ? 'folder_${widget.folderId}_'
         : '';
@@ -8244,10 +8978,10 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
       if (attentionIndex != -1) {
         locatedInNeedsAttention = true;
         if (!isCollapsed) {
-          offset += attentionIndex * itemHeight;
+          offset += offsetWithinSection(attentionIndex);
         }
       } else if (!isCollapsed) {
-        offset += _needsAttentionListedIndices.length * itemHeight;
+        offset += sectionExtentForCount(_needsAttentionListedIndices.length);
         if (groupBy == AppsListGroupBy.none) {
           offset += 19;
         }
@@ -8267,7 +9001,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
           );
           offset += headerHeight;
           if (!isUpdatesCollapsed) {
-            offset += _updatesGroupListedIndices.length * itemHeight;
+            offset += sectionExtentForCount(_updatesGroupListedIndices.length);
           }
         }
         final nonUpdatesIndices = [
@@ -8282,7 +9016,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         ];
         final flatIndex = nonUpdatesIndices.indexOf(index);
         if (flatIndex != -1) {
-          offset += flatIndex * itemHeight;
+          offset += offsetWithinSection(flatIndex);
         }
       } else {
         final flatIndices = [
@@ -8296,7 +9030,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         ];
         final flatIndex = flatIndices.indexOf(index);
         if (flatIndex != -1) {
-          offset += flatIndex * itemHeight;
+          offset += offsetWithinSection(flatIndex);
         }
       }
     } else if (!locatedInNeedsAttention &&
@@ -8309,7 +9043,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         offset += headerHeight; // Group header
         final catAppIndex = indices.indexOf(index);
         if (catAppIndex != -1) {
-          offset += catAppIndex * itemHeight;
+          offset += offsetWithinSection(catAppIndex);
           break;
         } else {
           final folderPrefix = widget.folderId != null
@@ -8319,7 +9053,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
             '${folderPrefix}cat:$categoryMapKey',
           );
           if (!isCollapsed) {
-            offset += indices.length * itemHeight;
+            offset += sectionExtentForCount(indices.length);
           }
         }
       }
@@ -8331,7 +9065,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         offset += headerHeight; // Group header
         final srcAppIndex = indices.indexOf(index);
         if (srcAppIndex != -1) {
-          offset += srcAppIndex * itemHeight;
+          offset += offsetWithinSection(srcAppIndex);
           break;
         } else {
           final folderPrefix = widget.folderId != null
@@ -8341,7 +9075,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
             '${folderPrefix}src:$src',
           );
           if (!isCollapsed) {
-            offset += indices.length * itemHeight;
+            offset += sectionExtentForCount(indices.length);
           }
         }
       }
@@ -8353,7 +9087,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         offset += headerHeight; // Group header
         final typeAppIndex = indices.indexOf(index);
         if (typeAppIndex != -1) {
-          offset += typeAppIndex * itemHeight;
+          offset += offsetWithinSection(typeAppIndex);
           break;
         } else {
           final folderPrefix = widget.folderId != null
@@ -8363,7 +9097,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
             '${folderPrefix}appType:${type.name}',
           );
           if (!isCollapsed) {
-            offset += indices.length * itemHeight;
+            offset += sectionExtentForCount(indices.length);
           }
         }
       }
@@ -8376,7 +9110,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         offset += headerHeight; // Group header
         final verdictAppIndex = indices.indexOf(index);
         if (verdictAppIndex != -1) {
-          offset += verdictAppIndex * itemHeight;
+          offset += offsetWithinSection(verdictAppIndex);
           break;
         } else {
           final folderPrefix = widget.folderId != null
@@ -8386,7 +9120,7 @@ class AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
             '${folderPrefix}updateStatus:${verdict.name}',
           );
           if (!isCollapsed) {
-            offset += indices.length * itemHeight;
+            offset += sectionExtentForCount(indices.length);
           }
         }
       }

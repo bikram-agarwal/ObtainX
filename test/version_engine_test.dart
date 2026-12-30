@@ -42,6 +42,21 @@ void main() {
       VersionRelation.older,
     ),
     ('2026-04-28T09:57:05.000Z', '1777370225000000', VersionRelation.same),
+    ('nightly-2026-12-30', '2026.12.30', VersionRelation.same),
+    ('nightly-2026-12-29', 'nightly-2026-12-30', VersionRelation.older),
+    ('2026-12-30-2c38fc8b', '2026.12.30-2c38fc8b342b', VersionRelation.same),
+    ('nightly-2026-12-30-beta1', 'nightly-2026-12-30', VersionRelation.older),
+    ('nightly-2026-13-40-2c38fc8b', '2026.12.30', VersionRelation.unknown),
+    (
+      '2026-12-29 and 2026-12-30',
+      'nightly-2026-12-30',
+      VersionRelation.unknown,
+    ),
+    (
+      '2026-12-30T05:37:09.000Z',
+      'nightly-2026-12-30-2c38fc8b',
+      VersionRelation.unknown,
+    ),
   ]) {
     test('$installed versus $latest gives $expected', () {
       final decision = compareVersionStrings(installed, latest);
