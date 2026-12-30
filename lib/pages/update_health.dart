@@ -30,6 +30,18 @@ import 'package:obtainium/theme/m3e_expressive_list.dart';
 import 'package:obtainium/utils/update_health.dart';
 import 'package:provider/provider.dart';
 
+/// Semantic amber used for advisory update-health warning icons so they stay
+/// visually distinct from blocking red (`Needs attention`) and Material You
+/// primary accents across both light and dark themes.
+Color updateHealthWarningColor(Brightness brightness) =>
+    brightness == Brightness.dark
+    ? const Color(0xFFF59E0B)
+    : const Color(0xFFD97706);
+
+/// High-contrast foreground color paired with [updateHealthWarningColor].
+Color updateHealthWarningForegroundColor(Brightness brightness) =>
+    brightness == Brightness.dark ? Colors.black : Colors.white;
+
 /// A hash of the settings update health reads, for the rebuild tokens of the
 /// pages that show it (sync guide §3.11).
 int updateHealthSettingsToken(SettingsProvider settings) => Object.hash(

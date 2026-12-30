@@ -50,9 +50,9 @@ void main() {
       const Locale('en'),
       translations: Translations(translations),
     );
-    appIconBytes = (await rootBundle.load(
-      'assets/graphics/logo_remember.png',
-    )).buffer.asUint8List();
+    appIconBytes = (await rootBundle.load('assets/graphics/logo_remember.png'))
+        .buffer
+        .asUint8List();
   });
 
   setUp(() async {
@@ -258,84 +258,92 @@ void main() {
     );
   });
 
-  testWidgets('shows On-Demand count chip and filtered chip on On-Demand page', (
-    tester,
-  ) async {
-    addTrackedApp(packageId: 'org.example.home', displayName: 'Home App');
-    addTrackedApp(
-      packageId: 'org.example.od1',
-      displayName: 'Alpha Demand',
-      onDemandOnly: true,
-    );
-    addTrackedApp(
-      packageId: 'org.example.od2',
-      displayName: 'Beta Demand',
-      onDemandOnly: true,
-    );
+  testWidgets(
+    'shows On-Demand count chip and filtered chip on On-Demand page',
+    (tester) async {
+      addTrackedApp(packageId: 'org.example.home', displayName: 'Home App');
+      addTrackedApp(
+        packageId: 'org.example.od1',
+        displayName: 'Alpha Demand',
+        onDemandOnly: true,
+      );
+      addTrackedApp(
+        packageId: 'org.example.od2',
+        displayName: 'Beta Demand',
+        onDemandOnly: true,
+      );
 
-    await pumpAppsPage(tester, onDemandOnlyList: true);
-    expect(
-      find.descendant(of: find.byType(CustomAppBar), matching: find.text('2')),
-      findsOneWidget,
-    );
+      await pumpAppsPage(tester, onDemandOnlyList: true);
+      expect(
+        find.descendant(
+          of: find.byType(CustomAppBar),
+          matching: find.text('2'),
+        ),
+        findsOneWidget,
+      );
 
-    await tester.tap(find.byIcon(Icons.search));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(SearchBar), 'alpha');
-    await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.search));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(SearchBar), 'alpha');
+      await tester.pumpAndSettle();
 
-    expect(
-      find.descendant(of: find.byType(SearchBar), matching: find.text('1/2')),
-      findsOneWidget,
-    );
-  });
+      expect(
+        find.descendant(of: find.byType(SearchBar), matching: find.text('1/2')),
+        findsOneWidget,
+      );
+    },
+  );
 
-  testWidgets('CustomAppBar keeps titleSuffix chip visible beside a long title', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(320, 600);
-    addTearDown(tester.view.reset);
+  testWidgets(
+    'CustomAppBar keeps titleSuffix chip visible beside a long title',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 600);
+      addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(
-      ChangeNotifierProvider<SettingsProvider>.value(
-        value: settings,
-        child: MaterialApp(
-          theme: ThemeData(useMaterial3: true),
-          home: Scaffold(
-            body: CustomScrollView(
-              slivers: <Widget>[
-                CustomAppBar(
-                  title: 'Very Long Custom Folder Name That Ellipsizes',
-                  titleSuffix: const DecoratedBox(
-                    decoration: ShapeDecoration(
-                      color: Colors.grey,
-                      shape: StadiumBorder(),
+      await tester.pumpWidget(
+        ChangeNotifierProvider<SettingsProvider>.value(
+          value: settings,
+          child: MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            home: Scaffold(
+              body: CustomScrollView(
+                slivers: <Widget>[
+                  CustomAppBar(
+                    title: 'Very Long Custom Folder Name That Ellipsizes',
+                    titleSuffix: const DecoratedBox(
+                      decoration: ShapeDecoration(
+                        color: Colors.grey,
+                        shape: StadiumBorder(),
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        child: Text('12/99'),
+                      ),
                     ),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      child: Text('12/99'),
-                    ),
+                    compact: true,
+                    onTitleTap: () {},
+                    actions: <Widget>[
+                      IconButton(
+                        icon: const Icon(Icons.search),
+                        onPressed: () {},
+                      ),
+                    ],
                   ),
-                  compact: true,
-                  onTitleTap: () {},
-                  actions: <Widget>[
-                    IconButton(
-                      icon: const Icon(Icons.search),
-                      onPressed: () {},
-                    ),
-                  ],
-                ),
-                const SliverToBoxAdapter(child: SizedBox(height: 800)),
-              ],
+                  const SliverToBoxAdapter(child: SizedBox(height: 800)),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    expect(tester.takeException(), isNull);
-    expect(find.text('12/99'), findsOneWidget);
-  });
+      expect(tester.takeException(), isNull);
+      expect(find.text('12/99'), findsOneWidget);
+    },
+  );
 }

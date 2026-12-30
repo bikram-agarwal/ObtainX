@@ -137,6 +137,8 @@ enum SortOrderSettings { ascending, descending }
 
 enum AppsListGroupBy { none, category, source, appType, updateStatus }
 
+enum AppsListLayout { list, grid }
+
 // Append-only: legacy int prefs (`rightSwipeAction` / `leftSwipeAction`) map
 // stored indexes onto this order, so new values go after `none`. Dropdowns
 // sort alphabetically by localized label with `none` pinned last
@@ -1136,6 +1138,17 @@ class SettingsProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  AppsListLayout get appsListLayout {
+    final String? stored = prefs?.getString('appsListLayout');
+    if (stored == AppsListLayout.grid.name) return AppsListLayout.grid;
+    return AppsListLayout.list;
+  }
+
+  set appsListLayout(AppsListLayout value) {
+    prefs?.setString('appsListLayout', value.name);
+    notifyListeners();
+  }
+
   /// The background check intervals the settings slider offers, in minutes.
   /// 0 (never, manual only) sits below the first.
   static const List<int> updateIntervalStops = [
@@ -1702,6 +1715,16 @@ class SettingsProvider with ChangeNotifier {
 
   void setFolderShowVersionBadge(String id, bool v) =>
       _setFolderViewField(id, 'showVersionBadge', v);
+
+  AppsListLayout folderLayout(String id) {
+    final Object? stored = _getFolderViewRaw(id)?['appsListLayout'];
+    if (stored == AppsListLayout.grid.name) return AppsListLayout.grid;
+    if (stored == AppsListLayout.list.name) return AppsListLayout.list;
+    return appsListLayout;
+  }
+
+  void setFolderLayout(String id, AppsListLayout value) =>
+      _setFolderViewField(id, 'appsListLayout', value.name);
 
   Locale? get forcedLocale {
     final Locale? storedLocale = parseStoredLocaleTag(
